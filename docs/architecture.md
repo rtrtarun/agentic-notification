@@ -1049,7 +1049,8 @@ Auth: **key** means the API key or a signed-in session; **admin** means an admin
 
 | Method and path | Auth | Purpose |
 |---|---|---|
-| `GET /health` | none | Liveness and readiness |
+| `GET /health`, `GET /healthz` | none | Liveness and readiness (`/healthz` is the same answer, for app integrations that probe it) |
+| `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/contact` | API key only (`X-API-Key` or `Authorization: Bearer`; a session is refused) | Milestone 40a-1, Go only: how an app integration's person can be reached. PUT replaces the whole contact. Tenant `default` is refused on every `/v1/` route |
 | `GET /metrics` | key | Prometheus metrics |
 | `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event; 202 with the decision, 200 `duplicate` on redelivery |
 | `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata); same pipeline as a webhook |
