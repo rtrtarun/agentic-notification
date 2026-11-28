@@ -82,6 +82,7 @@ type Server struct {
 	channelTester   *channels.Tester
 	preferences     *preferences.Service
 	contacts        *contacts.Service
+	tenantRules     *rules.TenantService
 	broker          *stream.Broker
 	// shutdown is closed when the server stops, so live streams end instead of delaying shutdown.
 	shutdown        chan struct{}
@@ -185,6 +186,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	}
 	s.preferences = prefService
 	s.contacts = contacts.NewService(s.initContactsStore())
+	s.tenantRules = rules.NewTenantService(s.initTenantRuleStore())
 	s.inbox = inbox.NewService(eventRepo, s.initInboxRepository())
 	s.insights = insights.NewService(s.inbox)
 	s.deliveryService = deliverySvc
@@ -365,6 +367,13 @@ func (s *Server) initContactsStore() contacts.Store {
 		return contacts.NewMemoryStore()
 	}
 	return contacts.NewPostgresStore(s.sqlDB)
+}
+
+func (s *Server) initTenantRuleStore() rules.TenantStore {
+	if s.sqlDB == nil {
+		return rules.NewMemoryTenantStore()
+	}
+	return rules.NewPostgresTenantStore(s.sqlDB)
 }
 
 func migrate(ctx context.Context, sqlDB *sql.DB) error {

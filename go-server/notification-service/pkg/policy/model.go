@@ -46,4 +46,7 @@ type PolicyDecision struct {
 	Adaptive bool
 	// Channels is the matched rule's channel override; empty means route by class.
 	Channels []string
+	// BypassDigest is set by a tenant rule that keeps its events out of the digest.
+	// It never changes whether an event is critical.
+	BypassDigest bool
 }
