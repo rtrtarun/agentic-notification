@@ -63,6 +63,8 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | `/health` is not traced (no span, no `traceparent`); only bit 0 of the traceparent flags means sampled, and only sampled spans are exported | Probes would fill the trace store; the caller's sampling decision is respected | M39 plan, M39c |
 | Java passes the span context explicitly as a parameter (no `ThreadLocal`, no exchange attributes) | Owner guardrail; nothing hidden per thread | M39c |
 | Placeholder `example` identity renamed to `agentpulse` (Java package, Go module) | Owner decision after the M34 review | M34 |
+| Tenant rules live in their own `tenant_rules` table, not in `policy_rules` (a change from the milestone 40 plan) | Both services save console rules by replacing the whole of `policy_rules`, which would delete tenant rules and load them into the workspace engine | M40a-2 |
+| A tenant rule's `matchAny` entries are `{eventTypes, payloadMatch}` with exact, case-sensitive equality; a critical tenant rule may list channels, which are ignored; an identical repeat of a create returns the same id | The shape and retry behaviour of Taskify's client | M40a-2 |
 | `PROMPT_SPEC.md` stays untracked | It is an input prompt, not product documentation | M27 |
 
 ## 4. Verification gates
@@ -118,6 +120,7 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | L5 | Low | Not searched: every discarded error | Milestone 45 |
 
 ## 7. Owner decisions (dated)
+- **2026-11-28, milestone 40a-2:** accepted, including the changes from the plan. Each phase gets its own pull request, and commits carry no `Co-Authored-By` trailer.
 - **2026-11-23, milestone 40 plan:** approved ([milestones/tenant-api-plan.md](milestones/tenant-api-plan.md)); slice 40a is built in phases, each reviewed before the next.
 - **2026-11-21, slice 39c review:** contract file 18 and the Go change that stops tracing `/health` accepted; merged as PR #24. For 39d: check spans as Jaeger parsed them (not only the collector's 200), one trace across both services, the Python SDK and console against Java, record client versions and protocol findings, fix bugs but keep any protocol upgrade out of scope.
 - **2026-11-21, milestone 39 plan:** approved with four decisions (hand-written OTLP/HTTP JSON exporter in both services; slices 39a to 39d with a stop after each; Claude Code, the MCP Inspector and Jaeger v2 for the real-client check; MCP protocol `2024-11-05` kept) and extra guardrails per slice, recorded in [milestones/milestone-39-plan.md](milestones/milestone-39-plan.md).
