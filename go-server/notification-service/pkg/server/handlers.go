@@ -79,6 +79,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/stream", s.corsMiddleware(s.loggingMiddleware(s.authMiddleware(http.HandlerFunc(s.streamHandler)))))
 	// Health is unauthenticated so orchestrator probes and the dashboard work without a key.
 	mux.Handle("/health", s.corsMiddleware(s.loggingMiddleware(http.HandlerFunc(s.healthHandler))))
+	mux.Handle("/healthz", s.corsMiddleware(s.loggingMiddleware(http.HandlerFunc(s.healthHandler))))
+	// The /v1 API is for app backends: it needs the API key, and a signed-in person's session is not enough.
+	v1 := func(h http.HandlerFunc) http.Handler { return protected(s.serviceOnly(h)) }
+	mux.Handle(v1TenantsPrefix+"/", v1(s.tenantsHandler))
 	mux.Handle("/webhooks/github", s.corsMiddleware(s.loggingMiddleware(
 		s.webhookAuthMiddleware(s.timeoutMiddleware(http.HandlerFunc(s.githubWebhookHandler))))))
 	return requestIDMiddleware(s.tracer.Middleware(traceRoute, mux))
@@ -412,7 +416,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 // traceRoute names a request's server span: its low-cardinality route label, or "" for
 // /health, which is not traced (probes would otherwise fill the trace store).
 func traceRoute(r *http.Request) string {
-	if r.URL.Path == "/health" {
+	if r.URL.Path == "/health" || r.URL.Path == "/healthz" {
 		return ""
 	}
 	return routeLabel(r.URL.Path)

@@ -18,6 +18,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/budget"
 	"github.com/agentpulse/notification-service/pkg/channels"
 	"github.com/agentpulse/notification-service/pkg/config"
+	"github.com/agentpulse/notification-service/pkg/contacts"
 	"github.com/agentpulse/notification-service/pkg/db"
 	"github.com/agentpulse/notification-service/pkg/dedup"
 	"github.com/agentpulse/notification-service/pkg/delivery"
@@ -80,6 +81,7 @@ type Server struct {
 	rules           *rules.Service
 	channelTester   *channels.Tester
 	preferences     *preferences.Service
+	contacts        *contacts.Service
 	broker          *stream.Broker
 	// shutdown is closed when the server stops, so live streams end instead of delaying shutdown.
 	shutdown        chan struct{}
@@ -182,6 +184,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		return nil, fmt.Errorf("init preferences: %w", err)
 	}
 	s.preferences = prefService
+	s.contacts = contacts.NewService(s.initContactsStore())
 	s.inbox = inbox.NewService(eventRepo, s.initInboxRepository())
 	s.insights = insights.NewService(s.inbox)
 	s.deliveryService = deliverySvc
@@ -355,6 +358,13 @@ func (s *Server) initPreferencesStore() preferences.Store {
 		return preferences.NewMemoryStore()
 	}
 	return preferences.NewPostgresStore(s.sqlDB)
+}
+
+func (s *Server) initContactsStore() contacts.Store {
+	if s.sqlDB == nil {
+		return contacts.NewMemoryStore()
+	}
+	return contacts.NewPostgresStore(s.sqlDB)
 }
 
 func migrate(ctx context.Context, sqlDB *sql.DB) error {

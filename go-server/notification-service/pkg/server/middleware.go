@@ -50,7 +50,7 @@ func (r *statusRecorder) status() int {
 // knownRoutes is the closed set of metric labels; anything else is "other" so
 // scanners probing random paths cannot create unbounded label cardinality.
 var knownRoutes = map[string]bool{
-	"/notify": true, "/health": true, "/metrics": true, "/webhooks/github": true, "/feedback": true, "/events": true,
+	"/notify": true, "/health": true, "/healthz": true, "/v1/tenants": true, "/metrics": true, "/webhooks/github": true, "/feedback": true, "/events": true,
 	inboxPrefix:      true,
 	"/api/analytics": true, "/api/activity": true, "/api/rules": true, "/api/policies": true,
 	"/api/channels": true, "/api/deliveries": true, "/api/auth": true, "/api/users": true, "/api/audit": true, "/api/overrides": true, "/api/digests": true, "/api/explain": true, "/api/attention": true, "/api/learning": true, "/api/events": true, "/api/mcp": true, "/api/traces": true, "/api/me": true, "/api/integrations": true, "/api/preferences": true, "/api/stream": true,
@@ -63,6 +63,14 @@ func routeLabel(path string) string {
 	}
 	if knownRoutes[path] {
 		return path
+	}
+	// /v1/tenants/{tenantId}/... collapses to its collection: tenant and user ids are unbounded.
+	if rest, ok := strings.CutPrefix(path, "/v1/"); ok {
+		collection := "/v1/" + strings.SplitN(rest, "/", 2)[0]
+		if knownRoutes[collection] {
+			return collection
+		}
+		return "other"
 	}
 	// /api/rules/{id} and similar collapse to their collection for the same reason.
 	if rest, ok := strings.CutPrefix(path, "/api/"); ok {
@@ -97,7 +105,7 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	service := principal{service: true}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if key := r.Header.Get("X-API-Key"); key != "" && s.cfg.APIKey != "" {
+		if key := apiKeyFrom(r); key != "" && s.cfg.APIKey != "" {
 			if !validAPIKey(s.cfg.APIKey, key) {
 				util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: "missing or invalid api key"})
 				return
@@ -129,6 +137,18 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// apiKeyFrom returns the API key a request carries: X-API-Key, or else a Bearer token in
+// Authorization. App integrations use the Bearer form.
+func apiKeyFrom(r *http.Request) string {
+	if key := r.Header.Get("X-API-Key"); key != "" {
+		return key
+	}
+	if scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && strings.EqualFold(scheme, "Bearer") {
+		return strings.TrimSpace(token)
+	}
+	return ""
+}
+
 // validAPIKey compares in constant time. Hashing first makes both inputs the
 // same length, so the comparison does not leak the length of the real key.
 func validAPIKey(want, got string) bool {
@@ -144,7 +164,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-API-Key, X-Request-ID, X-CSRF-Token")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Authorization, X-Request-ID, X-CSRF-Token")
 			// Cookies cross origins only for an origin named exactly: a "*" entry never gets credentials.
 			if originExact(s.cfg, origin) {
 				w.Header().Set("Access-Control-Allow-Credentials", "true")
