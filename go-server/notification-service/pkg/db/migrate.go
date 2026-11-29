@@ -290,9 +290,6 @@ func Migrate(ctx context.Context, db Execer) error {
 		`CREATE INDEX IF NOT EXISTS events_tenant_idx ON events (tenant_id, created_at DESC)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS events_tenant_idempotency_idx ON events (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS events_in_app_feed_idx ON events (tenant_id, recipient_id, created_at DESC, id DESC) WHERE in_app`,
-		`ALTER TABLE policy_rules ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
-		`ALTER TABLE policy_rules ADD COLUMN IF NOT EXISTS match_any JSONB`,
-		`CREATE INDEX IF NOT EXISTS policy_rules_tenant_idx ON policy_rules (tenant_id, position)`,
 		`ALTER TABLE overrides ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
 		`ALTER TABLE feedback ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
 		`ALTER TABLE digests ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
@@ -311,6 +308,18 @@ func Migrate(ctx context.Context, db Execer) error {
 			phone         TEXT NOT NULL DEFAULT '',
 			updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			PRIMARY KEY (tenant_id, user_id)
+		)`,
+		// Rules an app integration registers, per tenant (milestone 40a-2). They are kept apart
+		// from policy_rules because both services replace that whole table on a console edit.
+		`CREATE TABLE IF NOT EXISTS tenant_rules (
+			tenant_id  TEXT NOT NULL,
+			id         TEXT NOT NULL,
+			seq        BIGSERIAL,
+			name       TEXT NOT NULL,
+			body       JSONB NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (tenant_id, id),
+			UNIQUE (tenant_id, name)
 		)`,
 	}
 	for _, stmt := range statements {
