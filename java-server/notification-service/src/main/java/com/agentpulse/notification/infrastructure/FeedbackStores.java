@@ -72,7 +72,7 @@ public final class FeedbackStores {
         @Override
         public List<Overrides.Override> load() {
             String sql = "SELECT id, source, event_type, repository, mode, created_by, note, created_at "
-                    + "FROM overrides ORDER BY created_at DESC";
+                    + "FROM overrides WHERE tenant_id = 'default' ORDER BY created_at DESC";
             try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql);
                  ResultSet rs = ps.executeQuery()) {
                 List<Overrides.Override> out = new ArrayList<>();
@@ -114,7 +114,7 @@ public final class FeedbackStores {
         @Override
         public void delete(String id) {
             try (Connection c = dataSource.getConnection();
-                 PreparedStatement ps = c.prepareStatement("DELETE FROM overrides WHERE id = ?")) {
+                 PreparedStatement ps = c.prepareStatement("DELETE FROM overrides WHERE id = ? AND tenant_id = 'default'")) {
                 ps.setString(1, id);
                 if (ps.executeUpdate() == 0) {
                     throw new Overrides.NotFoundException();
@@ -189,7 +189,7 @@ public final class FeedbackStores {
         @Override
         public List<Feedback.Entry> list(Feedback.Filter f) {
             String sql = "SELECT id, event_id, user_id, action, scope, reason, override_id, source, event_type, repository, "
-                    + "created_at FROM feedback WHERE (? = '' OR event_id = ?) AND (? = '' OR user_id = ?) AND created_at >= ? "
+                    + "created_at FROM feedback WHERE tenant_id = 'default' AND (? = '' OR event_id = ?) AND (? = '' OR user_id = ?) AND created_at >= ? "
                     + "ORDER BY created_at DESC LIMIT ?";
             try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setString(1, f.eventId());

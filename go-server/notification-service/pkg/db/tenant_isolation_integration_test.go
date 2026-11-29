@@ -1,0 +1,224 @@
+//go:build integration
+
+package db_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/agentpulse/notification-service/pkg/attention"
+	"github.com/agentpulse/notification-service/pkg/db/dbtest"
+	"github.com/agentpulse/notification-service/pkg/delivery"
+	"github.com/agentpulse/notification-service/pkg/event"
+	"github.com/agentpulse/notification-service/pkg/feedback"
+	"github.com/agentpulse/notification-service/pkg/inbox"
+	"github.com/agentpulse/notification-service/pkg/learning"
+	"github.com/agentpulse/notification-service/pkg/overrides"
+)
+
+// seed puts one row of the console workspace and one of an app tenant in every table that
+// carries tenant_id, with plain SQL, as no code writes tenant rows through these stores.
+// Rows of the console workspace do not name the column, as the Java service's inserts do not.
+func seed(t *testing.T, conn *sql.DB) {
+	t.Helper()
+	for _, stmt := range []string{
+		`INSERT INTO events (id, source, event_type, attention_class, decision_status, attention_state)
+		 VALUES ('mine-pending','github','push','standard','queued','pending'), ('mine-delayed','github','push','standard','delayed','done')`,
+		`INSERT INTO events (id, source, event_type, attention_class, decision_status, attention_state, tenant_id)
+		 VALUES ('theirs-pending','taskify','task.created','standard','queued','pending','acme'), ('theirs-delayed','taskify','task.created','standard','delayed','done','acme')`,
+
+		`INSERT INTO delivery_jobs (id, event_id, channel, title, status, next_attempt_at)
+		 VALUES ('mine-due','mine-pending','slack','t','pending',NOW() - interval '1 minute'), ('mine-dead','mine-delayed','slack','t','dead',NOW())`,
+		`INSERT INTO delivery_jobs (id, event_id, channel, title, status, next_attempt_at, tenant_id)
+		 VALUES ('theirs-due','theirs-pending','email','t','pending',NOW() - interval '1 hour','acme'), ('theirs-dead','theirs-delayed','email','t','dead',NOW(),'acme')`,
+		`INSERT INTO delivery_jobs (id, event_id, channel, title, status, next_attempt_at, lease_until, tenant_id)
+		 VALUES ('theirs-lease','theirs-pending','slack','t','sending',NOW(),NOW() - interval '1 hour','acme')`,
+
+		`INSERT INTO notification_state (event_id) VALUES ('mine-pending'), ('theirs-pending')`,
+		`INSERT INTO event_trail (event_id, step, at) VALUES ('mine-pending','read',NOW() - interval '1 hour'), ('theirs-pending','read',NOW())`,
+
+		`INSERT INTO digests (id, window_end, body) VALUES ('mine-digest',NOW(),'{"id":"mine-digest"}'), ('mine-personal',NOW(),'{"id":"mine-personal","userId":"u1"}')`,
+		`INSERT INTO digests (id, window_end, body, tenant_id) VALUES
+		 ('theirs-digest',NOW(),'{"id":"theirs-digest"}','acme'), ('theirs-personal',NOW(),'{"id":"theirs-personal","userId":"u1"}','acme')`,
+
+		`INSERT INTO feedback (id, event_id, user_id, action) VALUES ('mine-fb','shared-event','u1','dismissed')`,
+		`INSERT INTO feedback (id, event_id, user_id, action, tenant_id) VALUES ('theirs-fb','shared-event','u1','dismissed','acme')`,
+
+		`INSERT INTO overrides (id, scope_key, source, mode) VALUES ('mine-ov','mine-scope','github','never')`,
+		`INSERT INTO overrides (id, scope_key, source, mode, tenant_id) VALUES ('theirs-ov','t:acme|scope','taskify','never','acme')`,
+
+		`INSERT INTO learning_suggestions (id, status, body) VALUES ('mine-sg','pending','{"id":"mine-sg","status":"pending"}')`,
+		`INSERT INTO learning_suggestions (id, status, body, tenant_id) VALUES ('theirs-sg','pending','{"id":"theirs-sg","status":"pending"}','acme')`,
+
+		`INSERT INTO learning_adjustments (id, scope_key, source, event_type, delta, status, version) VALUES ('mine-adj','mine-scope','github','push',-5,'active',2)`,
+		`INSERT INTO learning_adjustments (id, scope_key, source, event_type, delta, status, version, tenant_id)
+		 VALUES ('theirs-adj','t:acme|scope','taskify','task.created',-5,'active',99,'acme')`,
+	} {
+		if _, err := conn.ExecContext(context.Background(), stmt); err != nil {
+			t.Fatalf("seed: %v\n%s", err, stmt)
+		}
+	}
+}
+
+// only fails unless the ids read are exactly the console workspace's rows.
+func only(t *testing.T, what string, got []string, want ...string) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, id := range got {
+		seen[id] = true
+	}
+	ok := len(got) == len(want)
+	for _, id := range want {
+		ok = ok && seen[id]
+	}
+	if !ok {
+		t.Errorf("%s = %v, want exactly %v", what, got, want)
+	}
+}
+
+func ids[T any](list []T, id func(T) string) []string {
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		out = append(out, id(item))
+	}
+	return out
+}
+
+func must[T any](t *testing.T) func(T, error) T {
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+// count is how many rows still match, to show a refused write changed nothing.
+func count(t *testing.T, conn *sql.DB, query string) int {
+	t.Helper()
+	var n int
+	if err := conn.QueryRowContext(context.Background(), query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// The console workspace's stores never show, claim or change an app tenant's rows.
+func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
+	conn := dbtest.OpenIsolated(t)
+	seed(t, conn)
+	ctx := context.Background()
+	now := time.Now()
+
+	t.Run("events", func(t *testing.T) {
+		repo := event.NewPostgresRepository(conn)
+		id := func(e event.Event) string { return e.ID }
+		only(t, "List", ids(must[[]event.Event](t)(repo.List(ctx)), id), "mine-pending", "mine-delayed")
+		only(t, "ListDelayed", ids(must[[]event.Event](t)(repo.ListDelayed(ctx, 10)), id), "mine-delayed")
+		only(t, "ClaimPending", ids(must[[]event.Event](t)(repo.ClaimPending(ctx, now, time.Minute, 10)), id), "mine-pending")
+		if n := count(t, conn, `SELECT count(*) FROM events WHERE tenant_id = 'acme' AND attention_state = 'pending' AND attention_attempts = 0`); n != 1 {
+			t.Errorf("the worker touched a tenant event: %d untouched", n)
+		}
+		// Ids are unique across tenants, so the duplicate check is deliberately global.
+		if found := must[bool](t)(repo.Exists(ctx, "theirs-pending")); !found {
+			t.Error("Exists must see every tenant's ids")
+		}
+	})
+
+	t.Run("delivery", func(t *testing.T) {
+		store := delivery.NewPostgresStore(conn)
+		id := func(j delivery.Job) string { return j.ID }
+		only(t, "List", ids(must[[]delivery.Job](t)(store.List(ctx, 10)), id), "mine-due", "mine-dead")
+		counts := must[map[delivery.Status]int](t)(store.Counts(ctx))
+		if counts[delivery.StatusPending] != 1 || counts[delivery.StatusDead] != 1 || counts[delivery.StatusSending] != 0 {
+			t.Errorf("Counts = %v", counts)
+		}
+		if err := store.Requeue(ctx, "theirs-dead", now); !errors.Is(err, delivery.ErrNotFound) {
+			t.Errorf("Requeue of a tenant job = %v, want ErrNotFound", err)
+		}
+		if err := store.Requeue(ctx, "theirs-due", now); !errors.Is(err, delivery.ErrNotFound) {
+			t.Errorf("Requeue of a pending tenant job = %v, want ErrNotFound", err)
+		}
+		// A due job and an expired lease of a tenant are both left alone.
+		only(t, "Claim", ids(must[[]delivery.Job](t)(store.Claim(ctx, now, time.Minute, 10)), id), "mine-due")
+		if n := count(t, conn, `SELECT count(*) FROM delivery_jobs WHERE tenant_id = 'acme' AND attempts = 0`); n != 3 {
+			t.Errorf("tenant jobs were changed: %d untouched, want 3", n)
+		}
+	})
+
+	t.Run("inbox", func(t *testing.T) {
+		repo := inbox.NewPostgresRepository(conn)
+		states := must[map[string]inbox.State](t)(repo.All(ctx))
+		if _, ok := states["mine-pending"]; !ok || len(states) != 1 {
+			t.Errorf("All = %v", states)
+		}
+		if s := must[inbox.State](t)(repo.Get(ctx, "theirs-pending")); !s.UpdatedAt.IsZero() {
+			t.Errorf("Get read a tenant's state: %+v", s)
+		}
+		if trail := must[[]inbox.TrailEntry](t)(repo.Trail(ctx, "theirs-pending")); len(trail) != 0 {
+			t.Errorf("Trail = %v", trail)
+		}
+		if trail := must[[]inbox.TrailEntry](t)(repo.Trail(ctx, "mine-pending")); len(trail) != 1 {
+			t.Errorf("own Trail = %v", trail)
+		}
+		// The tenant's row is newer, so a limit of one must still return the workspace's.
+		only(t, "RecentTrail", ids(must[[]inbox.TrailRow](t)(repo.RecentTrail(ctx, 1)), func(r inbox.TrailRow) string { return r.EventID }), "mine-pending")
+	})
+
+	t.Run("digests", func(t *testing.T) {
+		store := attention.NewPostgresDigestStore(conn)
+		id := func(d attention.Digest) string { return d.ID }
+		only(t, "List", ids(must[[]attention.Digest](t)(store.List(ctx, 10)), id), "mine-digest")
+		only(t, "ListFor", ids(must[[]attention.Digest](t)(store.ListFor(ctx, "u1", 10)), id), "mine-personal")
+		if _, err := store.Get(ctx, "theirs-digest"); !errors.Is(err, attention.ErrDigestNotFound) {
+			t.Errorf("Get = %v, want ErrDigestNotFound", err)
+		}
+	})
+
+	t.Run("feedback", func(t *testing.T) {
+		store := feedback.NewPostgresStore(conn)
+		for name, filter := range map[string]feedback.Filter{"all": {}, "by event and person": {EventID: "shared-event", UserID: "u1"}} {
+			only(t, name, ids(must[[]feedback.EventFeedback](t)(store.List(ctx, filter)), func(f feedback.EventFeedback) string { return f.ID }), "mine-fb")
+		}
+	})
+
+	t.Run("overrides", func(t *testing.T) {
+		store := overrides.NewPostgresStore(conn)
+		only(t, "Load", ids(must[[]overrides.Override](t)(store.Load(ctx)), func(o overrides.Override) string { return o.ID }), "mine-ov")
+		if err := store.Delete(ctx, "theirs-ov"); !errors.Is(err, overrides.ErrNotFound) {
+			t.Errorf("Delete = %v, want ErrNotFound", err)
+		}
+		if n := count(t, conn, `SELECT count(*) FROM overrides WHERE id = 'theirs-ov'`); n != 1 {
+			t.Error("the tenant's override was deleted")
+		}
+	})
+
+	t.Run("learning suggestions", func(t *testing.T) {
+		repo := learning.NewPostgresRepository(conn)
+		id := func(s learning.Suggestion) string { return s.ID }
+		for _, status := range []string{"", learning.StatusPending} {
+			only(t, "List "+status, ids(must[[]learning.Suggestion](t)(repo.List(ctx, status)), id), "mine-sg")
+		}
+		if _, err := repo.Get(ctx, "theirs-sg"); !errors.Is(err, learning.ErrNotFound) {
+			t.Errorf("Get = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("learning adjustments", func(t *testing.T) {
+		repo := learning.NewPostgresAdjustments(conn)
+		id := func(a learning.Adjustment) string { return a.ID }
+		for _, status := range []string{"", learning.AdjustmentActive} {
+			only(t, "List "+status, ids(must[[]learning.Adjustment](t)(repo.List(ctx, status)), id), "mine-adj")
+		}
+		if _, err := repo.Get(ctx, "theirs-adj"); !errors.Is(err, learning.ErrAdjustmentNotFound) {
+			t.Errorf("Get = %v, want ErrAdjustmentNotFound", err)
+		}
+		if v := must[int](t)(repo.MaxVersion(ctx)); v != 2 {
+			t.Errorf("MaxVersion = %d, want the workspace's 2", v)
+		}
+	})
+}

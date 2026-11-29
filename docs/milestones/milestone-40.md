@@ -1,13 +1,14 @@
 # Milestone 40: tenant notification API for app integrations (Taskify)
 
-Plan: [tenant-api-plan.md](tenant-api-plan.md) (approved 2026-11-23). Slices 40a to 40d; slice 40a is built in four phases so each one is small enough to review.
+Plan: [tenant-api-plan.md](tenant-api-plan.md) (approved 2026-11-23). Slices 40a to 40d; slice 40a is built in five phases so each one is small enough to review.
 
 | Slice | Phase | Scope | Status |
 |---|---|---|---|
 | 40a | 40a-1 | Foundation: tenant ids, the additive migration, contacts API, Bearer auth, `/healthz` | built |
-| 40a | 40a-2 | Per-tenant rules (`matchAny`, rule order, critical-condition check) and `/v1/rules` | **built, awaiting review** |
-| 40a | 40a-3 | `POST /v1/notify` through the attention pipeline for one recipient | not started |
-| 40a | 40a-4 | Java: `tenant_id = 'default'` filters, shared-database test, contract files, renumbering the roadmap | not started |
+| 40a | 40a-2 | Per-tenant rules (`matchAny`, rule order, critical-condition check) and `/v1/rules` | built |
+| 40a | 40a-3 | Isolation: console reads and both queue dispatchers limited to tenant `default`, Go and Java | **built, awaiting review** |
+| 40a | 40a-4 | `POST /v1/notify` through the attention pipeline for one recipient | not started |
+| 40a | 40a-5 | Contract files, renumbering the roadmap, `docs/app-integration.md` | not started |
 | 40b | | Signed action links, callback, per-user feedback | not started |
 | 40c | | App-submitted learning, feedback analytics | not started |
 | 40d | | In-app feed, Slack direct messages | not started |
@@ -83,3 +84,42 @@ Rules, `/v1/notify`, Java code changes, contract files 19 to 22, roadmap renumbe
 - [ ] The storage change (separate table) is acceptable.
 - [ ] Exact, case-sensitive `payloadMatch` is what Taskify means.
 - [ ] Ignoring channels on a critical rule, rather than refusing them, is right.
+
+## Phase 40a-3: isolation
+
+Built before `/v1/notify` (the plan's order was changed), so that the first tenant row ever written is already invisible to the console and unclaimable by either dispatcher.
+
+### What was built
+Every PostgreSQL read, claim, retry and delete the console workspace uses now filters `tenant_id = 'default'`, in both services:
+
+| Table | Limited | Not limited, on purpose |
+|---|---|---|
+| `events` | list (which feeds the console, inbox, traces, learning, digests, MCP and explanations), attention-worker claim, delayed list (Go) | duplicate check (ids are unique across tenants); retention purge (it applies to everyone) |
+| `delivery_jobs` | claim, list, counts, manual retry | the daily SMS cap counts every tenant, because it limits spend |
+| `notification_state`, `event_trail` (Go) | reads, through the event's tenant | |
+| `digests`, `feedback` | all reads | |
+| `overrides` | load, delete | |
+| `learning_suggestions`, `learning_adjustments` | get, list, newest version | |
+
+No schema change. A console call naming a tenant's delivery, digest, override, suggestion or adjustment by id gets the same answer as an unknown id.
+
+**Java** also refuses to start (after its 60 second wait) against a schema without `events.tenant_id`, so an upgrade that migrates Go first is enforced instead of failing request by request.
+
+### Tests
+- Go `pkg/db/tenant_isolation_integration_test.go`: one console row and one tenant row per table, inserted with plain SQL into a database of its own (`dbtest.OpenIsolated`), then every store read, claim, retry and delete. All eight table groups **were seen to fail without the filters**.
+- Java `PostgresTenantIsolationTest` (7 tests): the same on the Java stores; all 7 **were seen to fail without the filters**.
+- Java `mvn clean verify` on a Go-migrated PostgreSQL 16: 433 tests, 0 failures, 5 skipped (Redis), coverage checks met.
+
+### Notes for 40a-4
+- The in-memory stores have no tenant yet. The fields, and the memory filtering held to the same contracts, come with the code that first writes tenant rows.
+- The Go dispatcher does not claim tenant jobs yet; 40a-4 adds the contact lookup and then lets it.
+- The upserts on `overrides.scope_key` and the learning ids are not filtered: tenant keys (40b, 40c) must be ones a console value can never produce.
+
+### Questions before 40a-4
+1. **Quiet hours and mutes for app users.** The plan stores them in `tenant_preferences` but lists no API that writes them. Proposed: leave the table out until such an API exists; workspace preferences never apply to tenant events.
+2. **Digests for app users.** The plan holds events for a person's digest but lists no API that builds or reads it. Proposed: 40a-4 marks them held and leaves them out of the workspace digest; building tenant digests needs its own decision.
+
+### Review checklist
+- [ ] Every console query on the tables above is covered (search for the table names).
+- [ ] The two deliberate exceptions (retention, SMS cap) are right.
+- [ ] Upgrade order, Go first, is acceptable.

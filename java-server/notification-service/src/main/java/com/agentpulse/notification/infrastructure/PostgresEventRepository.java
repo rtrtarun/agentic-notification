@@ -90,7 +90,7 @@ public final class PostgresEventRepository implements EventRepository {
 
     @Override
     public List<Event> listRecent(int limit) {
-        String sql = "SELECT " + COLUMNS + " FROM events ORDER BY created_at DESC, id DESC LIMIT ?";
+        String sql = "SELECT " + COLUMNS + " FROM events WHERE tenant_id = 'default' ORDER BY created_at DESC, id DESC LIMIT ?";
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, limit);
             try (ResultSet rs = ps.executeQuery()) {

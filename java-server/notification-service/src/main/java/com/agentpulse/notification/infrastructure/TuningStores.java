@@ -156,7 +156,7 @@ public final class TuningStores {
         @Override
         public Tuning.Adjustment get(String id) {
             try (Connection c = dataSource.getConnection();
-                 PreparedStatement ps = c.prepareStatement("SELECT " + COLUMNS + " FROM learning_adjustments WHERE id = ?")) {
+                 PreparedStatement ps = c.prepareStatement("SELECT " + COLUMNS + " FROM learning_adjustments WHERE id = ? AND tenant_id = 'default'")) {
                 ps.setString(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
@@ -171,7 +171,7 @@ public final class TuningStores {
 
         @Override
         public List<Tuning.Adjustment> list(String status) {
-            String sql = "SELECT " + COLUMNS + " FROM learning_adjustments WHERE (? = '' OR status = ?) ORDER BY updated_at DESC, id ASC LIMIT " + LIST_LIMIT;
+            String sql = "SELECT " + COLUMNS + " FROM learning_adjustments WHERE tenant_id = 'default' AND (? = '' OR status = ?) ORDER BY updated_at DESC, id ASC LIMIT " + LIST_LIMIT;
             try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setString(1, status);
                 ps.setString(2, status);
@@ -190,7 +190,7 @@ public final class TuningStores {
         @Override
         public int maxVersion() {
             try (Connection c = dataSource.getConnection();
-                 PreparedStatement ps = c.prepareStatement("SELECT COALESCE(MAX(version), 0) FROM learning_adjustments");
+                 PreparedStatement ps = c.prepareStatement("SELECT COALESCE(MAX(version), 0) FROM learning_adjustments WHERE tenant_id = 'default'");
                  ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getInt(1) : 0;
             } catch (SQLException e) {

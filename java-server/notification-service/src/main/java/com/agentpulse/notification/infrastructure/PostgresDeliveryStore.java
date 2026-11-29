@@ -88,8 +88,8 @@ public final class PostgresDeliveryStore implements DeliveryStore {
     @Override
     public List<Delivery.Job> claim(Instant now, Duration lease, int limit) {
         String sql = "UPDATE delivery_jobs SET status = 'sending', attempts = attempts + 1, lease_until = ?, updated_at = ? "
-                + "WHERE id IN (SELECT id FROM delivery_jobs WHERE (status = 'pending' AND next_attempt_at <= ?) "
-                + "OR (status = 'sending' AND lease_until <= ?) ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED) "
+                + "WHERE id IN (SELECT id FROM delivery_jobs WHERE tenant_id = 'default' AND ((status = 'pending' AND next_attempt_at <= ?) "
+                + "OR (status = 'sending' AND lease_until <= ?)) ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED) "
                 + "RETURNING " + COLUMNS;
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setObject(1, ts(now.plus(lease)));
@@ -124,14 +124,14 @@ public final class PostgresDeliveryStore implements DeliveryStore {
     public void requeue(String id, Instant now) {
         try (Connection c = dataSource.getConnection();
              PreparedStatement ps = c.prepareStatement("UPDATE delivery_jobs SET status = 'pending', attempts = 0, "
-                     + "next_attempt_at = ?, updated_at = ? WHERE id = ? AND status = 'dead'")) {
+                     + "next_attempt_at = ?, updated_at = ? WHERE id = ? AND status = 'dead' AND tenant_id = 'default'")) {
             ps.setObject(1, ts(now));
             ps.setObject(2, ts(now));
             ps.setString(3, id);
             if (ps.executeUpdate() > 0) {
                 return;
             }
-            try (PreparedStatement q = c.prepareStatement("SELECT status FROM delivery_jobs WHERE id = ?")) {
+            try (PreparedStatement q = c.prepareStatement("SELECT status FROM delivery_jobs WHERE id = ? AND tenant_id = 'default'")) {
                 q.setString(1, id);
                 try (ResultSet rs = q.executeQuery()) {
                     if (!rs.next()) {
@@ -161,7 +161,7 @@ public final class PostgresDeliveryStore implements DeliveryStore {
     @Override
     public List<Delivery.Job> list(int limit) {
         try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement("SELECT " + COLUMNS + " FROM delivery_jobs ORDER BY created_at DESC LIMIT ?")) {
+             PreparedStatement ps = c.prepareStatement("SELECT " + COLUMNS + " FROM delivery_jobs WHERE tenant_id = 'default' ORDER BY created_at DESC LIMIT ?")) {
             ps.setInt(1, limit);
             try (ResultSet rs = ps.executeQuery()) {
                 return collect(rs);
@@ -174,7 +174,7 @@ public final class PostgresDeliveryStore implements DeliveryStore {
     @Override
     public Map<String, Integer> counts() {
         try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement("SELECT status, COUNT(*) FROM delivery_jobs GROUP BY status");
+             PreparedStatement ps = c.prepareStatement("SELECT status, COUNT(*) FROM delivery_jobs WHERE tenant_id = 'default' GROUP BY status");
              ResultSet rs = ps.executeQuery()) {
             Map<String, Integer> out = new HashMap<>();
             while (rs.next()) {

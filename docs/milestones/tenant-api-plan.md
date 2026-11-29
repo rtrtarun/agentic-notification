@@ -1,6 +1,6 @@
 # Milestone 40 plan: tenant notification API for app integrations (Taskify)
 
-Status: **approved by the owner on 2026-11-23 ("start the implementation phase wise"). Building now; progress is in [milestone-40.md](milestone-40.md).** Build order: 40a, 40b, 40c, 40d, stopping after each slice for review. Slice 40a is built in four phases (40a-1 to 40a-4), each committed and reviewed before the next; see the record.
+Status: **approved by the owner on 2026-11-23 ("start the implementation phase wise"). Building now; progress is in [milestone-40.md](milestone-40.md).** Build order: 40a, 40b, 40c, 40d, stopping after each slice for review. Slice 40a is built in five phases (40a-1 to 40a-5), each committed and reviewed before the next; the isolation work comes before `/v1/notify`. See the record.
 
 Source: Taskify's blockers document (option B, decided by the owner on 2026-11-22). It asks AgentPulse to add R1 to R9: tenants, a per-recipient `/notify` that goes through the attention pipeline, signed action callbacks, per-user feedback, a per-tenant rules API, learning suggestions an app can submit, feedback analytics, a per-user in-app feed, and `/healthz`.
 

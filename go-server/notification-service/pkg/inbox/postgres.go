@@ -34,8 +34,14 @@ func scanState(row interface{ Scan(...any) error }) (State, error) {
 	return s, nil
 }
 
+// workspaceOnly keeps a query on notification_state or event_trail to the console
+// workspace's events; rows of an app integration's events are never read here.
+func workspaceOnly(table string) string {
+	return `EXISTS (SELECT 1 FROM events e WHERE e.id = ` + table + `.event_id AND e.tenant_id = 'default')`
+}
+
 func (r *PostgresRepository) All(ctx context.Context) (map[string]State, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+stateColumns+` FROM notification_state`)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+stateColumns+` FROM notification_state WHERE `+workspaceOnly("notification_state"))
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +61,7 @@ func (r *PostgresRepository) All(ctx context.Context) (map[string]State, error) 
 }
 
 func (r *PostgresRepository) Get(ctx context.Context, id string) (State, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+stateColumns+` FROM notification_state WHERE event_id = $1`, id)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+stateColumns+` FROM notification_state WHERE event_id = $1 AND `+workspaceOnly("notification_state"), id)
 	if err != nil {
 		return State{}, err
 	}
@@ -93,7 +99,7 @@ func (r *PostgresRepository) AppendTrail(ctx context.Context, id string, e Trail
 
 func (r *PostgresRepository) Trail(ctx context.Context, id string) ([]TrailEntry, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT step, detail, at FROM event_trail WHERE event_id = $1 ORDER BY at, id`, id)
+		`SELECT step, detail, at FROM event_trail WHERE event_id = $1 AND `+workspaceOnly("event_trail")+` ORDER BY at, id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +117,7 @@ func (r *PostgresRepository) Trail(ctx context.Context, id string) ([]TrailEntry
 
 func (r *PostgresRepository) RecentTrail(ctx context.Context, limit int) ([]TrailRow, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT event_id, step, detail, at FROM event_trail ORDER BY at DESC, id DESC LIMIT $1`, limit)
+		`SELECT event_id, step, detail, at FROM event_trail WHERE `+workspaceOnly("event_trail")+` ORDER BY at DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}

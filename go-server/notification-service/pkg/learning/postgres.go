@@ -36,7 +36,7 @@ func (p *PostgresRepository) Save(ctx context.Context, s Suggestion) error {
 // Get implements Repository.
 func (p *PostgresRepository) Get(ctx context.Context, id string) (Suggestion, error) {
 	var body []byte
-	err := p.db.QueryRowContext(ctx, `SELECT body FROM learning_suggestions WHERE id = $1`, id).Scan(&body)
+	err := p.db.QueryRowContext(ctx, `SELECT body FROM learning_suggestions WHERE id = $1 AND tenant_id = 'default'`, id).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Suggestion{}, ErrNotFound
 	}
@@ -50,7 +50,7 @@ func (p *PostgresRepository) Get(ctx context.Context, id string) (Suggestion, er
 // List implements Repository.
 func (p *PostgresRepository) List(ctx context.Context, status string) ([]Suggestion, error) {
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT body FROM learning_suggestions WHERE ($1 = '' OR status = $1) ORDER BY updated_at DESC, id ASC LIMIT 500`, status)
+		SELECT body FROM learning_suggestions WHERE tenant_id = 'default' AND ($1 = '' OR status = $1) ORDER BY updated_at DESC, id ASC LIMIT 500`, status)
 	if err != nil {
 		return nil, err
 	}

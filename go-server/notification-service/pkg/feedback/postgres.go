@@ -35,7 +35,7 @@ func (p *PostgresStore) List(ctx context.Context, f Filter) ([]EventFeedback, er
 	rows, err := p.db.QueryContext(ctx, `
 		SELECT id, event_id, user_id, action, scope, reason, override_id, source, event_type, repository, created_at
 		FROM feedback
-		WHERE ($1 = '' OR event_id = $1) AND ($2 = '' OR user_id = $2) AND created_at >= $3
+		WHERE tenant_id = 'default' AND ($1 = '' OR event_id = $1) AND ($2 = '' OR user_id = $2) AND created_at >= $3
 		ORDER BY created_at DESC LIMIT $4`, f.EventID, f.UserID, f.Since, limit)
 	if err != nil {
 		return nil, err

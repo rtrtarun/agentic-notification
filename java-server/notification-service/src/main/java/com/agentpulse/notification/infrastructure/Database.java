@@ -64,13 +64,15 @@ public final class Database {
         SQLException last;
         while (true) {
             try (Connection c = source.getConnection(); Statement s = c.createStatement()) {
-                s.execute("SELECT " + EVENT_COLUMNS + " FROM events LIMIT 0");
+                // tenant_id is not among the columns read, but every query filters on it, so an older schema must
+                // stop the start here rather than fail request by request.
+                s.execute("SELECT " + EVENT_COLUMNS + ", tenant_id FROM events LIMIT 0");
                 return;
             } catch (SQLException e) {
                 last = e;
             }
             if (System.nanoTime() >= deadline) {
-                throw new PortException("the events table is not ready (the Go service creates the schema; start it first): "
+                throw new PortException("the events table is not ready (the Go service creates the schema; start it, or upgrade it, first): "
                         + last.getMessage(), last);
             }
             try {

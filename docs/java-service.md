@@ -68,6 +68,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - CI: the `java-service` job is green on PR #20 (39a) and PR #21 (39b).
 
 ## Known behaviours
+- **App tenants (milestone 40a-3).** The Go service can store data for an app integration's tenants in the shared tables. This service reads, claims, retries and deletes only the console workspace's rows (`tenant_id = 'default'`); the tenant API itself is Go only. It needs a schema with `events.tenant_id`, so upgrade the Go service first.
 - The SSRF check is pre-flight (resolve, refuse private addresses, connect), not dial-time as in Go (finding F6, milestone 44). Redirects are never followed.
 - Rule patterns support `*` and `?` as `path.Match` does; character classes and escapes are rejected at load.
 - Both services edit `policy_rules`; only the service that changed a rule reloads immediately. The overrides cache is per process, so a change made elsewhere reaches this one on restart.

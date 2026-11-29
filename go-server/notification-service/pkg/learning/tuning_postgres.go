@@ -44,7 +44,7 @@ func (p *PostgresAdjustments) Save(ctx context.Context, a Adjustment) error {
 
 // Get implements AdjustmentRepository.
 func (p *PostgresAdjustments) Get(ctx context.Context, id string) (Adjustment, error) {
-	row := p.db.QueryRowContext(ctx, `SELECT `+adjustmentColumns+` FROM learning_adjustments WHERE id = $1`, id)
+	row := p.db.QueryRowContext(ctx, `SELECT `+adjustmentColumns+` FROM learning_adjustments WHERE id = $1 AND tenant_id = 'default'`, id)
 	a, err := scanAdjustment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Adjustment{}, ErrAdjustmentNotFound
@@ -55,7 +55,7 @@ func (p *PostgresAdjustments) Get(ctx context.Context, id string) (Adjustment, e
 // List implements AdjustmentRepository.
 func (p *PostgresAdjustments) List(ctx context.Context, status string) ([]Adjustment, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT `+adjustmentColumns+` FROM learning_adjustments
-		WHERE ($1 = '' OR status = $1) ORDER BY updated_at DESC, id ASC LIMIT 500`, status)
+		WHERE tenant_id = 'default' AND ($1 = '' OR status = $1) ORDER BY updated_at DESC, id ASC LIMIT 500`, status)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func (p *PostgresAdjustments) List(ctx context.Context, status string) ([]Adjust
 // MaxVersion implements AdjustmentRepository.
 func (p *PostgresAdjustments) MaxVersion(ctx context.Context) (int, error) {
 	var v int
-	err := p.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM learning_adjustments`).Scan(&v)
+	err := p.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM learning_adjustments WHERE tenant_id = 'default'`).Scan(&v)
 	return v, err
 }
 

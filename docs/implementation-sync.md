@@ -65,6 +65,7 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | Placeholder `example` identity renamed to `agentpulse` (Java package, Go module) | Owner decision after the M34 review | M34 |
 | Tenant rules live in their own `tenant_rules` table, not in `policy_rules` (a change from the milestone 40 plan) | Both services save console rules by replacing the whole of `policy_rules`, which would delete tenant rules and load them into the workspace engine | M40a-2 |
 | A tenant rule's `matchAny` entries are `{eventTypes, payloadMatch}` with exact, case-sensitive equality; a critical tenant rule may list channels, which are ignored; an identical repeat of a create returns the same id | The shape and retry behaviour of Taskify's client | M40a-2 |
+| Console queries filter `tenant_id = 'default'` in both services before any code writes tenant rows. Exceptions: the duplicate check (ids are unique across tenants), retention (applies to everyone) and the SMS daily cap (limits spend) | A tenant's data must never reach the console or workspace channels | M40a-3 |
 | `PROMPT_SPEC.md` stays untracked | It is an input prompt, not product documentation | M27 |
 
 ## 4. Verification gates
@@ -90,6 +91,7 @@ Coverage is below 80 percent locally in `db`, `event`, `feedback`, `inbox`, `mai
 3. **Versioning policy.** Answered for now: a release is cut when the owner asks, with the minor number following the milestone (`0.39.0` covers milestones 37 to 39b). Still open: start at `1.0.0` for the first hosted release?
 4. **MCP and notifications.** A `tools/call` sent as a JSON-RPC notification (no id) still runs, in both services, and is locked in contract file 17 for parity. Keep it, or refuse to run tools without an id?
 5. **App integration user ids (milestone 40a-1).** The plan fixes no format for `userId`. Built as `^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$`. Taskify's contract (R2.4) allows 1 to 128 characters from space to tilde, which is wider: confirm its ids fit, or widen ours.
+6. **Quiet hours, mutes and digests for app users (milestone 40a-4).** The plan stores preferences and holds events for a person's digest, but lists no API that writes the preferences or builds or reads the digest. Build neither until there is one?
 
 Answered or scheduled: two dispatchers (`DISPATCHER_ENABLED`, PR #13); Java retention and the F10 read window (milestone 42); rate limiting F1, the critical double send F2 and the trusted proxy F11 (milestone 44); per-person delivery, email verification and password reset (milestone 46); multi-tenancy (milestone 49). See [roadmap.md](roadmap.md).
 
