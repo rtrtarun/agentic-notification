@@ -279,6 +279,48 @@ func Migrate(ctx context.Context, db Execer) error {
 			ip     TEXT NOT NULL DEFAULT '',
 			detail TEXT NOT NULL DEFAULT ''
 		)`,
+		// Tenants (milestone 40a): an app integration's data lives beside the console workspace,
+		// which is tenant 'default'. Only columns with defaults, new indexes and new tables are
+		// added here: no existing key or ON CONFLICT target changes, so the Java service, which
+		// does not name these columns, keeps working and writes tenant 'default'.
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS recipient_id TEXT`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS idempotency_key TEXT`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS in_app BOOLEAN NOT NULL DEFAULT FALSE`,
+		`CREATE INDEX IF NOT EXISTS events_tenant_idx ON events (tenant_id, created_at DESC)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS events_tenant_idempotency_idx ON events (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS events_in_app_feed_idx ON events (tenant_id, recipient_id, created_at DESC, id DESC) WHERE in_app`,
+		`ALTER TABLE overrides ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE feedback ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE digests ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE learning_suggestions ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS recipient_id TEXT`,
+		`CREATE INDEX IF NOT EXISTS feedback_tenant_idx ON feedback (tenant_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS delivery_jobs_tenant_idx ON delivery_jobs (tenant_id, status, next_attempt_at)`,
+		// How to reach a person, per tenant. Addresses are read at send time, never copied into jobs.
+		`CREATE TABLE IF NOT EXISTS contacts (
+			tenant_id     TEXT NOT NULL,
+			user_id       TEXT NOT NULL,
+			email         TEXT NOT NULL DEFAULT '',
+			slack_user_id TEXT NOT NULL DEFAULT '',
+			phone         TEXT NOT NULL DEFAULT '',
+			updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (tenant_id, user_id)
+		)`,
+		// Rules an app integration registers, per tenant (milestone 40a-2). They are kept apart
+		// from policy_rules because both services replace that whole table on a console edit.
+		`CREATE TABLE IF NOT EXISTS tenant_rules (
+			tenant_id  TEXT NOT NULL,
+			id         TEXT NOT NULL,
+			seq        BIGSERIAL,
+			name       TEXT NOT NULL,
+			body       JSONB NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (tenant_id, id),
+			UNIQUE (tenant_id, name)
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

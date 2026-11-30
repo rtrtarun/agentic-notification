@@ -63,6 +63,8 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | `/health` is not traced (no span, no `traceparent`); only bit 0 of the traceparent flags means sampled, and only sampled spans are exported | Probes would fill the trace store; the caller's sampling decision is respected | M39 plan, M39c |
 | Java passes the span context explicitly as a parameter (no `ThreadLocal`, no exchange attributes) | Owner guardrail; nothing hidden per thread | M39c |
 | Placeholder `example` identity renamed to `agentpulse` (Java package, Go module) | Owner decision after the M34 review | M34 |
+| Tenant rules live in their own `tenant_rules` table, not in `policy_rules` (a change from the milestone 40 plan) | Both services save console rules by replacing the whole of `policy_rules`, which would delete tenant rules and load them into the workspace engine | M40a-2 |
+| A tenant rule's `matchAny` entries are `{eventTypes, payloadMatch}` with exact, case-sensitive equality; a critical tenant rule may list channels, which are ignored; an identical repeat of a create returns the same id | The shape and retry behaviour of Taskify's client | M40a-2 |
 | `PROMPT_SPEC.md` stays untracked | It is an input prompt, not product documentation | M27 |
 
 ## 4. Verification gates
@@ -87,6 +89,7 @@ Coverage is below 80 percent locally in `db`, `event`, `feedback`, `inbox`, `mai
 2. **Critical delivery inside the request (F3).** Keep it (a failure makes the sender retry) or accept a bounded wait? Today the slowest channel sets webhook latency (10 s provider timeout, 40 s server write timeout).
 3. **Versioning policy.** Answered for now: a release is cut when the owner asks, with the minor number following the milestone (`0.39.0` covers milestones 37 to 39b). Still open: start at `1.0.0` for the first hosted release?
 4. **MCP and notifications.** A `tools/call` sent as a JSON-RPC notification (no id) still runs, in both services, and is locked in contract file 17 for parity. Keep it, or refuse to run tools without an id?
+5. **App integration user ids (milestone 40a-1).** The plan fixes no format for `userId`. Built as `^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$`. Taskify's contract (R2.4) allows 1 to 128 characters from space to tilde, which is wider: confirm its ids fit, or widen ours.
 
 Answered or scheduled: two dispatchers (`DISPATCHER_ENABLED`, PR #13); Java retention and the F10 read window (milestone 42); rate limiting F1, the critical double send F2 and the trusted proxy F11 (milestone 44); per-person delivery, email verification and password reset (milestone 46); multi-tenancy (milestone 49). See [roadmap.md](roadmap.md).
 
@@ -117,6 +120,8 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | L5 | Low | Not searched: every discarded error | Milestone 45 |
 
 ## 7. Owner decisions (dated)
+- **2026-11-28, milestone 40a-2:** accepted, including the changes from the plan. Each phase gets its own pull request, and commits carry no `Co-Authored-By` trailer.
+- **2026-11-23, milestone 40 plan:** approved ([milestones/tenant-api-plan.md](milestones/tenant-api-plan.md)); slice 40a is built in phases, each reviewed before the next.
 - **2026-11-21, slice 39c review:** contract file 18 and the Go change that stops tracing `/health` accepted; merged as PR #24. For 39d: check spans as Jaeger parsed them (not only the collector's 200), one trace across both services, the Python SDK and console against Java, record client versions and protocol findings, fix bugs but keep any protocol upgrade out of scope.
 - **2026-11-21, milestone 39 plan:** approved with four decisions (hand-written OTLP/HTTP JSON exporter in both services; slices 39a to 39d with a stop after each; Claude Code, the MCP Inspector and Jaeger v2 for the real-client check; MCP protocol `2024-11-05` kept) and extra guardrails per slice, recorded in [milestones/milestone-39-plan.md](milestones/milestone-39-plan.md).
 - **2026-11-21, slice 39a review:** the Go tie-break change and Java's fixed order for two bad ids accepted; the in-memory stores to order like PostgreSQL (done). Merged as PR #20.
