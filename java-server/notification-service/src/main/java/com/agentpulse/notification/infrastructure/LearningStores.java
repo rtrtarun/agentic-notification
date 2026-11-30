@@ -92,7 +92,7 @@ public final class LearningStores {
         @Override
         public Learning.Suggestion get(String id) {
             try (Connection c = dataSource.getConnection();
-                 PreparedStatement ps = c.prepareStatement("SELECT body FROM learning_suggestions WHERE id = ?")) {
+                 PreparedStatement ps = c.prepareStatement("SELECT body FROM learning_suggestions WHERE id = ? AND tenant_id = 'default'")) {
                 ps.setString(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
@@ -107,7 +107,7 @@ public final class LearningStores {
 
         @Override
         public List<Learning.Suggestion> list(String status) {
-            String sql = "SELECT body FROM learning_suggestions WHERE (? = '' OR status = ?) ORDER BY updated_at DESC, id ASC LIMIT " + LIST_LIMIT;
+            String sql = "SELECT body FROM learning_suggestions WHERE tenant_id = 'default' AND (? = '' OR status = ?) ORDER BY updated_at DESC, id ASC LIMIT " + LIST_LIMIT;
             try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setString(1, status);
                 ps.setString(2, status);

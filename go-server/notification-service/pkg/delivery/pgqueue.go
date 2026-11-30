@@ -65,7 +65,8 @@ func (p *PostgresStore) Claim(ctx context.Context, now time.Time, lease time.Dur
 		UPDATE delivery_jobs SET status = 'sending', attempts = attempts + 1, lease_until = $2, updated_at = $1
 		WHERE id IN (
 			SELECT id FROM delivery_jobs
-			WHERE (status = 'pending' AND next_attempt_at <= $1) OR (status = 'sending' AND lease_until <= $1)
+			WHERE tenant_id = 'default'
+			  AND ((status = 'pending' AND next_attempt_at <= $1) OR (status = 'sending' AND lease_until <= $1))
 			ORDER BY next_attempt_at LIMIT $3 FOR UPDATE SKIP LOCKED)
 		RETURNING `+jobColumns, now, now.Add(lease), limit)
 	if err != nil {
@@ -92,7 +93,7 @@ func (p *PostgresStore) Fail(ctx context.Context, id, errText string, retryAt *t
 func (p *PostgresStore) Requeue(ctx context.Context, id string, now time.Time) error {
 	res, err := p.db.ExecContext(ctx, `
 		UPDATE delivery_jobs SET status = 'pending', attempts = 0, next_attempt_at = $2, updated_at = $2
-		WHERE id = $1 AND status = 'dead'`, id, now)
+		WHERE id = $1 AND status = 'dead' AND tenant_id = 'default'`, id, now)
 	if err != nil {
 		return err
 	}
@@ -100,7 +101,7 @@ func (p *PostgresStore) Requeue(ctx context.Context, id string, now time.Time) e
 		return nil
 	}
 	var status string
-	err = p.db.QueryRowContext(ctx, `SELECT status FROM delivery_jobs WHERE id = $1`, id).Scan(&status)
+	err = p.db.QueryRowContext(ctx, `SELECT status FROM delivery_jobs WHERE id = $1 AND tenant_id = 'default'`, id).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -123,7 +124,7 @@ func (p *PostgresStore) exec(ctx context.Context, query string, args ...any) err
 
 // List implements Store.
 func (p *PostgresStore) List(ctx context.Context, limit int) ([]Job, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT `+jobColumns+` FROM delivery_jobs ORDER BY created_at DESC LIMIT $1`, limit)
+	rows, err := p.db.QueryContext(ctx, `SELECT `+jobColumns+` FROM delivery_jobs WHERE tenant_id = 'default' ORDER BY created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +133,7 @@ func (p *PostgresStore) List(ctx context.Context, limit int) ([]Job, error) {
 
 // Counts implements Store.
 func (p *PostgresStore) Counts(ctx context.Context) (map[Status]int, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM delivery_jobs GROUP BY status`)
+	rows, err := p.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM delivery_jobs WHERE tenant_id = 'default' GROUP BY status`)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +150,8 @@ func (p *PostgresStore) Counts(ctx context.Context) (map[Status]int, error) {
 	return out, rows.Err()
 }
 
-// CountSent implements Store.
+// CountSent implements Store. It counts every tenant's messages: the daily cap it serves
+// limits what the deployment spends.
 func (p *PostgresStore) CountSent(ctx context.Context, channel string, since time.Time) (int, error) {
 	var n int
 	err := p.db.QueryRowContext(ctx,

@@ -6,3 +6,7 @@ PostgreSQL connection and schema.
 - `Migrate` — idempotent statements. `MigrateLocked` runs them in one transaction under `pg_advisory_xact_lock`, so replicas starting together migrate one at a time and a failure rolls back.
 
 See also `dbtest` (`pkg/db/dbtest`): opens a migrated database for integration tests.
+
+`dbtest.OpenIsolated` creates and drops a database for a test that must know every row (the role needs `CREATEDB`).
+
+**Tenancy rule:** `tenant_id = 'default'` is the console workspace. Every console query on a table with `tenant_id` filters on it; `tenant_isolation_integration_test.go` inserts tenant rows with plain SQL and checks that no store shows, claims or changes them. Add a new store method to that test.

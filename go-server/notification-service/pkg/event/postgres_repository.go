@@ -88,7 +88,7 @@ const eventColumns = `id, source, event_type, repository,
 	payload, dedup_key, thread_id, merged_into, created_at, trace_id, parent_event_id, agent_name`
 
 func (r *PostgresRepository) List(ctx context.Context) ([]Event, error) {
-	rows, err := r.queryer.QueryContext(ctx, `SELECT `+eventColumns+` FROM events ORDER BY created_at DESC, id DESC LIMIT $1`, DefaultListLimit)
+	rows, err := r.queryer.QueryContext(ctx, `SELECT `+eventColumns+` FROM events WHERE tenant_id = 'default' ORDER BY created_at DESC, id DESC LIMIT $1`, DefaultListLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +161,8 @@ func (r *PostgresRepository) ClaimPending(ctx context.Context, now time.Time, le
 		UPDATE events SET attention_state = 'processing', attention_lease_until = $2, attention_attempts = attention_attempts + 1
 		WHERE id IN (
 			SELECT id FROM events
-			WHERE attention_class IN ('standard', 'background')
+			WHERE tenant_id = 'default'
+			  AND attention_class IN ('standard', 'background')
 			  AND decision_status = 'queued'
 			  AND (attention_state = 'pending' OR (attention_state = 'processing' AND attention_lease_until <= $1))
 			ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED)
@@ -176,7 +177,7 @@ func (r *PostgresRepository) ClaimPending(ctx context.Context, now time.Time, le
 func (r *PostgresRepository) ListDelayed(ctx context.Context, limit int) ([]Event, error) {
 	rows, err := r.queryer.QueryContext(ctx, `
 		SELECT `+eventColumns+` FROM events
-		WHERE decision_status = 'delayed' AND attention_class <> 'critical'
+		WHERE tenant_id = 'default' AND decision_status = 'delayed' AND attention_class <> 'critical'
 		ORDER BY created_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, err

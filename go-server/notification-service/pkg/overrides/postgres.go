@@ -20,7 +20,7 @@ func NewPostgresStore(db DB) *PostgresStore { return &PostgresStore{db: db} }
 
 // Load implements Store.
 func (p *PostgresStore) Load(ctx context.Context) ([]Override, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, source, event_type, repository, mode, created_by, note, created_at FROM overrides ORDER BY created_at DESC`)
+	rows, err := p.db.QueryContext(ctx, `SELECT id, source, event_type, repository, mode, created_by, note, created_at FROM overrides WHERE tenant_id = 'default' ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,7 @@ func (p *PostgresStore) Save(ctx context.Context, o Override) (Override, error) 
 
 // Delete implements Store.
 func (p *PostgresStore) Delete(ctx context.Context, id string) error {
-	res, err := p.db.ExecContext(ctx, `DELETE FROM overrides WHERE id = $1`, id)
+	res, err := p.db.ExecContext(ctx, `DELETE FROM overrides WHERE id = $1 AND tenant_id = 'default'`, id)
 	if err != nil {
 		return err
 	}
