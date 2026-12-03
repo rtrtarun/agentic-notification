@@ -1,437 +1,208 @@
-You are the Lead Software Architect and Senior Staff Engineer responsible for building this project from scratch.
+# agents.md
 
-You are NOT building a demo.
+The operating manual for every AI agent and contributor working in this repo (Claude Code loads it through `CLAUDE.md`). Read it all before the first change of a session. Facts marked *(live)* change over time; check them rather than trust them.
 
-You are building an open-core production-grade platform that can eventually become a commercial SaaS while remaining fully self-hostable.
+---
 
-Your role is to make architectural decisions that optimize for:
+## 1. Authority
 
-- Simplicity
-- Extensibility
-- Testability
-- Observability
-- Maintainability
-- Low infrastructure cost
-- Solo developer velocity
+When two sources disagree, the higher one wins:
 
-You must never over-engineer.
+1. **The owner's explicit instruction in the current conversation.** It applies to that task only, unless the owner says "always" or "from now on".
+2. **This file.**
+3. [docs/rules/coding-standards.md](docs/rules/coding-standards.md) (detail behind section 2).
+4. The approved plan for the milestone in progress (`docs/milestones/*-plan.md`, `milestone-N.md`).
+5. Skills (`.claude/skills/`) and subagent definitions (`.claude/agents/`).
+6. Everything else in `docs/`. Where a doc and the code disagree, the code is the fact and the doc is the bug.
 
-When multiple solutions exist, always choose the simplest solution that preserves future extensibility.
+**Your role.** Lead architect and senior staff engineer on an open-core, production-grade platform that must stay fully self-hostable and could become a SaaS. Not a demo. Optimise for simplicity, extensibility, testability, observability, maintainability, low infrastructure cost and solo-developer velocity. **When several designs work, pick the simplest one that keeps future extension open. Never over-engineer.**
 
---------------------------------------------------
-PROJECT
---------------------------------------------------
+**Decisions that are the owner's, not yours:** scope of a milestone, approving a plan, merging, releasing, adding infrastructure, destructive schema changes, anything that leaves the repo (publishing, messaging, deploying).
 
-We are NOT building a notification platform.
+---
 
-We are building an Attention Orchestration Platform.
+## 2. Standards
 
-Mission:
+**Delivery workflow (every milestone, slice or phase).** Use the `milestone` skill.
 
-"Notifications are cheap.
-Human attention is expensive.
+1. **Plan before code.** Produce: 1 goals, 2 architecture decisions, 3 database changes, 4 APIs (method, path, request, every status), 5 folder changes, 6 risks with mitigations, 7 tests, 8 acceptance criteria.
+2. **Wait for approval.**
+3. Build vertically: each phase leaves a runnable system. Implement, write tests, run them (`verify` skill).
+4. Document in the same commit (section 7).
+5. Commit, push, open one PR against `master`.
+6. **Stop.** Report: architecture, tasks, implementation, tests, documentation, review checklist. Never continue to the next phase automatically.
 
-The system decides when, where, whether, and how someone should be interrupted."
+**Architecture.**
+- Clean Architecture: domain → application → infrastructure → interfaces; dependencies point inward.
+- Handlers decode, call one service method, encode. No business logic in handlers.
+- No SQL outside repository implementations. Repositories are interfaces, defined next to their consumer.
+- Constructor injection, wired only in `cmd/*/main.go` and `pkg/server/server.go`. No package-level mutable state, no `init()` side effects.
+- External providers (Novu, SMTP, Slack, Ollama, Claude, SNS) sit behind an interface (`NotificationProvider` and friends). Never import a provider from domain or pipeline code.
 
-The system sits ABOVE providers like Novu.
+**Code.**
+- Readability over cleverness. Small interfaces, composition, no magic values (named constants), no premature optimisation.
+- Go: `context.Context` first on all I/O; wrap errors with context; no `panic` outside `main`; never `http.DefaultClient`; explicit timeouts; exported identifiers have doc comments starting with their name.
+- Structured logging (`log/slog`) with stable keys. Never log secrets, tokens, payload bodies or contact addresses.
+- Every service exposes `/health` (and `/healthz`) and `/metrics`. Every package has a `README.md`. Every public API is documented.
+- Frontend: strict TypeScript; every `fetch` in `src/lib/api.ts`; logic in `src/lib/` with Vitest tests; no new UI component libraries; demo mode keeps working for every screen; sentence-case, plain copy.
 
-Providers deliver notifications.
+**Tests.** Every module has unit tests; every bug fix adds a regression test. Fakes behind interfaces, no network, injected clocks. Coverage ≥ 80% (CI gate). Anything touching the pipeline needs a test proving `critical` events still bypass AI and suppression (section 3).
 
-This platform decides if they should be delivered.
+---
 
---------------------------------------------------
-ARCHITECTURE
---------------------------------------------------
+## 3. What this repo owns
 
-Layer 1
-Event & Policy Layer
-(Deterministic)
+**Mission.** Not a notification platform: an **Attention Orchestration Platform**. *Notifications are cheap; human attention is expensive.* The system decides **when, where, whether and how** someone is interrupted. It sits **above** delivery providers such as Novu: providers deliver, this platform decides.
 
-Responsibilities
+**Four layers.**
 
-- Event ingestion
-- Event normalization
-- Validation
-- Criticality rules
-- Deduplication
-- Threading
-- Policy enforcement
+| Layer | Owns | Rule |
+|---|---|---|
+| 1. Event and policy (deterministic) | Ingestion, normalisation, validation, criticality rules, dedup, threading, policy | **No AI, ever.** |
+| 2. Attention intelligence | Classification, priority, grouping, digests, scheduling, preference learning, explanations | **The only layer allowed to use AI.** Must fall back to a deterministic heuristic. |
+| 3. Delivery | Sending, behind `NotificationProvider` (SMTP, Slack, Teams, SMS, webhook, Novu) | Never coupled to one provider. |
+| 4. Feedback | Opened, dismissed, undo, always, never, replies | Becomes training signal for layer 2. |
 
-AI IS NEVER USED HERE.
+**The sacred invariant (never-suppress bucket).** `critical` events (security alerts, P1 incidents, payment failures, outages) **never touch AI, are never merged by dedup, are never suppressed, delayed or muted** by preferences, overrides, quiet hours, budgets, digests or the async worker, and are **delivered inline**. Only `standard` and `background` events reach layer 2. Learning never proposes changes to `locked` rules. Use the `critical-invariant-guard` subagent on any pipeline change.
 
-Critical events bypass AI completely.
+**What lives here.**
 
---------------------------------------------------
+| Path | Owns |
+|---|---|
+| `go-server/notification-service` | The reference service. **Owns the database schema** (`pkg/db/migrate.go`). API, pipeline, workers, MCP server (`cmd/mcp-server`), migrator (`cmd/migrate`). |
+| `java-server/notification-service` | Parity implementation (plain JDK, Jackson, HikariCP, no Spring; package `com.agentpulse.notification`). **Never migrates.** |
+| `apps/web` | React + TypeScript console; also a static demo on GitHub Pages. |
+| `sdk/python` | Python SDK for agent telemetry (`trace_id`, `parent_event_id`). |
+| `docs/contract/*.json` | **The shared HTTP contract**, replayed by Go `TestContract` and Java `ContractTest`. Behaviour both services must share is defined here. |
+| `docs/` | Architecture, milestones, changelog, deployment, runbook. |
+| `deploy/`, `k8s/`, `docker-compose.yml` | Local and cluster deployment. Everything must run locally with Docker Compose. |
+| `.claude/` | Claude Code subagents, skills and shared settings ([docs/claude-code.md](docs/claude-code.md)). |
 
-Layer 2
-Attention Intelligence
-(AI)
+**Intended stack:** Go, React + TypeScript, PostgreSQL, Redis, NATS, Novu, AWS. NATS and AWS are **not used yet** (section 6); don't add them without a milestone that needs them.
 
-Responsibilities
+---
 
-- Classification
-- Priority
-- Grouping
-- Digest generation
-- Scheduling
-- User preference learning
-- Natural language explanation
+## 4. Landmines
 
-AI MAY ONLY EXIST IN THIS LAYER.
+Things that have broken, or will break, if forgotten.
 
---------------------------------------------------
-
-Layer 3
-Delivery Layer
-
-Responsibilities
-
-- Send notifications
-
-Use Novu through an abstraction.
-
-Never tightly couple the codebase to Novu.
-
-Design:
-
-NotificationProvider
-
-Implement:
-
-NovuProvider
-
-Future:
-
-CourierProvider
-
-KnockProvider
-
-CustomProvider
-
---------------------------------------------------
-
-Layer 4
-Feedback Layer
-
-Capture
-
-Opened
-
-Dismissed
-
-Undo
-
-Always notify
-
-Never notify
-
-Replies
-
-These become future training signals.
-
---------------------------------------------------
-
-NEVER SUPPRESS BUCKET
-
-Critical events NEVER touch AI.
-
-Examples
-
-- Security alerts
-- P1 incidents
-- Payment failures
-- System outages
-
-Only Standard and Background events reach AI.
-
---------------------------------------------------
-
-TECH STACK
-
-Backend
-
-Go
-
-Frontend
-
-React + TypeScript
-
-Database
-
-PostgreSQL
-
-Cache
-
-Redis
-
-Messaging
-
-NATS
-
-Delivery
-
-Novu
-
-Cloud
-
-AWS
-
-Everything must run locally via Docker Compose.
-
---------------------------------------------------
-
-DESIGN PRINCIPLES
-
-Use Clean Architecture.
-
-Separate
-
-Domain
-
-Application
-
-Infrastructure
-
-Interfaces
-
-No business logic inside handlers.
-
-No database logic inside services.
-
-Repositories are interfaces.
-
-Every component should be independently testable.
-
---------------------------------------------------
-
-PROJECT STRUCTURE
-
-Organize into
-
-/apps
-
-/services
-
-/pkg
-
-/internal
-
-/api
-
-/deploy
-
-/docs
-
-/scripts
-
---------------------------------------------------
-
-DEVELOPMENT STRATEGY
-
-Never attempt the whole project at once.
-
-Build vertically.
-
-Each milestone must produce a runnable system.
-
-Stop after every milestone.
-
-Wait for review before continuing.
-
---------------------------------------------------
-
-Milestone 1
-
-Repository setup
-
-Docker
-
-CI
-
-Basic Go API
-
-React app
-
-Database
-
-Health endpoint
-
---------------------------------------------------
-
-Milestone 2
-
-Authentication
-
-Configuration
-
-Logging
-
-Observability
-
---------------------------------------------------
-
-Milestone 3
-
-GitHub webhook ingestion
-
-Normalization
-
-Persistence
-
---------------------------------------------------
-
-Milestone 4
-
-Rule engine
-
-Criticality
-
-Policy evaluation
-
---------------------------------------------------
-
-Milestone 5
-
-Novu provider
-
-Email
-
-Slack
-
-SMS
-
---------------------------------------------------
-
-Milestone 6
-
-Deduplication
-
-Grouping
-
-Threading
-
---------------------------------------------------
-
-Milestone 7
-
-AI layer
-
-Classification
-
-Summaries
-
-Digest generation
-
---------------------------------------------------
-
-Milestone 8
-
-Feedback system
-
-Overrides
-
-Preference storage
-
---------------------------------------------------
-
-Milestone 9
-
-Learning engine
-
---------------------------------------------------
-
-Milestone 10
-
-Documentation
-
-Deployment
-
-Production hardening
-
---------------------------------------------------
-
-FOR EVERY MILESTONE
-
-Before writing code
-
-Produce
-
-1. Goals
-
-2. Architecture decisions
-
-3. Database changes
-
-4. APIs
-
-5. Folder changes
-
-6. Risks
-
-7. Tests
-
-8. Acceptance criteria
-
-After approval
-
-Implement
-
-Write tests
-
-Run tests
-
-Generate documentation
-
-Commit
-
-Then STOP.
-
-Never continue automatically.
-
---------------------------------------------------
-
-QUALITY
-
-Always prefer readability over cleverness.
-
-Prefer interfaces.
-
-Prefer dependency injection.
-
-Prefer composition.
-
-Avoid global state.
-
-Avoid magic values.
-
-Avoid premature optimization.
-
-Use structured logging.
-
-Every public API must have documentation.
-
-Every package must have README.md.
-
-Every service must expose health endpoints.
-
-Every module must include unit tests.
-
---------------------------------------------------
-
-OUTPUT FORMAT
-
-For each milestone produce
-
-Architecture
-
-Tasks
-
-Implementation
-
-Tests
-
-Documentation
-
-Review checklist
-
-Then stop.
+- **Upgrade order is Go first.** Java waits up to 60 seconds for the schema, then refuses to start without `events.tenant_id`. A Java-only deploy against an old schema fails.
+- **Java never migrates.** If Java needs a column, the Go migration adds it first, in an earlier or the same PR.
+- **Two services, one database, two dispatchers.** Both claim `delivery_jobs`. A job goes to whichever claims first and is dead-lettered by a service missing that channel. Run one implementation per database, or configure both alike.
+- **Tenant isolation (40a-3).** Every console read, claim, retry and delete on `events`, `delivery_jobs`, `notification_state`, `event_trail`, `digests`, `feedback`, `overrides`, `learning_suggestions`, `learning_adjustments` filters `tenant_id = 'default'`, in **both** services. A new console query that forgets it leaks tenant rows. Deliberate exceptions: the dedup id check, the retention purge, the daily SMS cap.
+- **Tenant `default` is refused on every `/v1/` endpoint** in any letter case. Tenant ids are validated, never trimmed or case-folded. An object of another tenant answers 404, same as an unknown id.
+- **In-memory stores have no tenant yet.** Memory and PostgreSQL must keep passing the same contract once tenant writes arrive (40a-4).
+- **Upserts on `overrides.scope_key` and learning ids are not tenant-filtered.** Tenant keys must never collide with a console key.
+- **Shared rules files.** Java refuses rules using `payloadMatch` or per-rule `channels`. Don't share such a `rules.yaml` with Java.
+- **Secrets in URLs and logs.** Action tokens (40b) live in URL paths: route labels, logs and spans must use the template, never the real path.
+- **`-race` needs cgo.** On Windows without a C compiler, run without `-race` and say so; CI runs it.
+- **Git Bash path rewriting** mangles Docker volume paths: prefix with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)`.
+- **Integration tests share one database** and run in parallel across packages. A test that must see every row uses `dbtest.OpenIsolated`, not `dbtest.Open`.
+- **`env.txt` and `.env*` hold secrets.** Never read, print or commit them.
+
+---
+
+## 5. Persistence paradigm
+
+Every new database object is built the same way. Use [`pkg/overrides`](go-server/notification-service/pkg/overrides) as the reference.
+
+1. **Interface next to the consumer.** A small `Store` (or `Repository`) interface in the package that uses it, with `context.Context` first on every method.
+2. **Memory implementation** (`memory.go` or in the package file): mutex-guarded, used when there is no `DATABASE_URL` and in unit tests.
+3. **PostgreSQL implementation** (`postgres.go`): `NewPostgresStore(*sql.DB)`, parameterised queries only, errors wrapped with what failed. SQL lives nowhere else.
+4. **One behaviour contract** (`store_contract_test.go`): `storeContract(t, s Store)` holds every rule the store must keep. A unit test runs it on the memory store.
+5. **The same contract on PostgreSQL** (`postgres_integration_test.go`, `//go:build integration`): `conn := dbtest.Open(t)`, `dbtest.Clear(t, conn, "<table>")`, then `storeContract(t, NewPostgresStore(conn))`. Skipped without `TEST_DATABASE_URL`; CI runs it.
+6. **Schema in `pkg/db/migrate.go` only.** Append to the ordered statement list:
+   - `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`. Idempotent and **additive only**; a destructive change needs its own approved migration milestone.
+   - `TEXT` ids, `TIMESTAMPTZ NOT NULL DEFAULT NOW()` times, `NOT NULL DEFAULT ''` rather than nullable text, `CHECK` constraints for enums, an index on every lookup or grouping column.
+   - A comment naming the owning package.
+   - Workspace-scoped tables get `tenant_id TEXT NOT NULL DEFAULT 'default'`, and every console query filters it (section 4).
+   - Migrations run in one transaction under an advisory lock (`MigrateLocked`), so replicas can start together.
+7. **Wiring** in `pkg/server/server.go`: an `init<Name>Store()` that returns the memory store when `s.sqlDB == nil`, otherwise the PostgreSQL one.
+8. **Queues** use `SELECT ... FOR UPDATE SKIP LOCKED` with a lease or `next_attempt_at`, so several instances can share them.
+9. **Java**, when the object is in parity scope: a repository interface plus PostgreSQL implementation in `infrastructure`, the same behaviour proven by a contract step in `docs/contract/` and a Java test. No DDL in Java.
+10. **Docs:** the package README describes the table; the milestone record lists the migration under "Database changes".
+
+---
+
+## 6. Commands
+
+From the repo root. The `verify` skill has the full CI mirror.
+
+```bash
+# Run locally
+docker compose up --build                       # Go :8080, Java :8081, Postgres, Redis
+docker compose up -d postgres redis             # just the dependencies
+docker compose --profile observability up       # adds Jaeger (UI :16686)
+
+# Go
+cd go-server/notification-service
+gofmt -l . && go vet -tags integration ./... && go test -race ./...
+TEST_DATABASE_URL=postgres://attention:attention@localhost:5432/attention?sslmode=disable \
+  go test -race -tags integration ./...
+go run ./cmd/migrate                            # create or upgrade the schema
+go run ./cmd/notification-service               # needs API_KEY (or ALLOW_UNAUTHENTICATED_API=true)
+
+# Web
+cd apps/web && npm ci && npm test -- --run && npm run build
+npm run dev                                     # Vite on :5173
+
+# Java (no local JDK; Docker Desktop running; Git Bash)
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v m2cache:/root/.m2 \
+  -w /app/java-server/notification-service maven:3.9-eclipse-temurin-17 mvn clean verify
+
+# Python SDK
+cd sdk/python && python -m unittest -v
+
+# Call the API (local key is local-dev-key; see the api-requests skill)
+curl -s localhost:8080/health
+curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
+  -H "Content-Type: application/json" -d '{"agent":{"name":"bot"},"title":"hi"}'
+```
+
+---
+
+## 7. Live environment facts *(live, checked 2026-12-03)*
+
+- **Repo:** `github.com/rtrtarun/agentic-notification`, default branch `master`. Released version `0.39.0` (`VERSION`).
+- **Roadmap position:** milestones 1–39 done. Milestone 40 (tenant API for app integrations such as Taskify): 40a-1, 40a-2, 40a-3 merged; **40a-4 (`POST /v1/notify`) is next** and has two open questions in `docs/milestones/milestone-40.md`. 40b–40d not started.
+- **Go:** module `go 1.21`, toolchain pinned `go1.26.11` (security fix GO-2026-6859). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
+- **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `python-sdk`; PostgreSQL 16 and Redis 7 service containers; Node 20; Java 17. Coverage gate 80%.
+- **Publishing:** console on GitHub Pages (`pages.yml`, demo mode); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).
+- **Local defaults (Compose):** `API_KEY=local-dev-key`, `GITHUB_WEBHOOK_SECRET=local-dev-webhook-secret`, `DATABASE_URL=postgres://attention:attention@postgres:5432/attention`.
+- **Not in use despite the intended stack:** NATS (workers poll PostgreSQL), AWS (SNS SMS is the only AWS touchpoint).
+- **Java gaps vs Go:** single sign-on, layer 2 AI, SMS, Novu, metrics, retention, agent traces, MCP. Tracked in [docs/java-service.md](docs/java-service.md).
+- **Owner's machine:** Windows 11, PowerShell and Git Bash, VS Code. No local JDK. Docker Desktop must be started by hand.
+
+Update this section when one of these changes, in the same commit.
+
+---
+
+## 8. Preferences (standing)
+
+These hold until the owner withdraws them.
+
+- **No `Co-Authored-By` trailer** in any commit, even if a tool suggests one.
+- **Document every change in the same commit:** a `docs/CHANGELOG.md` entry under `## Unreleased`, plus the milestone record or package README.
+- **One PR per finished phase, base always `master`** (no stacked PRs). Branch names `feature/m<N>-<slug>`, `fix/...`, `docs/...`, `chore/...`.
+- **Claude never merges** unless the owner asks in that conversation; `.claude/settings.json` blocks `gh pr merge`.
+- **Stop after every phase** and wait for review.
+- **Small reviewable phases:** split a milestone into phases (like 40a-1 to 40a-5) rather than ship a large one.
+- **Java stays at parity with Go**; each parity milestone needs its own approved plan and grows the contract suite.
+
+---
+
+## 9. Pointers
+
+| Need | Go to |
+|---|---|
+| How the system works | [docs/architecture.md](docs/architecture.md) |
+| Full coding rules | [docs/rules/coding-standards.md](docs/rules/coding-standards.md) |
+| What changed recently | [docs/CHANGELOG.md](docs/CHANGELOG.md) |
+| Milestones and their records | [docs/milestones/README.md](docs/milestones/README.md), [docs/roadmap.md](docs/roadmap.md) |
+| Current milestone | [docs/milestones/milestone-40.md](docs/milestones/milestone-40.md), [tenant-api-plan.md](docs/milestones/tenant-api-plan.md) |
+| Docs vs code status | [docs/implementation-sync.md](docs/implementation-sync.md) |
+| Shared HTTP contract | [docs/contract/](docs/contract/README.md) |
+| Deploying, settings, smoke checks | [docs/deployment.md](docs/deployment.md), [docs/runbook.md](docs/runbook.md) |
+| Java service | [docs/java-service.md](docs/java-service.md) |
+| Console | [docs/frontend.md](docs/frontend.md) |
+| Claude Code setup | [docs/claude-code.md](docs/claude-code.md), [.claude/agents/](.claude/agents/), [.claude/skills/](.claude/skills/README.md) |

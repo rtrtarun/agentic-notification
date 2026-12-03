@@ -5,6 +5,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
 ## Unreleased
 
 ### Added
+- `agents.md` rewritten into nine sections: authority (which source wins), standards (workflow, architecture, code, tests), what this repo owns (mission, four layers, the critical invariant, what each folder owns), landmines, the persistence paradigm (how every new database object is built, with `pkg/overrides` as the reference), commands, live environment facts, standing preferences and pointers. The obsolete milestone 1 to 10 list was replaced by a pointer to the roadmap; NATS and AWS are marked as intended but unused. `CLAUDE.md` now only imports it. The `api-requests` skill no longer says `/v1` is unmerged. No code changed.
 - Claude Code setup ([claude-code.md](claude-code.md)): a root `CLAUDE.md` that imports `agents.md`; shared `.claude/settings.json` (test and read commands allowed; `.env`, `env.txt`, force-push and PR merge denied; `.claude/settings.local.json` git-ignored); six subagents in `.claude/agents/` (`milestone-planner`, `go-service-engineer`, `web-console-engineer`, `java-parity-engineer`, `critical-invariant-guard`, `docs-sync`); three new skills (`milestone`, `verify`, `api-requests` with curl examples and how to get the API key). The existing `skills/` folder moved to `.claude/skills/` so Claude Code discovers it; links updated. No code changed.
 
 ### Changed

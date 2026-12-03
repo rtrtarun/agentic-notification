@@ -4,13 +4,7 @@ Claude Code loads this file at the start of every session in this repo. The proj
 
 @agents.md
 
-## Repo facts Claude needs every session
-
-- **Services:** Go (`go-server/notification-service`, owns the schema), Java parity service (`java-server/notification-service`, never migrates), React console (`apps/web`), Python SDK (`sdk/python`).
-- **Sacred invariant:** `critical` events never touch AI, dedup merging, budgets, preferences, overrides or quiet hours, and are delivered inline. Every change near the pipeline needs a test that proves it.
-- **Docs in the same commit:** every change adds a `docs/CHANGELOG.md` entry and updates the milestone record (`docs/milestones/milestone-N.md`) or package README.
-- **Commits:** no `Co-Authored-By` trailer. One PR per finished phase, base `master`, never merged by Claude.
-- **Stop after each milestone or phase** and wait for review.
+All rules, landmines, the persistence pattern, commands and live facts are in `agents.md` above. Keep them there, not here, so they can't drift.
 
 ## Claude Code setup
 
