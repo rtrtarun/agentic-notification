@@ -112,7 +112,7 @@ Current documents are indexed in [README.md](README.md). Superseded notes (the o
 | [`rules/coding-standards.md`](rules/coding-standards.md) | Enforced and review-time standards | Accurate; items marked `[Gap]` are tracked |
 | [`deployment.md`](deployment.md), [`runbook.md`](runbook.md) | Going live; symptoms, causes, actions | Accurate |
 | [`CHANGELOG.md`](CHANGELOG.md) | Running index of every change | Accurate |
-| [`skills/`](../skills/README.md) | `golang-pro` and `tarun-code-review` guides | Used for the Milestone 13 review |
+| [`.claude/`](claude-code.md) | Claude Code setup: `CLAUDE.md`, subagents, skills (`golang-pro`, `tarun-code-review`, `verify`, `milestone`, `api-requests` and others) | Accurate |
 
 **External references cited by the project:** Novu design guide (digests, multi-channel), Apple notification summaries, Horvitz et al. (intelligent notification platform), MagicBell UI patterns.
 
@@ -1180,7 +1180,7 @@ Everything changed on `feature-impl` since the milestone 13 plan, in the order i
 
 | # | Change | Where | Why |
 |---|---|---|---|
-| 1 | Added the `golang-pro` and `tarun-code-review` skills | [`skills/`](../skills/README.md) | Reference guides for Go work and PR review |
+| 1 | Added the `golang-pro` and `tarun-code-review` skills | [`.claude/skills/`](../.claude/skills/README.md) | Reference guides for Go work and PR review |
 | 2 | Principal-engineer review of the Go service (verdict BLOCK), then fixed | [milestones/milestone-13.md](archived/milestones/milestone-13.md) step 6 | Close the security, reliability and scale findings |
 | 3 | API and webhook security: fail-closed auth with constant-time compare, SSRF and recipient validation, header-injection defence, body limits, server timeouts, CORS allow-list | `server`, `notification`, `delivery`, `config` | An open `/notify` could be used to reach internal hosts |
 | 4 | Reliability: concurrent channels with joined errors, webhook idempotency via the delivery ID, dedup `Forget` after failure, push commits in the dedup key, collision-free event IDs | `delivery`, `pipeline`, `dedup`, `server` | Critical alerts must not be lost or duplicated, and retries must not be suppressed |

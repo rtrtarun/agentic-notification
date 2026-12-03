@@ -41,3 +41,6 @@ apps/web/vite.config.d.ts
 # Python
 __pycache__/
 *.pyc
+
+# Claude Code personal settings
+.claude/settings.local.json
