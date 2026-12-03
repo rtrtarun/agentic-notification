@@ -2,7 +2,7 @@
 
 # UI architecture and design: the Attention console
 
-Written for engineers who will change or extend `apps/web`. It explains how the console is built, why it looks the way it does, which component owns what, and where it falls short of the three UI skills in [`skills/`](../../../skills/README.md). The shorter product-level summary is [frontend.md](../../frontend.md); the backend contract is in [architecture.md](../../architecture.md) section 11.4a.
+Written for engineers who will change or extend `apps/web`. It explains how the console is built, why it looks the way it does, which component owns what, and where it falls short of the three UI skills in [`.claude/skills/`](../../../.claude/skills/README.md). The shorter product-level summary is [frontend.md](../../frontend.md); the backend contract is in [architecture.md](../../architecture.md) section 11.4a.
 
 This document describes the console core after the inbox redesign (sidebar, search, unread, themes and languages). **Status after Milestone 33:** the console has 15 screens ([frontend.md](../../frontend.md) lists them). The screens added from milestone 15 on follow the same patterns, so the rules here still apply: a typed client in `src/lib/<area>.ts` with a demo and an HTTP variant, loading through `useLoad` and `LoadGate`, strings in `lib/i18n/en.ts` (English first for the newer namespaces), no new runtime UI dependencies, and every `fetch` inside `lib/api.ts`. Sections 15 and 16 record the earlier skills audit, which still applies.
 
@@ -385,7 +385,7 @@ All of it works on the events already loaded (the newest 200). The sidebar views
 
 ## 15. Skills conformance audit
 
-Three skills were added to [`skills/`](../../../skills/README.md). This section checks the console against each. "Verified" means read in the code or CSS. Nothing was tested on a physical phone.
+Three skills were added to [`.claude/skills/`](../../../.claude/skills/README.md). This section checks the console against each. "Verified" means read in the code or CSS. Nothing was tested on a physical phone.
 
 **Result: the console meets the checkable rules of all three skills.** The first audit found 11 `mobile-native` failures and missing press feedback; they were fixed in the follow-up change recorded in [section 16](#16-gaps-and-recommended-order-of-work). What remains is verification on a physical phone.
 
