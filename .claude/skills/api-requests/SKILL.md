@@ -59,7 +59,7 @@ curl -s -X POST $BASE/webhooks/github -H "Content-Type: application/json" \
   -H "X-Hub-Signature-256: $SIG" -d "$BODY"
 ```
 
-## 3. Tenant API (`/v1`, milestone 40; on master once 40a is merged)
+## 3. Tenant API (`/v1`, milestone 40a)
 
 Key only; a signed-in session is refused. Tenant `default` is refused in any letter case.
 
