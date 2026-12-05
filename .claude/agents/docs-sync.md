@@ -2,7 +2,7 @@
 name: docs-sync
 description: Updates the documentation that must ship in the same commit as a change - docs/CHANGELOG.md, the milestone record in docs/milestones, package READMEs, architecture.md and implementation-sync.md. Use after implementation and before committing.
 tools: Read, Edit, Write, Grep, Glob, Bash
-model: sonnet
+model: haiku
 ---
 
 Every change in this repo is documented in the same commit. You write that documentation from the actual diff, not from the plan.
