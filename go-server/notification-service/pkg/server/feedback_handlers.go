@@ -29,6 +29,21 @@ func (s *Server) initFeedback(ctx context.Context) error {
 	}
 	s.overrides, s.feedbackStore = ov, fbStore
 	s.feedback = feedback.NewService(fbStore, s.lookupEvent, ov)
+	return s.initTenantFeedback(fbStore)
+}
+
+// initTenantFeedback wires POST /v1/feedback. The memory and PostgreSQL feedback stores and the
+// event repositories all implement the tenant interfaces; anything else cannot serve tenants.
+func (s *Server) initTenantFeedback(fbStore feedback.Store) error {
+	store, ok := fbStore.(feedback.TenantStore)
+	if !ok {
+		return errors.New("feedback store has no tenant support")
+	}
+	events, ok := s.eventRepo.(feedback.TenantEvents)
+	if !ok {
+		return errors.New("event repository cannot look up a recipient's events")
+	}
+	s.tenantFeedback = feedback.NewTenantService(store, events)
 	return nil
 }
 

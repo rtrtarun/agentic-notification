@@ -90,10 +90,12 @@ type Server struct {
 	appNotify *appnotify.Service
 	broker    *stream.Broker
 	// shutdown is closed when the server stops, so live streams end instead of delaying shutdown.
-	shutdown        chan struct{}
-	shutdownOnce    sync.Once
-	feedback        *feedback.Service
-	feedbackStore   feedback.Store
+	shutdown      chan struct{}
+	shutdownOnce  sync.Once
+	feedback      *feedback.Service
+	feedbackStore feedback.Store
+	// tenantFeedback records app integration people's signals (POST /v1/feedback); it only stores them.
+	tenantFeedback  *feedback.TenantService
 	learning        *learning.Service
 	tuner           *learning.Tuner
 	tuning          *attention.Tuning

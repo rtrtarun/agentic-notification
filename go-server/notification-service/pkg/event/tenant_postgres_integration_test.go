@@ -57,3 +57,9 @@ func TestPostgresSaveWritesTenantColumns(t *testing.T) {
 		t.Error("a second event with the same tenant and idempotency key must be refused")
 	}
 }
+
+// TestPostgresRecipientContract runs the feedback lookup contract against a real database.
+func TestPostgresRecipientContract(t *testing.T) {
+	conn := dbtest.OpenIsolated(t)
+	recipientContract(t, NewPostgresRepository(conn))
+}

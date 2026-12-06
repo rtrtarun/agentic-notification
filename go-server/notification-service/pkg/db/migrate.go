@@ -340,6 +340,14 @@ func Migrate(ctx context.Context, db Execer) error {
 		// theirs in payload; the Java service does not name these columns.
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''`,
+		// What one app integration user did with a notification (milestone 40b-1), owned by
+		// pkg/feedback: the snooze length and the task the signal was about. The rows reuse
+		// tenant_id, user_id and action; the Java service does not name these columns.
+		`ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''`,
+		// The attribution lookup of POST /v1/feedback (latest notification of a person for a task),
+		// owned by pkg/event.
+		`CREATE INDEX IF NOT EXISTS events_tenant_task_idx ON events (tenant_id, recipient_id, (payload->>'taskId'), created_at DESC) WHERE recipient_id IS NOT NULL`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
