@@ -34,6 +34,27 @@ type Event struct {
 	// RouteChannels is the channel override of the rule that matched, set while the pipeline
 	// decides. It is not stored: the worker reads it again from the current rule.
 	RouteChannels []string `json:"-"`
+	// TenantID is the app workspace the event belongs to. Empty means the default workspace.
+	// The remaining fields are only set on tenant events (POST /v1/notify) and are never part of
+	// the console API.
+	TenantID string `json:"-"`
+	// RecipientID is the one person in TenantID the event is for.
+	RecipientID string `json:"-"`
+	// IdempotencyKey is the app's own key for the event, unique per tenant.
+	IdempotencyKey string `json:"-"`
+	// Title and Body are the human text of a tenant event; workspace events carry theirs in Payload.
+	Title string `json:"-"`
+	Body  string `json:"-"`
+	// InApp marks an event that is shown in the recipient's in-app feed.
+	InApp bool `json:"-"`
+}
+
+// DefaultTenant is the tenant id of the workspace's own events. An empty Event.TenantID means it.
+const DefaultTenant = "default"
+
+// IsDefaultTenant reports whether the event belongs to the default (console) workspace.
+func (e Event) IsDefaultTenant() bool {
+	return e.TenantID == "" || e.TenantID == DefaultTenant
 }
 
 const (

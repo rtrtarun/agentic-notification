@@ -89,3 +89,40 @@ func TestBadFieldSavesNothing(t *testing.T) {
 }
 
 func TestStoreContractMemory(t *testing.T) { storeContract(t, NewMemoryStore()) }
+
+func TestAddressPerChannel(t *testing.T) {
+	s := NewService(NewMemoryStore())
+	ctx := context.Background()
+	if err := s.Replace(ctx, "t1", "u1", Contact{Email: "a@example.com", SlackUserID: "U0123ABCD", Phone: "+919876543210"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Replace(ctx, "t1", "u2", Contact{SlackUserID: "U0123ABCD"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ tenant, user, channel, want string }{
+		{"t1", "u1", "email", "a@example.com"},
+		{"t1", "u1", "slack", "U0123ABCD"},
+		{"t1", "u1", "sms", "+919876543210"},
+		{"t1", "u1", "teams", ""},     // no address for this channel
+		{"t1", "u2", "email", ""},     // field unset
+		{"t1", "nobody", "email", ""}, // no contact
+		{"t2", "u1", "email", ""},     // another tenant's person
+	} {
+		got, err := s.Address(ctx, c.tenant, c.user, c.channel)
+		if err != nil || got != c.want {
+			t.Errorf("Address(%s,%s,%s) = %q, %v; want %q", c.tenant, c.user, c.channel, got, err, c.want)
+		}
+	}
+}
+
+type failingStore struct{ Store }
+
+func (failingStore) Get(context.Context, string, string) (Contact, error) {
+	return Contact{}, errors.New("db down")
+}
+
+func TestAddressReportsStoreFailure(t *testing.T) {
+	if got, err := NewService(failingStore{}).Address(context.Background(), "t1", "u1", "email"); err == nil || got != "" {
+		t.Fatalf("Address = %q, %v; want an error and no address", got, err)
+	}
+}

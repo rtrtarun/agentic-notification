@@ -9,3 +9,7 @@ A cap on how often standard notifications interrupt people: "human attention is 
 - Events over the budget become `budget_exceeded` and go in the next digest; they are never dropped.
 
 See [docs/milestones/milestone-29.md](../../../../docs/archived/milestones/milestone-29.md).
+
+## Per-person scopes (milestone 40a-4b)
+
+`TenantScope(tenant, user)` is `"t:<tenant>|u:<user>"`: every person of an app tenant has their own allowance, with the same per-hour limit. The workspace scope string (`workspace`) is unchanged. `MemoryBudget` drops scopes with nothing left in the window (at most once per half window), so the map is bounded by the people active in the last hour, not by everyone ever seen.

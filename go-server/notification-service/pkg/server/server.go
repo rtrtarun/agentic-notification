@@ -175,8 +175,11 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.deliveryStore = s.initDeliveryStore()
 	outbox := delivery.NewOutbox(s.deliveryStore, targets, routes)
 	s.initAttention(outbox)
+	// Contacts come first: the dispatcher reads a tenant person's address from them at send time.
+	s.contacts = contacts.NewService(s.initContactsStore())
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
-		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit)
+		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit).
+		WithRecipients(s.contacts)
 	s.channelTester = channels.NewTester(deliverySvc, s.channelSettings(), channelTestGap)
 	prefService, err := preferences.NewService(ctx, s.initPreferencesStore())
 	if prefService != nil {
@@ -187,7 +190,6 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		return nil, fmt.Errorf("init preferences: %w", err)
 	}
 	s.preferences = prefService
-	s.contacts = contacts.NewService(s.initContactsStore())
 	s.tenantPreferences = preferences.NewTenantService(s.initTenantPreferencesStore())
 	s.tenantRules = rules.NewTenantService(s.initTenantRuleStore())
 	s.inbox = inbox.NewService(eventRepo, s.initInboxRepository())

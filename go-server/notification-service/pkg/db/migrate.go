@@ -336,6 +336,10 @@ func Migrate(ctx context.Context, db Execer) error {
 			CHECK ((quiet_start = '') = (quiet_end = '') AND (quiet_start = '') = (quiet_timezone = '')),
 			CHECK (jsonb_typeof(muted_event_types) = 'array')
 		)`,
+		// The text of a tenant event (milestone 40a-4b), owned by pkg/event. Workspace events keep
+		// theirs in payload; the Java service does not name these columns.
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

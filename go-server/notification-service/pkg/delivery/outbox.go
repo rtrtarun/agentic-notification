@@ -99,7 +99,16 @@ type Message struct {
 	// Channels, when set, replaces the channels the class is routed to. It comes from a
 	// rule's channel override and is never used for a critical event.
 	Channels []string
+	// TenantID and RecipientID are set for a tenant message (POST /v1/notify). Its jobs go to
+	// exactly Channels, never to the workspace route table or targets.
+	TenantID    string
+	RecipientID string
+	// NotBefore, when after now, delays a tenant message's jobs until then (quiet hours).
+	NotBefore time.Time
 }
+
+// IsTenant reports whether the message belongs to an app tenant rather than the console workspace.
+func (m Message) IsTenant() bool { return m.TenantID != "" && m.TenantID != DefaultTenant }
 
 // Outbox turns processed events into queued jobs according to a route table.
 // The table is plain configuration: which channels receive which attention
@@ -124,16 +133,26 @@ func (o *Outbox) Enqueue(ctx context.Context, m Message) (int, error) {
 		return 0, nil
 	}
 	created := 0
+	tenant := m.IsTenant()
 	for _, channel := range o.channelsFor(m) {
-		if len(o.targets.For(channel)) == 0 {
+		// A tenant message is addressed to one person, resolved when the job is sent, so the
+		// workspace targets do not apply to it.
+		if !tenant && len(o.targets.For(channel)) == 0 {
 			continue
 		}
 		now := o.now()
-		ok, err := o.store.Enqueue(ctx, Job{
+		job := Job{
 			ID: NewJobID(), EventID: m.EventID, Channel: channel, Class: m.Class,
 			Title: m.Title, Message: m.Body, Group: m.Group,
 			Status: StatusPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
-		})
+		}
+		if tenant {
+			job.TenantID, job.RecipientID = m.TenantID, m.RecipientID
+			if m.NotBefore.After(now) {
+				job.NextAttemptAt = m.NotBefore
+			}
+		}
+		ok, err := o.store.Enqueue(ctx, job)
 		if err != nil {
 			return created, fmt.Errorf("enqueue %s delivery: %w", channel, err)
 		}
@@ -152,6 +171,9 @@ func (o *Outbox) RecordDirect(ctx context.Context, m Message, channels string, s
 		ID: NewJobID(), EventID: m.EventID, Channel: channels, Class: m.Class,
 		Title: m.Title, Group: m.Group, Status: StatusSent, Attempts: 1, Direct: true,
 		NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	if m.IsTenant() {
+		j.TenantID, j.RecipientID = m.TenantID, m.RecipientID
 	}
 	if sendErr != nil {
 		j.Status, j.LastError = StatusDead, RedactError(sendErr)
@@ -175,6 +197,9 @@ func (o *Outbox) Targets() Targets { return o.targets }
 // channelsFor is where a message goes: the rule's own channels when it names any,
 // otherwise the channels its class is routed to.
 func (o *Outbox) channelsFor(m Message) []string {
+	if m.IsTenant() {
+		return m.Channels
+	}
 	if len(m.Channels) > 0 {
 		return m.Channels
 	}

@@ -18,3 +18,11 @@ Layer 3: sends notifications. Nothing here decides *whether* to interrupt someon
 - `RedactError` — URLs reduced to their host and a bounded length, used for every stored or logged delivery error.
 
 Tests: provider behaviour, the store contract (memory; PostgreSQL under `-tags integration` with `TEST_DATABASE_URL`), outbox routing and idempotency, backoff, dead-letter, cap, redaction.
+
+## Tenant jobs (milestone 40a-4b)
+
+`Job` gains `TenantID` and `RecipientID` (`json:"-"`), `Message` gains `TenantID`, `RecipientID` and `NotBefore`. `Store.ClaimTenant` leases due jobs of every tenant except `default` (same lease, `FOR UPDATE SKIP LOCKED`); `Claim` still returns only `default`. `List`, `Counts` and `Requeue` ignore tenant jobs in memory exactly as in PostgreSQL (a tenant job is `ErrNotFound` for a retry); `CountSent` counts every tenant because the daily cap limits spend.
+
+- **Outbox:** a tenant message gets jobs for exactly `Message.Channels`, never the route table or workspace targets; `NextAttemptAt = max(now, NotBefore)`; `RecordDirect` writes tenant and recipient.
+- **Dispatcher:** `WithRecipients(Recipients)` (`Address(ctx, tenant, user, channel)`) turns on tenant delivery. `RunOnce` then also claims a `ClaimTenant` batch. A tenant job is email only; the address is read when it is sent (a contact changed after queuing is honoured); no address is a permanent failure ("recipient has no email contact"); a lookup error retries with backoff; any other channel is a permanent failure. The request holds only that one address. Without `WithRecipients` tenant jobs are never claimed, and the Java dispatcher claims `default` only.
+- **Redaction:** `RedactError` also replaces email addresses with `<email>`, since SMTP errors quote the recipient.

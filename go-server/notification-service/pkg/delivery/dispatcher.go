@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"regexp"
 	"time"
+
+	"github.com/agentpulse/notification-service/pkg/notification"
 )
 
 // Dispatcher defaults.
@@ -18,7 +20,11 @@ const (
 	leaseDuration      = 2 * time.Minute
 	pollInterval       = 2 * time.Second
 	batchSize          = 20
-	maxErrorChars      = 300
+	// tenantBatchSize is smaller than batchSize so a slow mail server cannot hold the tenant
+	// batch past the lease or delay the next workspace poll for long (the lease and batch
+	// sizing as a whole are finding F16, milestone 48b).
+	tenantBatchSize = 5
+	maxErrorChars   = 300
 )
 
 // Dispatcher sends queued jobs. A failed job is retried with exponential
@@ -34,6 +40,14 @@ type Dispatcher struct {
 	interval    time.Duration
 	now         func() time.Time
 	logger      *slog.Logger
+	recipients  Recipients
+}
+
+// Recipients resolves how to reach one person of a tenant. It is read when a job is sent, so a
+// contact changed after the job was queued is honoured. Address returns "" when the person has
+// no address for the channel; it never returns an address in an error.
+type Recipients interface {
+	Address(ctx context.Context, tenantID, userID, channel string) (string, error)
 }
 
 // NewDispatcher builds a dispatcher. providers maps a channel ID to the provider that sends it.
@@ -71,6 +85,13 @@ func (d *Dispatcher) WithDailyCap(channel string, max int) *Dispatcher {
 	return d
 }
 
+// WithRecipients lets the dispatcher claim and send tenant jobs, looking each person's address
+// up through r at send time. Without it tenant jobs are never claimed.
+func (d *Dispatcher) WithRecipients(r Recipients) *Dispatcher {
+	d.recipients = r
+	return d
+}
+
 // WithClock replaces the clock; for tests.
 func (d *Dispatcher) WithClock(now func() time.Time) *Dispatcher {
 	d.now = now
@@ -99,10 +120,21 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("claim deliveries: %w", err)
 	}
+	handled := len(jobs)
 	for _, j := range jobs {
 		d.process(ctx, j)
 	}
-	return len(jobs), nil
+	if d.recipients == nil {
+		return handled, nil
+	}
+	tenantJobs, err := d.store.ClaimTenant(ctx, d.now(), leaseDuration, tenantBatchSize)
+	if err != nil {
+		return handled, fmt.Errorf("claim tenant deliveries: %w", err)
+	}
+	for _, j := range tenantJobs {
+		d.process(ctx, j)
+	}
+	return handled + len(tenantJobs), nil
 }
 
 func (d *Dispatcher) process(ctx context.Context, j Job) {
@@ -135,9 +167,17 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 	if !ok {
 		return fmt.Errorf("%w: no provider for channel %q", ErrPermanent, j.Channel)
 	}
-	req, ok := d.targets.Request(j.Channel, j.Title, j.Message, j.Group)
-	if !ok {
-		return fmt.Errorf("%w: channel %q is not configured", ErrPermanent, j.Channel)
+	var req notification.NotificationRequest
+	if j.IsDefaultTenant() {
+		req, ok = d.targets.Request(j.Channel, j.Title, j.Message, j.Group)
+		if !ok {
+			return fmt.Errorf("%w: channel %q is not configured", ErrPermanent, j.Channel)
+		}
+	} else {
+		var err error
+		if req, err = d.tenantRequest(ctx, j); err != nil {
+			return err
+		}
 	}
 	if limit := d.dailyCaps[j.Channel]; limit > 0 {
 		n, err := d.store.CountSent(ctx, j.Channel, startOfDay(d.now()))
@@ -151,6 +191,28 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	return provider.Send(ctx, req)
+}
+
+// tenantRequest builds the request of a tenant job: email only, to the one address the person
+// has now. Workspace targets are never used. Errors never carry the address.
+func (d *Dispatcher) tenantRequest(ctx context.Context, j Job) (notification.NotificationRequest, error) {
+	if j.Channel != ChannelEmail {
+		return notification.NotificationRequest{}, fmt.Errorf("%w: tenant deliveries are email only", ErrPermanent)
+	}
+	if d.recipients == nil {
+		return notification.NotificationRequest{}, fmt.Errorf("%w: no recipient directory is configured", ErrPermanent)
+	}
+	addr, err := d.recipients.Address(ctx, j.TenantID, j.RecipientID, j.Channel)
+	if err != nil {
+		return notification.NotificationRequest{}, fmt.Errorf("look up recipient: %w", err)
+	}
+	if addr == "" {
+		return notification.NotificationRequest{}, fmt.Errorf("%w: recipient has no email contact", ErrPermanent)
+	}
+	return notification.NotificationRequest{
+		Agent: notification.AgentInfo{Name: "attention-orchestration", Group: j.Group},
+		Title: j.Title, Message: j.Message, EmailRecipients: []string{addr},
+	}, nil
 }
 
 // backoff doubles from the base each attempt, up to an hour.
@@ -172,8 +234,12 @@ func startOfDay(t time.Time) time.Time {
 
 var urlPattern = regexp.MustCompile(`https?://[^\s"']+`)
 
+// emailPattern matches an address well enough to mask one quoted in a provider error.
+var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+`)
+
 // RedactError returns the error text with every URL reduced to its scheme and
-// host (a webhook's path is its credential) and a bounded length.
+// host (a webhook's path is its credential), every email address replaced by
+// <email> (SMTP errors quote the recipient) and a bounded length.
 func RedactError(err error) string {
 	if err == nil {
 		return ""
@@ -184,6 +250,7 @@ func RedactError(err error) string {
 		}
 		return u
 	})
+	text = emailPattern.ReplaceAllString(text, "<email>")
 	if r := []rune(text); len(r) > maxErrorChars {
 		text = string(r[:maxErrorChars]) + "…"
 	}

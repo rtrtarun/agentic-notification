@@ -135,6 +135,96 @@ func lifecycleContract(t *testing.T, store Store) {
 			t.Fatalf("every job must be claimed exactly once, got %d of %d", raced, jobs)
 		}
 	})
+
+	t.Run("tenant jobs are claimed only by ClaimTenant and stay out of console reads", func(t *testing.T) {
+		tenantJob := func(event string) Job {
+			j := job(event, ChannelEmail)
+			j.TenantID, j.RecipientID = "acme", "u1"
+			return j
+		}
+		for _, e := range []string{"life-t-1", "life-t-2"} {
+			if ok, err := store.Enqueue(ctx, tenantJob(e)); err != nil || !ok {
+				t.Fatalf("enqueue %s: %v %v", e, ok, err)
+			}
+		}
+		if ok, err := store.Enqueue(ctx, job("life-t-default", ChannelSlack)); err != nil || !ok {
+			t.Fatalf("enqueue default: %v %v", ok, err)
+		}
+		listed, err := store.List(ctx, 1000)
+		if err != nil || hasEvent(listed, "life-t-1") || !hasEvent(listed, "life-t-default") {
+			t.Fatalf("List must hide tenant jobs and show default ones: %v", err)
+		}
+
+		now := t0.Add(20 * time.Hour)
+		if got, err := store.Claim(ctx, now, time.Minute, 1000); err != nil || hasEvent(got, "life-t-1") || hasEvent(got, "life-t-2") {
+			t.Fatalf("Claim returned a tenant job: %+v %v", got, err)
+		}
+		before, _ := store.Counts(ctx)
+		first, err := store.ClaimTenant(ctx, now, time.Minute, 1000)
+		if err != nil || !hasEvent(first, "life-t-1") || !hasEvent(first, "life-t-2") || hasEvent(first, "life-t-default") {
+			t.Fatalf("ClaimTenant = %+v %v", first, err)
+		}
+		for _, j := range first {
+			if j.IsDefaultTenant() || j.Attempts != 1 || j.Status != StatusSending {
+				t.Fatalf("ClaimTenant returned %+v", j)
+			}
+			if j.EventID == "life-t-1" && (j.TenantID != "acme" || j.RecipientID != "u1") {
+				t.Fatalf("tenant and recipient must come back: %+v", j)
+			}
+		}
+		if again, _ := store.ClaimTenant(ctx, now.Add(30*time.Second), time.Minute, 1000); hasEvent(again, "life-t-1") {
+			t.Fatal("a leased tenant job was handed out twice")
+		}
+		later, _ := store.ClaimTenant(ctx, now.Add(2*time.Minute), time.Minute, 1000)
+		if !hasEvent(later, "life-t-1") {
+			t.Fatal("an expired lease must make a tenant job claimable again")
+		}
+		for _, j := range later {
+			if j.EventID == "life-t-1" && j.Attempts != 2 {
+				t.Fatalf("second claim must count a second attempt, got %d", j.Attempts)
+			}
+		}
+		if after, _ := store.Counts(ctx); after[StatusSending] != before[StatusSending] {
+			t.Fatalf("Counts must ignore tenant jobs: before %v after %v", before, after)
+		}
+
+		var id string
+		for _, j := range later {
+			if j.EventID == "life-t-1" {
+				id = j.ID
+			}
+		}
+		if err := store.Fail(ctx, id, "boom", nil, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Requeue(ctx, id, now); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("Requeue of a dead tenant job = %v, want ErrNotFound", err)
+		}
+		if err := store.Complete(ctx, id, now); err != nil {
+			t.Fatalf("a tenant job can still be completed by the dispatcher: %v", err)
+		}
+	})
+
+	t.Run("CountSent counts every tenant", func(t *testing.T) {
+		since := t0.Add(100 * time.Hour)
+		base, err := store.CountSent(ctx, ChannelEmail, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tenant := range []string{"", "acme"} {
+			j := job("life-sent-"+tenant, ChannelEmail)
+			j.TenantID = tenant
+			if ok, err := store.Enqueue(ctx, j); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			if err := store.Complete(ctx, j.ID, since.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n, _ := store.CountSent(ctx, ChannelEmail, since); n != base+2 {
+			t.Fatalf("CountSent = %d, want %d (default and tenant)", n, base+2)
+		}
+	})
 }
 
 func jobFor(t *testing.T, s Store, eventID string) Job {

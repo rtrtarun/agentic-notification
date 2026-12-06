@@ -32,7 +32,7 @@ func (r *InMemoryRepository) ClaimPending(ctx context.Context, now time.Time, le
 			break
 		}
 		w := r.work[e.ID]
-		if w == nil || !claimable(e) {
+		if w == nil || !e.IsDefaultTenant() || !claimable(e) {
 			continue
 		}
 		if w.state == AttentionStateDone || (w.state == AttentionStateProcessing && w.leaseUntil.After(now)) {
@@ -58,7 +58,7 @@ func (r *InMemoryRepository) ListDelayed(ctx context.Context, limit int) ([]Even
 		if len(out) >= limit {
 			break
 		}
-		if e.AttentionClass != AttentionCritical && e.DecisionState != nil && e.DecisionState.Status == DecisionDelayed {
+		if e.IsDefaultTenant() && e.AttentionClass != AttentionCritical && e.DecisionState != nil && e.DecisionState.Status == DecisionDelayed {
 			e.DecisionState = cloneState(e.DecisionState)
 			out = append(out, e)
 		}

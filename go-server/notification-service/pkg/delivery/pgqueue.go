@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -21,12 +22,14 @@ type PostgresStore struct{ db DB }
 func NewPostgresStore(db DB) *PostgresStore { return &PostgresStore{db: db} }
 
 const jobColumns = `id, event_id, channel, class, title, message, grp, status, attempts,
-	next_attempt_at, COALESCE(lease_until, 'epoch'), last_error, direct, created_at, updated_at`
+	next_attempt_at, COALESCE(lease_until, 'epoch'), last_error, direct, created_at, updated_at,
+	tenant_id, COALESCE(recipient_id, '')`
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
 	err := row.Scan(&j.ID, &j.EventID, &j.Channel, &j.Class, &j.Title, &j.Message, &j.Group, &j.Status,
-		&j.Attempts, &j.NextAttemptAt, &j.LeaseUntil, &j.LastError, &j.Direct, &j.CreatedAt, &j.UpdatedAt)
+		&j.Attempts, &j.NextAttemptAt, &j.LeaseUntil, &j.LastError, &j.Direct, &j.CreatedAt, &j.UpdatedAt,
+		&j.TenantID, &j.RecipientID)
 	return j, err
 }
 
@@ -34,11 +37,11 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 func (p *PostgresStore) Enqueue(ctx context.Context, j Job) (bool, error) {
 	res, err := p.db.ExecContext(ctx, `
 		INSERT INTO delivery_jobs (id, event_id, channel, class, title, message, grp, status, attempts,
-			next_attempt_at, last_error, direct, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+			next_attempt_at, last_error, direct, created_at, updated_at, tenant_id, recipient_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (event_id, channel) DO NOTHING`,
 		j.ID, j.EventID, j.Channel, j.Class, j.Title, j.Message, j.Group, j.Status, j.Attempts,
-		j.NextAttemptAt, j.LastError, j.Direct, j.CreatedAt, j.UpdatedAt)
+		j.NextAttemptAt, j.LastError, j.Direct, j.CreatedAt, j.UpdatedAt, tenantOrDefault(j.TenantID), nullText(j.RecipientID))
 	if err != nil {
 		return false, err
 	}
@@ -50,25 +53,38 @@ func (p *PostgresStore) Enqueue(ctx context.Context, j Job) (bool, error) {
 func (p *PostgresStore) Record(ctx context.Context, j Job) error {
 	_, err := p.db.ExecContext(ctx, `
 		INSERT INTO delivery_jobs (id, event_id, channel, class, title, message, grp, status, attempts,
-			next_attempt_at, last_error, direct, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+			next_attempt_at, last_error, direct, created_at, updated_at, tenant_id, recipient_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (event_id, channel) DO UPDATE SET status = EXCLUDED.status, attempts = EXCLUDED.attempts,
 			last_error = EXCLUDED.last_error, updated_at = EXCLUDED.updated_at`,
 		j.ID, j.EventID, j.Channel, j.Class, j.Title, j.Message, j.Group, j.Status, j.Attempts,
-		j.NextAttemptAt, j.LastError, j.Direct, j.CreatedAt, j.UpdatedAt)
+		j.NextAttemptAt, j.LastError, j.Direct, j.CreatedAt, j.UpdatedAt, tenantOrDefault(j.TenantID), nullText(j.RecipientID))
 	return err
 }
 
-// Claim implements Store. SKIP LOCKED lets several instances share the queue.
-func (p *PostgresStore) Claim(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]Job, error) {
-	rows, err := p.db.QueryContext(ctx, `
+// claimSQL leases due jobs of one tenant scope; %s is the tenant condition.
+const claimSQL = `
 		UPDATE delivery_jobs SET status = 'sending', attempts = attempts + 1, lease_until = $2, updated_at = $1
 		WHERE id IN (
 			SELECT id FROM delivery_jobs
-			WHERE tenant_id = 'default'
+			WHERE ` + "%s" + `
 			  AND ((status = 'pending' AND next_attempt_at <= $1) OR (status = 'sending' AND lease_until <= $1))
 			ORDER BY next_attempt_at LIMIT $3 FOR UPDATE SKIP LOCKED)
-		RETURNING `+jobColumns, now, now.Add(lease), limit)
+		RETURNING `
+
+// Claim implements Store. SKIP LOCKED lets several instances share the queue. It only ever
+// returns jobs of the default workspace.
+func (p *PostgresStore) Claim(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]Job, error) {
+	return p.claim(ctx, `tenant_id = 'default'`, now, lease, limit)
+}
+
+// ClaimTenant implements Store: the same lease and SKIP LOCKED, for jobs of every other tenant.
+func (p *PostgresStore) ClaimTenant(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]Job, error) {
+	return p.claim(ctx, `tenant_id <> 'default'`, now, lease, limit)
+}
+
+func (p *PostgresStore) claim(ctx context.Context, tenantCond string, now time.Time, lease time.Duration, limit int) ([]Job, error) {
+	rows, err := p.db.QueryContext(ctx, fmt.Sprintf(claimSQL, tenantCond)+jobColumns, now, now.Add(lease), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -171,3 +187,12 @@ func collect(rows *sql.Rows) ([]Job, error) {
 	}
 	return out, rows.Err()
 }
+
+func tenantOrDefault(t string) string {
+	if t == "" {
+		return DefaultTenant
+	}
+	return t
+}
+
+func nullText(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
