@@ -82,3 +82,38 @@ func TestPostgresRedeemWritesTheMarkTheJobAndTheSignalTogether(t *testing.T) {
 		t.Fatalf("the console feedback list shows a tenant signal: %+v", console)
 	}
 }
+
+// TestPostgresRedeemRollsBackWhenEnqueueFails makes the callback enqueue inside the redeem
+// transaction fail (a row already owns the job's primary key) and checks that neither the used
+// mark nor the signal survives, and that the same token redeems once the conflict is gone.
+func TestPostgresRedeemRollsBackWhenEnqueueFails(t *testing.T) {
+	conn := dbtest.OpenIsolated(t)
+	ctx := context.Background()
+	env := postgresEnv(t, conn)
+	s := env.store
+	use := Use{TokenHash: "hash-enqueue-fails", TenantID: "acme"}
+	job := contractJob("cb-enqueue-fails")
+	env.breakEnqueue(job)
+
+	if ok, err := s.Redeem(ctx, use, job, contractSignal("fa-enqueue-fails")); err == nil || ok {
+		t.Fatalf("Redeem with a failing enqueue = %v, %v, want an error", ok, err)
+	}
+	var marks, signals int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM action_tokens_used WHERE token_hash = $1`, use.TokenHash).Scan(&marks); err != nil || marks != 0 {
+		t.Fatalf("action_tokens_used rows = %d, %v, want 0", marks, err)
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM feedback WHERE id = 'fa-enqueue-fails'`).Scan(&signals); err != nil || signals != 0 {
+		t.Fatalf("feedback rows = %d, %v, want 0", signals, err)
+	}
+	if env.jobs("cb-enqueue-fails") != 0 {
+		t.Fatal("a callback job survived the rollback")
+	}
+
+	env.heal()
+	if ok, err := s.Redeem(ctx, use, job, contractSignal("fa-enqueue-fails")); err != nil || !ok {
+		t.Fatalf("Redeem after the conflict was removed = %v, %v, want true", ok, err)
+	}
+	if used, err := s.Used(ctx, "acme", use.TokenHash); err != nil || !used {
+		t.Fatalf("Used after the retry = %v, %v", used, err)
+	}
+}

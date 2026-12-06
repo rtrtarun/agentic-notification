@@ -360,3 +360,54 @@ func TestTableAndLookup(t *testing.T) {
 		t.Error("an unknown key was found")
 	}
 }
+
+func TestActionTokenForAnotherTenantsEventIsInvalidAndWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	e := newSvcEnv(t, true)
+	e.save(t, "n-1", event.AttentionStandard, taskPayload) // owned by tenant_dev, recipient u-1
+	if err := e.urls.Put(ctx, "tenant_other", "https://other.example/hook"); err != nil {
+		t.Fatal(err)
+	}
+
+	mint := func(tenant, user string) string {
+		tok, err := e.codec.Mint(tenant, user, "n-1", "complete", testCreated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	for name, tok := range map[string]string{
+		"another tenant":    mint("tenant_other", "u-1"),
+		"another recipient": mint("tenant_dev", "u-2"),
+	} {
+		if _, err := e.svc.Inspect(ctx, tok); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: Inspect = %v, want ErrInvalid", name, err)
+		}
+		if _, err := e.svc.Act(ctx, tok, e.svc.CSRF(tok)); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: Act = %v, want ErrInvalid", name, err)
+		}
+		hash := Hash(tok)
+		for _, tenant := range []string{"tenant_dev", "tenant_other"} {
+			if used, err := e.svc.store.Used(ctx, tenant, hash); err != nil || used {
+				t.Errorf("%s: token marked used for %s (%v, %v)", name, tenant, used, err)
+			}
+		}
+	}
+	if e.queue.total() != 0 || len(e.queued(t)) != 0 {
+		t.Fatal("a callback job was queued for a token that is not this notification's")
+	}
+	if len(e.signals(t)) != 0 {
+		t.Fatal("feedback was recorded for a token that is not this notification's")
+	}
+	if rows, err := e.fb.ListTenant(ctx, "tenant_other", feedback.Filter{}); err != nil || len(rows) != 0 {
+		t.Fatalf("feedback for the other tenant = %+v, %v", rows, err)
+	}
+
+	right := e.token(t, "n-1", "complete")
+	if res, err := e.svc.Act(ctx, right, e.svc.CSRF(right)); err != nil || res.AlreadyDone {
+		t.Fatalf("the right token after the refusals = %+v, %v", res, err)
+	}
+	if e.queue.total() != 1 || len(e.signals(t)) != 1 {
+		t.Fatalf("the right token queued %d jobs and %d signals, want 1 and 1", e.queue.total(), len(e.signals(t)))
+	}
+}
