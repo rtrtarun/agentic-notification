@@ -53,18 +53,31 @@ func nullIfEmpty(s string) *string {
 	return &s
 }
 
-// tenantsHandler routes /v1/tenants/{tenantId}/users/{userId}/contact.
-//
-//	PUT    replace the whole contact (null or missing fields are cleared; all empty deletes it)
-//	GET    read it (404 when there is none)
-//	DELETE remove it
+// tenantsHandler routes /v1/tenants/{tenantId}/users/{userId}/{resource} by its last
+// path segment: "contact" or "preferences". Anything else is 404.
 func (s *Server) tenantsHandler(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, v1TenantsPrefix+"/"), "/")
-	if len(parts) != 4 || parts[1] != "users" || parts[3] != "contact" {
+	if len(parts) != 4 || parts[1] != "users" {
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "not found"})
 		return
 	}
 	tenantID, userID := parts[0], parts[2]
+	switch parts[3] {
+	case "contact":
+		s.contactHandler(w, r, tenantID, userID)
+	case "preferences":
+		s.tenantPreferencesHandler(w, r, tenantID, userID)
+	default:
+		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "not found"})
+	}
+}
+
+// contactHandler serves /v1/tenants/{tenantId}/users/{userId}/contact.
+//
+//	PUT    replace the whole contact (null or missing fields are cleared; all empty deletes it)
+//	GET    read it (404 when there is none)
+//	DELETE remove it
+func (s *Server) contactHandler(w http.ResponseWriter, r *http.Request, tenantID, userID string) {
 	switch r.Method {
 	case http.MethodPut:
 		var in contactBody

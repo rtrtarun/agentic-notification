@@ -4,14 +4,21 @@ Plan: [tenant-api-plan.md](tenant-api-plan.md) (approved 2026-11-23). Slices 40a
 
 | Slice | Phase | Scope | Status |
 |---|---|---|---|
-| 40a | 40a-1 | Foundation: tenant ids, the additive migration, contacts API, Bearer auth, `/healthz` | built |
-| 40a | 40a-2 | Per-tenant rules (`matchAny`, rule order, critical-condition check) and `/v1/rules` | built |
-| 40a | 40a-3 | Isolation: console reads and both queue dispatchers limited to tenant `default`, Go and Java | **built, awaiting review** |
-| 40a | 40a-4 | `POST /v1/notify` through the attention pipeline for one recipient | not started |
+| 40a | 40a-1 | Foundation: tenant ids, the additive migration, contacts API, Bearer auth, `/healthz` | merged (PR #29) |
+| 40a | 40a-2 | Per-tenant rules (`matchAny`, rule order, critical-condition check) and `/v1/rules` | merged (PR #28) |
+| 40a | 40a-3 | Isolation: console reads and both queue dispatchers limited to tenant `default`, Go and Java | merged (PR #30) |
+| 40a | 40a-4a | `tenant_preferences` table and `/v1/tenants/{tenantId}/users/{userId}/preferences` | built, awaiting review |
+| 40a | 40a-4b | Tenant rows in the shared stores; Go dispatcher sends tenant email | not started |
+| 40a | 40a-4c | `POST /v1/notify` through the attention pipeline for one recipient | not started |
 | 40a | 40a-5 | Contract files, renumbering the roadmap, `docs/app-integration.md` | not started |
-| 40b | | Signed action links, callback, per-user feedback | not started |
-| 40c | | App-submitted learning, feedback analytics | not started |
-| 40d | | In-app feed, Slack direct messages | not started |
+| 40b | 40b-1 | `POST /v1/feedback`: per-user feedback | not started |
+| 40b | 40b-2 | Tenant callback URL and the signed callback sender | not started |
+| 40b | 40b-3 | Action tokens and `/v1/actions/{token}` | not started |
+| 40b | 40b-4 | Action links in messages | not started |
+| 40c | 40c-1 | `GET /v1/analytics/feedback` | not started |
+| 40c | 40c-2 | App-submitted learning suggestions | not started |
+| 40d | 40d-1 | In-app feed | not started |
+| 40d | 40d-2 | Slack direct messages | not started |
 
 ## Phase 40a-1: foundation
 
@@ -123,3 +130,991 @@ No schema change. A console call naming a tenant's delivery, digest, override, s
 - [ ] Every console query on the tables above is covered (search for the table names).
 - [ ] The two deliberate exceptions (retention, SMS cap) are right.
 - [ ] Upgrade order, Go first, is acceptable.
+
+## Phase 40a-4: `POST /v1/notify` for one recipient (plan approved by the owner 2026-12-05)
+
+Drafted 2026-12-05 by the milestone-planner from milestone-40.md, tenant-api-plan.md, the 40a-1..40a-3 code, and Taskify's client (read-only: `internal/domain/event.go` `Notification`, `tests/mockagentpulse/server.go` `CheckNotify`, `docs/blockers.md` R2).
+
+Owner decisions of 2026-12-05: (1) add `tenant_preferences` and an API for it; workspace preferences never apply to tenant events. (2) digest events are marked held and kept out of the workspace digest; tenant digests deferred.
+
+**Go only.** Java parity is out of scope (owner decision 2026-11-22). Java needs no code change.
+
+### 1. Goals
+
+Split into three PRs against master; each leaves a runnable system and stops for review.
+
+| Sub-phase | Scope | Branch |
+|---|---|---|
+| 40a-4a | `tenant_preferences` table, memory + PostgreSQL stores on one contract, `PUT|GET|DELETE /v1/tenants/{tenantId}/users/{userId}/preferences`, the `Decide` logic. Nothing evaluates preferences yet. | `feature/m40a4a-tenant-preferences` |
+| 40a-4b | Tenant fields on events and delivery jobs; in-memory stores filter like PostgreSQL; Go dispatcher claims tenant jobs and reads the address from contacts at send time; tenant dedup keys and per-person budget scopes. No endpoint writes tenant rows yet. | `feature/m40a4b-tenant-delivery` |
+| 40a-4c | `POST /v1/notify` through `pipeline.Handle`: idempotency, tenant rules, tenant preferences, per-person budget, channels, critical inline delivery, held-for-digest. | `feature/m40a4c-v1-notify` |
+
+Design approval covers all three; build approval asked now is 40a-4a only. 4b and 4c are re-checked against the code when each starts.
+
+- G1 (4a) An app can set, read and clear one person's quiet hours and muted event types, per tenant.
+- G2 (4b) Tenant rows are invisible to every console read and workspace channel, in memory exactly as in PostgreSQL. A queued tenant email reaches the address as it stands at send time.
+- G3 (4c) Taskify posts its `domain.Notification` unchanged and gets `202 {id, duplicate:false}` or `200 {id, duplicate:true}`. Decided by locked critical workspace rules, then tenant rules; adjusted by the person's preferences and budget; queued for email and/or marked in-app, or held.
+- G4 A critical tenant event is delivered inline to that person; never AI, never merged by dedup; mutes, quiet hours, budget, digests and the async worker never touch it; never sent to workspace channels.
+- G5 Every existing Go test and contract file 01–18 passes unchanged in both services.
+
+Not in this phase: tenant digests, in-app feed read and Slack DMs (40d), action links/callback and tenant feedback/overrides (40b), contract files 19+ and `docs/app-integration.md` (40a-5), any Java change.
+
+### 2. Architecture decisions
+
+**Preferences (4a)**
+- In `pkg/preferences`: `TenantService`, `TenantStore`, `MemoryTenantStore`, `PostgresTenantStore`; reuses `QuietHours.Window`. Persistence pattern with `pkg/overrides`/`pkg/contacts` as reference.
+- Wire shape `{"quietHours": {"start","end","timezone"} | null, "mutedEventTypes": [...] | null}`. PUT replaces whole; null/missing clears; nothing set deletes the row; identical repeat changes nothing (not even `updated_at`); GET with nothing stored is 404; unknown keys refused.
+- Validation strict, nothing trimmed, 400 names first bad field: start/end `^([01][0-9]|2[0-3]):[0-5][0-9]$` and differ; timezone required, `time.LoadLocation`, `Local` refused; ≤50 mutes, each 1–100 chars, no control chars, `policy.ValidatePattern`, no repeats; matching `path.Match`, case-sensitive.
+- `TenantPreferences.Decide(evt, now) (Adjustment, bool)`: critical never adjusted; muted → `digest` ("muted in this person's preferences"); standard in quiet hours → `delayed` with `Until` = window end (`Adjustment` gains `Until time.Time`); background untouched by quiet hours.
+- `TenantService.DecideFor(ctx, evt)` loads the row (none = no adjustment), injected clock.
+- Workspace and tenant preferences never cross.
+
+**Tenant rows in shared stores (4b)**
+- `event.Event` gains `TenantID`, `RecipientID`, `IdempotencyKey`, `Title`, `Body`, `InApp` (all `json:"-"`); empty TenantID = default. `PostgresRepository.Save` writes them; `ON CONFLICT (id) DO NOTHING` unchanged.
+- In-memory `List`, `ClaimPending`, `ListDelayed` return only tenant default; `Exists` checks all tenants (same exception as PostgreSQL). Retires the "in-memory stores have no tenant" landmine.
+- `delivery.Job` gains `TenantID`, `RecipientID`; `delivery.Message` gains `TenantID`, `RecipientID`, `NotBefore`. `Store.ClaimTenant(ctx, now, lease, limit)` claims `tenant_id <> 'default'` with lease + SKIP LOCKED. `Claim` keeps its default filter. Memory `List`/`Counts`/`Requeue`/`Claim` filter default; `CountSent` counts all (spend exception).
+- Outbox: tenant message → jobs for exactly `m.Channels`, never workspace routes/targets; `NextAttemptAt = max(now, NotBefore)`; `RecordDirect` writes tenant + recipient.
+- Dispatcher: `WithRecipients(Recipients)`; `Recipients.Address(ctx, tenantID, userID, channel)`. `RunOnce` also claims a `ClaimTenant` batch when wired. Tenant jobs email only; address read at send time; no address = permanent failure; lookup error = retry; other channels permanent. Only that one address.
+- `contacts.Service.Address` implements `Recipients` without importing `pkg/delivery`.
+- `delivery.RedactError` also masks email addresses as `<email>`.
+- Dedup tenant keys: thread `t|<tenant>|<user>|<source>:<subject>`; key `t|<tenant>|<user>|<source>|<eventType>|<subject>|<first 16 hex of sha256(title NUL body)>`; subject = `payload.taskId` else `payload.jobId` else empty. Workspace keys byte-identical.
+- Budget `TenantScope(t,u) = "t:"+t+"|u:"+u`, same per-hour limit; `MemoryBudget` sweeps idle scopes.
+- No collision with console keys: ids `n-`, dedup `t|`, budget `t:`; workspace sources never contain `|`.
+
+**`/v1/notify` (4c)**
+- New `pkg/appnotify`: `Service.Submit(ctx, Request) (Result, error)` validates, builds the event, takes an in-process keyed lock, calls `Pipeline.Handle` (interface), maps `pipeline.ErrDuplicateDelivery` to duplicate. Handler decodes/calls/encodes.
+- Request fields (400 names the field): `tenantId` (required, `ValidateExternal`), `userId` (required), `idempotencyKey` (required, 1–320 printable ASCII), `source` (optional, default `taskify`, `^[a-z0-9][a-z0-9_.-]{0,49}$`), `eventType` (required, `^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`), `title` (required, one line, ≤500 chars, no control chars), `body` (required, ≤20000), `channels` (optional, non-empty subset of slack/email/in_app/webhook/digest, no repeats), `priorityHint` (optional critical/high/medium/low, copied into payload, never a verdict), `payload` (optional object; `bypassDigest` must be boolean), unknown keys refused.
+- Idempotency: id = `tenant.EventID(tenantId, idempotencyKey)`, backed by the 40a-1 unique index. First wins; repeat with different body still duplicate. Concurrent same key serialised by keyed lock (second waits, bounded by its context). Cross-replica overlap remains open question 7 in implementation-sync.
+- `Pipeline.Handle` routes non-default TenantID to `handleTenant` in `pkg/pipeline/tenant.go`, reusing Exists, dedup, guarded classifier, budget, outbox, Save, spans. Deps via `WithTenants(Tenants{Rules, Preferences, Contacts, Email})`.
+- Policy `EvaluateTenant`: locked critical workspace rules first, then tenant rules; no match = standard adaptive. `bypassDigest` lifts background to standard, never makes critical.
+- Layer 2: **heuristic only** for tenant events (owner decision 2026-12-05, Q3): adaptive standard events without bypassDigest are scored by the deterministic heuristic, never sent to Ollama or Claude, until per-tenant AI opt-in exists. Workspace tuning and overrides never apply.
+- Routing (first match wins), allowed = request channels (all five if omitted) narrowed by rule channels:
+  1. background → `digest` held, no email, in_app if allowed
+  2. allowed only digest (or nothing) → held, no email, no in_app
+  3. muted → held, in_app if allowed
+  4. email allowed + contact + email configured + in quiet hours → `delayed`, email job due at window end, in_app if allowed
+  5. as 4 outside quiet hours, budget used up → `budget_exceeded` held, in_app if allowed
+  6. as 5, budget ok → `queued`, email now, in_app if allowed
+  7. no email possible, in_app allowed → `sent` "in-app only"
+  8. otherwise (slack/webhook only) → held, reason says so
+  In-app never counts against budget; quiet hours/mutes/budget don't affect it.
+- Critical tenant: right after policy and dedup — read contact email (error = error); if email + configured, send inline to that one address and record a direct log row with tenant; `in_app = true`, `sent` (no email → "in-app only"); send failure → forget dedup, don't store, 503. Never touches request/rule channels, bypassDigest, preferences, budget, classifier, async worker, workspace targets.
+- Never for tenant events: async deferral, live-console publisher, workspace preferences/overrides. `ProcessPending`/`ReleaseDelayed` refuse tenant events with `ErrTenantEvent`.
+- Held = `decision_status` digest or budget_exceeded with tenant + recipient; invisible to workspace digest.
+- Quiet hours decided once at ingest; job waits in `next_attempt_at`; budget not re-checked at release (open question 2).
+- Errors: validation 400; every other failure 503 + `Retry-After: 5` (Taskify retries 429/5xx only). No 500.
+- Observability: route label `/v1/notify`; tenant/user ids never metric labels or span attributes; logs carry `event_id`, `tenant_id`, `attention_class`, `decision_status` only.
+
+### 3. Database changes (Go, `pkg/db/migrate.go`, appended, additive)
+
+4a, owned by `pkg/preferences`:
+```sql
+CREATE TABLE IF NOT EXISTS tenant_preferences (
+    tenant_id         TEXT NOT NULL,
+    user_id           TEXT NOT NULL DEFAULT '',
+    quiet_start       TEXT NOT NULL DEFAULT '',
+    quiet_end         TEXT NOT NULL DEFAULT '',
+    quiet_timezone    TEXT NOT NULL DEFAULT '',
+    muted_event_types JSONB NOT NULL DEFAULT '[]',
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, user_id),
+    CHECK ((quiet_start = '') = (quiet_end = '') AND (quiet_start = '') = (quiet_timezone = '')),
+    CHECK (jsonb_typeof(muted_event_types) = 'array')
+)
+```
+`user_id ''` reserved for a later tenant-wide row. `Put` = `INSERT … ON CONFLICT (tenant_id, user_id) DO UPDATE … WHERE (…) IS DISTINCT FROM (EXCLUDED…)`.
+
+4b, owned by `pkg/event`:
+```sql
+ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''
+ALTER TABLE events ADD COLUMN IF NOT EXISTS body  TEXT NOT NULL DEFAULT ''
+```
+No new index. 4c: none. Java: nothing (inserts don't name new columns; never reads tenant_preferences; dispatcher claims default only). Proof: Java `mvn clean verify` on a migrated database each sub-phase.
+
+### 4. APIs
+
+All: API key (`X-API-Key` or Bearer; session → 401), tenant `default` any case → 400, 413 over `MAX_BODY_BYTES`.
+
+4a `/v1/tenants/{tenantId}/users/{userId}/preferences`:
+| Method | Answers |
+|---|---|
+| PUT | 200 stored object (`quietHours` null when off, `mutedEventTypes` [] when none); nothing set deletes and answers 200 with the empty object; 400 names field; 401; 413; 500 store failure |
+| GET | 200; 404 `{"error":"preferences not found"}`; 400; 401; 500 |
+| DELETE | 204 (also when nothing); 400; 401; 500 |
+| other | 405 |
+
+4c `POST /v1/notify`:
+| Status | When |
+|---|---|
+| 202 | accepted and decided — `{"id":"n-<32 hex>","duplicate":false,"attentionClass":"…","decisionStatus":"…"}` |
+| 200 | seen before — `{"id":"n-…","duplicate":true,"attentionClass":"…","decisionStatus":"…"}` (the stored values) |
+| 400 | invalid body (names field), default tenant, unknown key, not JSON |
+| 401 | missing/wrong key, wrong scheme, session |
+| 405 | not POST |
+| 413 | too large |
+| 503 | store/lookup failure, critical send failure, waiter context ended — `Retry-After: 5` |
+
+Not returned: 409, 429, 500. Every existing route and contract file unchanged.
+
+### 5. Folder changes
+
+4a: `pkg/preferences/tenant.go`, `tenant_memory.go`, `tenant_postgres.go`, `tenant_test.go`, `tenant_contract_test.go`, `tenant_postgres_integration_test.go`; `preferences.go` (`Adjustment.Until`); `pkg/db/migrate.go` + test; `pkg/server/tenant_handlers.go` (route by last segment), `tenant_preferences_handlers.go` + test, `server.go` (`initTenantPreferencesStore`).
+
+4b: `pkg/event` (model, repository, workqueue_memory, postgres_repository, `tenant_contract_test.go`, integration test); `pkg/delivery` (queue, outbox, pgqueue, dispatcher, tests); `pkg/contacts` (`Address`); `pkg/dedup`; `pkg/budget`; `pkg/db` (migrate, isolation integration test adds `ClaimTenant`); `pkg/server/server.go` (contacts before dispatcher, `.WithRecipients`).
+
+4c: `pkg/appnotify` (new: appnotify.go, validate.go, keylock.go, tests, README); `pkg/pipeline/tenant.go` (new), `pipeline.go`, `tenant_test.go`, `tenant_invariant_test.go`; `pkg/attention/tuning.go`; `pkg/server` (`tenant_notify_handlers.go` + test, handlers.go, middleware.go knownRoutes, server.go, e2e + integration tests).
+
+Docs per sub-phase: CHANGELOG, milestone-40.md, package READMEs, architecture.md, deployment.md + runbook.md (tenant email needs an email provider and a Go dispatcher), implementation-sync.md, java-service.md, agents.md §4 (after 4b) and §7.
+
+### 6. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Tenant data leaks via paths 40a-3 missed (memory stores, live stream, direct rows, workspace critical targets) | Memory filters on one contract with PostgreSQL; no publisher; tenant on direct records; critical uses only the person's address; tests across console reads in memory and PostgreSQL |
+| Workspace behaviour changes via shared hot paths | Every tenant branch gated on non-default TenantID; golden tests for workspace dedup keys and budget scope; `Claim` unchanged; all existing tests/contracts pass |
+| Critical tenant event muted/delayed/budgeted/held/deferred/narrowed/sent to AI | Critical branch right after policy+dedup; critical-path test; critical-invariant-guard on 4b and 4c; `ErrTenantEvent` |
+| Double critical send across replicas or save-after-send failure | Keyed lock + Exists for one replica; rest is existing open question 7, documented |
+| Tenant email never goes out (Go dispatcher off, no email provider) | No email queued without a provider ("in-app only"); deployment/runbook docs; plain dead-letter reasons |
+| Address leaks via provider errors | `RedactError` masks emails, regression test; log-capture test |
+| Quiet-hours emails all go out at window end without budget | Documented; low volume; tenant digests can fold later |
+| Heuristic demotes Taskify events to background | Explicit-class rules not adaptive; bypassDigest skips classifier; no workspace tuning; test |
+| Strict decoding refuses a Taskify body (4xx = lost) | Fields from Taskify's type and R2; 500-char title; fixture bodies replayed; open question 1 |
+| Per-event rule load (≤1000 rules) | Taskify has 3 rules; cache only if measured |
+| Memory budget map grows | Idle sweep, tested |
+| Upgrade order | Additive only; Go first; Java verify each sub-phase |
+
+### 7. Tests
+
+Fakes, no network, injected clocks. Windows without cgo: no `-race`, say so.
+
+- 4a unit: `NormaliseTenant` table (accepts/refuses listed cases, no value echoed); `Decide` (exact and `task.*` mutes, quiet windows incl. across midnight in two zones, background never delayed, critical never adjusted even with mute `*` + quiet hours); `tenantStoreContract` on memory; server: every status, Bearer and X-API-Key, session 401, unknown field 400, default/Default/DEFAULT on every verb, route label, workspace `/api/preferences` independent.
+- 4b unit: `tenantContract` on memory; extended `lifecycleContract` (Claim never tenant, ClaimTenant only tenant with lease/reclaim, List/Counts exclude, Requeue tenant = ErrNotFound, CountSent all); dispatcher (address at send time, single address, no contact = dead no retry, lookup error = retry, non-email permanent, no WithRecipients = never claimed); RedactError; contacts.Address; dedup golden; TenantScope + sweep.
+- 4c unit: appnotify field rules, Taskify sample bodies accepted, mapping, duplicate, keylock concurrency; `routeTenant` one test per row + narrowing; workspace preferences/overrides/tuning never applied; quiet-hours job due at window end; per-person budget independence; async off for tenant; held events absent from digest; ProcessPending/ReleaseDelayed refuse tenant.
+- **Critical-path test** `TestTenantCriticalIsDeliveredInlineWhateverElseIsSet` (+ server-level `TestV1NotifyCriticalBypassesEverything`): critical rule, `channels:["digest"]`, `bypassDigest:false`, mute `*`, in quiet hours, budget exhausted, async on, recording classifier, identical earlier event, workspace targets configured → one inline email before Handle returns, critical/sent/in_app, not merged, classifier/budget/preferences never called, only a direct record with tenant, workspace targets untouched. Companions: no contact → in-app only; send failure → nothing stored, dedup forgotten, retry delivers; `priorityHint:"critical"` alone stays standard; bypassDigest never makes critical; tenant rule can't shadow locked critical.
+- Integration (`-tags integration`): 4a `TestPostgresTenantPreferencesContract`, migrate checks; 4b contracts on PostgreSQL, Save column check, `TestConsoleStoresNeverSeeTenantRows` + ClaimTenant (`OpenIsolated`); 4c full flow (rules, contact, preferences → notify → RunOnce → fake email at contact address → console reads show nothing → duplicate 200).
+- Contract: files 01–18 unchanged on Go and Java after each sub-phase; new files come in 40a-5.
+- E2E memory (4c): Taskify's three rules, contact, preferences, fixture bodies (p1_critical inline, task.assigned queued then delivered, p4_low held, mention in_app sent, repeat duplicate); log capture shows no address/user id/title/body.
+
+### 8. Acceptance criteria
+
+40a-4a: section 4 table covered; memory and PostgreSQL pass `tenantStoreContract`; migrate diff only appends the table; default refused every case/verb; workspace preferences unchanged, full Go suite passes; `pkg/preferences` ≥80%; Java verify on migrated DB; docs + CHANGELOG in the same commit.
+
+40a-4b: all existing tests and contracts 01–18 unchanged; tenant rows invisible to console reads in memory and PostgreSQL; tenant email delivered by Go dispatcher to send-time address, never claimed without contacts or by Java; no address in `last_error`/logs; workspace dedup keys and budget scope unchanged; critical-invariant-guard clean; Java verify.
+
+40a-4c: every `/v1/notify` status covered; Taskify fixtures accepted and Taskify's notify client tests pass with only the base URL changed; critical-path test + companions pass, guard clean; two tenants/two users independent; held events absent from workspace digest; own metric label, no ids in labels/spans/logs; ≥80% coverage, CI green; Java verify; agents.md §4/§7, implementation-sync, deployment, runbook, architecture updated.
+
+### Owner decisions (2026-12-05)
+| # | Question | Decision |
+|---|---|---|
+| 1 | Line breaks in `title` | Refused with 400 naming `title` (strict, no silent rewriting) |
+| 2 | Quiet hours | Decided once at ingest; the email job waits until the window ends; critical always bypasses |
+| 3 | AI on app events | Heuristic only for tenant events until per-tenant AI opt-in exists; a test proves a configured model is never called for a tenant event |
+| 4 | Mute against `bypassDigest` | A mute holds non-critical events even with `bypassDigest`; only `critical` overrides a mute |
+| 5 | Split | 40a-4a, 40a-4b, 40a-4c as separate PRs, 40a-4a first |
+| 6 | 202 answer | Carries `attentionClass` and `decisionStatus` (also on the 200 duplicate), so `21-tenant-notify.json` checks the critical invariant over HTTP |
+
+### Phase 40a-4a: what was built
+- **`pkg/preferences`:** `tenant.go` (`TenantPreferences`, `TenantQuietHours`, `NormaliseTenant`, `Decide`, `TenantStore`, `TenantService` with `Replace`, `Get`, `Delete`, `DecideFor`, `WithClock`, `ErrTenantNotFound`, and `ValidationError{Field, Message}`, which names the field and never repeats the value), `tenant_memory.go`, `tenant_postgres.go`. `Adjustment` gains `Until`.
+- **Migration:** `tenant_preferences`, appended last (`pkg/db/migrate.go`).
+- **API:** `PUT|GET|DELETE /v1/tenants/{tenantId}/users/{userId}/preferences`. `tenantsHandler` routes by the last path segment; the contact handling moved unchanged into `contactHandler`. Route label stays `/v1/tenants`.
+- **Built differently from the plan, to confirm:**
+  1. `DecideFor(ctx, tenantID, userID, evt)` takes the tenant and person explicitly, because `event.Event` gets those fields only in 40a-4b, which can narrow it.
+  2. A mute sets class `background` and status `digest`, as workspace mutes do.
+  3. "Nothing set" (`{}`, all-null, `[]` mutes or JSON `null`) deletes and answers 200 with the empty object; a zero-byte body is 400, as on the contact route.
+- **Tests:** `tenant_test.go` (validation cases, mutes, quiet hours across midnight in two zones, background never delayed, `TestTenantDecideNeverAdjustsCritical` with mute `*` and quiet hours covering now, `DecideFor` not reading a failing store for a critical event), `tenantStoreContract` on memory and PostgreSQL, `tenant_postgres_test.go` (fake database), `TestMigrateAppendsTenantPreferencesLast`, `tenant_preferences_integration_test.go` (the checks on a real database), and server tests for every status, both auth headers, a session, unknown keys, `default` in four letter cases on every verb, independence from workspace preferences and between tenants, and no personal data in the handler's logs.
+- **Gates:** `gofmt`, `go vet -tags integration`, `go test ./...`, `govulncheck` (with `GOTOOLCHAIN=go1.26.11`) clean; `pkg/preferences` 84.4 percent, `pkg/server` 84.9 percent, total 82.9 percent. **Not run locally:** the PostgreSQL integration tests and Java `mvn verify` on the migrated database (Docker Desktop not running), `-race` (no cgo), golangci-lint (not installed). CI runs them.
+- **Fixed here (owner decision 2026-12-06):** the access log wrote the raw path, so tenant and user ids reached the logs on every `/v1/tenants` route, including `/contact` since 40a-1. New `logPath` in `pkg/server/middleware.go` logs `/v1/` paths as their route template (also covering the action tokens of 40b-3); other paths are unchanged. `TestAccessLogNeverWritesV1Ids` and the preferences log test (now checking every line) fail without it.
+
+## Plans for the remaining phases (approved by the owner 2026-12-05)
+
+### Overview
+Slices 40b, 40c and 40d are split into phases the way 40a was: one PR per phase, base `master`, a stop after each one, and the slice review after the slice's last phase. No new infrastructure: new tables live in PostgreSQL, callbacks use the existing `delivery_jobs` queue, and Slack is a provider behind the existing interface. NATS stays unused. No console screen changes in any phase.
+
+| Slice | Phase | Scope | Builds on |
+|---|---|---|---|
+| 40a | 40a-5 | Contract files 19 to 21 (Go-only, skipped by Java), roadmap renumbered (old 40 to 49 become 41 to 50), `docs/app-integration.md` | 40a-4 |
+| 40b | 40b-1 | `POST /v1/feedback`: per-user feedback, attribution by `taskId`, tenant-aware feedback store | 40a-5 |
+| 40b | 40b-2 | Tenant callback URL (`/v1/tenants/{tenantId}/callback`) and the signed, retried callback sender on the delivery queue | 40a-5 |
+| 40b | 40b-3 | Action tokens and `GET`/`POST /v1/actions/{token}`: single use, callback and feedback in one transaction, token redaction | 40b-1, 40b-2 |
+| 40b | 40b-4 | Action links in emails; `actionUrls` and `actionLabels` checked on `/v1/notify`; the slice's end-to-end click test | 40b-3 |
+| 40c | 40c-1 | `GET /v1/analytics/feedback` (read only, done first because it is lower risk) | 40b-1 |
+| 40c | 40c-2 | App-submitted learning suggestions, approval, tenant-scoped learned adjustments | 40b-1 |
+| 40d | 40d-1 | In-app feed with keyset paging and action links per item | 40b-4 |
+| 40d | 40d-2 | Slack direct messages through one bot token | 40b-4 |
+| open | 40d-3? | Tenant digests: needs an owner decision (last section) | |
+
+Proposed rows for the status table at the top of this record: replace the single 40b, 40c and 40d rows with the phase rows above, each "not started".
+
+### Changes from the approved plan (approval asked together with these phases)
+| Plan | Proposed | Why |
+|---|---|---|
+| Contract files `19-tenant-notify.json` to `22-tenant-feed.json` | Files 19 to 26, one per endpoint group, each with `"goOnly": true`; Java's runner skips them visibly | Each phase adds its own file. Java replays every file today, so a Go-only file would fail its build (38b skipped a file the same way) |
+| `feedback` gains `user_id`, `signal`, `snooze_duration` | Only `snooze_duration` and `task_id`; the signal goes in the existing `action` column | `user_id` exists since milestone 24; a second signal column would duplicate `action` |
+| `learning_adjustments` gains `origin`, `claimed_evidence`, `decided_by` | `origin` and `claimed_evidence` only; `decidedBy` is stored in `resolved_by` | `resolved_by` already holds who decided |
+| `pkg/actions` holds tokens, the click flow and the callback signer | `pkg/callbacks` (tenant URL, signer, sender) and `pkg/actions` (tokens, the click flow) | 40b-2 ships the callback before tokens exist |
+| Callback host checked against "the existing allow-list" | A separate setting `ACTIONS_CALLBACK_ALLOWED_HOSTS`, with the same matching and the same connect-time address check | Putting Taskify's host in `NOTIFY_ALLOWED_WEBHOOK_HOSTS` would also let `/notify` callers post to it |
+| A token is valid for 7 days | 7 days from when the notification was stored, so the token is the same every time it is made | Email, Slack and the feed carry the same token for one action; one click anywhere uses it up, and a retried email has the same links |
+| `action_tokens_used (token_hash, used_at)` | Adds `tenant_id` | Tenant data carries its tenant (agents.md section 5) |
+| A click records `acted` | `snooze_2h` records `snoozed` with its duration; the other actions record `acted` | Analytics counts snoozed separately |
+| Callback API: `PUT` only | `PUT`, `GET`, `DELETE` | Like contacts; lets the app check and remove its registration |
+| Learning decisions: approve, reject | Also `retire` | Otherwise an approved app adjustment could never be switched off through `/v1` |
+| 40c order: learning, then analytics | Analytics (40c-1), then learning (40c-2) | Read-only and low risk first; the two are independent |
+
+### What these plans assume from 40a-4
+- `event.Event` and the event stores (memory and PostgreSQL) carry `TenantID`, `RecipientID`, `IdempotencyKey` and `InApp`. `/v1/notify` stores `actionUrls`, title, body and payload as sent, without checking the action keys.
+- Tenant preferences (quiet hours, mutes) at `/v1/tenants/{tenantId}/users/{userId}/preferences`, owner decision 2026-12-05.
+- Tenant events that would go to a digest are held (decision `digest`) and kept out of the workspace digest. Nothing builds or reads a tenant digest.
+- The Go dispatcher claims tenant jobs and looks up contact addresses when it sends. `delivery.Job` carries `TenantID` and `RecipientID`.
+- A tenant standard event that no tenant rule gives a class reaches the heuristic when `ATTENTION_CLASSIFY` is on (it counts as adaptive). 40c-2 depends on this and re-checks it first.
+- If 40a-4 lands differently, the affected phase says so in its record before building.
+
+### Java across these phases
+Go only, as the owner decided for milestone 40. Java parity for `/v1` needs its own approved plan (open question under 40a-5). Every migration below is additive with defaults, so Java's inserts, which don't name the new columns, keep working. Its reads, claims and upserts already filter `tenant_id = 'default'` (40a-3). The only Java change in milestone 40 after 40a-3 is the test-runner skip in 40a-5. Every phase runs Java `mvn verify` against a database migrated by that phase's Go code.
+
+### Owner decisions (2026-12-05)
+All eleven changes in the table above are approved.
+
+**Fixes folded into the plans, to be built as written here:**
+1. **40b-3, token expiry precision.** `evt.CreatedAt` is truncated on store write (`.UTC().Truncate(time.Microsecond)`) in both the memory and PostgreSQL stores, so `CreatedAt + 7d` and the token are identical across stores and round-trips. A test round-trips an event through PostgreSQL and compares tokens.
+2. **40b-3, form action.** The confirmation page renders `<form method="POST">` with no `action` attribute (posts to the current URL), so an `ACTIONS_PUBLIC_BASE_URL` with a path prefix keeps working behind a proxy that strips it.
+3. **40c-1, JSON type guard.** The `LATERAL jsonb_array_elements_text(e.payload->'labels')` join is guarded by `jsonb_typeof(e.payload->'labels') = 'array'`, and elements are filtered with `jsonb_typeof(elem) = 'string'`; malformed `labels` fall back to `label: null`. A test stores a scalar and an object `labels`.
+4. **40c-2, score ceiling.** Tenant learned deltas obey the same non-critical ceiling as workspace tuning: no adjustment can ever make an event `critical` (test with `+20`). An omitted `source` defaults to `/v1/notify`'s default source constant, not a hard-coded `"taskify"`.
+5. **40d-2, Slack buttons.** Every link button has `"action_id": "ap_action_" + link.Key`; Slack rejects buttons without one (`invalid_blocks`).
+6. **40b-4, control characters.** `/v1/notify` refuses `
+` and `
+` in `actionUrls.view` and `actionLabels`, so plain-text email link lines can't be split or injected.
+
+**Answers to the open questions:**
+
+| Phase | Question | Decision |
+|---|---|---|
+| 40a-5 | Q1 Java parity placement | Not scheduled; listed as a post-40 backlog item in the roadmap |
+| 40a-5 | Q2 Milestone 39 forward references | Left untouched, like archived records |
+| 40a-5 | Q3 `attentionClass` and `decisionStatus` in the `/v1/notify` 202 answer | Yes; raised with 40a-4 so `21-tenant-notify.json` asserts the critical invariant over HTTP |
+| 40b-1 | Q1 Feedback fields and `idempotencyKey` | Confirmed (`opened`, `acted`, `dismissed`, `snoozed`, `muted`, `snoozeDuration`); Taskify should always send `idempotencyKey` |
+| 40b-1 | Q2 `muted` feedback writes a preference mute | No; feedback stays observational, Taskify calls the preferences API |
+| 40b-2 | Q1 `ACTIONS_CALLBACK_ALLOWED_HOSTS` | Agreed |
+| 40b-2 | Q2 12 attempts (about 5 hours) | Agreed |
+| 40b-3 | Q1 One token per action across channels, 7 days from notification time | Agreed |
+| 40b-3 | Q2 Single use per action (no repeat snooze) | Agreed |
+| 40b-4 | Q1 Unknown action key | 400 (fail fast) |
+| 40b-4 | Q2 Novu links | Text body only |
+| 40c-1 | Q1 Metric definitions | Confirmed |
+| 40c-1 | Q2 Held digest items count as not delivered | Acceptable for now |
+| 40c-2 | Q1 Rule-scoped suggestions | Deferred; event-pattern scope only |
+| 40c-2 | Q2 `retire` decision | Accepted |
+| 40c-2 | Q3 Status names `PENDING_APPROVAL`, `APPROVED`, `REJECTED`, `RETIRED` | Confirmed |
+| 40c-2 | Q4 Default `source` | `/v1/notify`'s default source constant |
+| 40d-1 | Q1 Show muted, held and delayed items with `decisionStatus`; omit merged | Yes to both |
+| 40d-1 | Q2 Read state stored here | No; Taskify tracks read state and sends `opened` feedback |
+| 40d-2 | Q1 Real Slack workspace needed to close 40d-2 | No; the fake API is enough for acceptance, the real check is optional and manual |
+
+
+---
+
+## Phase 40a-5 plan: contract files, roadmap renumbering, app integration guide
+
+### 1. Goals
+- Pin the 40a API in three shared contract files, so later phases can't change it unnoticed and a Java parity milestone has a ready target: `/healthz`, Bearer auth, contacts, tenant rules, `/v1/notify` and tenant preferences.
+- Keep Java's build green: its contract runner skips files marked Go-only and reports them as skipped.
+- Renumber the roadmap and every living document (old 40 to 49 become 41 to 50). Add milestone 40's section, and take into it the parts of old 46 (per-person delivery) and old 49 (multi-tenancy) it delivers.
+- Write `docs/app-integration.md`, which lets an app developer integrate with 40a without reading the code.
+- Close slice 40a in this record and ready it for the slice review. No product code changes.
+
+### 2. Architecture decisions
+- **Files:**
+  - `19-tenant-basics.json`: `/healthz` without a key; `X-API-Key` and `Authorization: Bearer`; a wrong key and a wrong scheme; contacts `PUT`, `GET`, `DELETE`; `null` clears a field; all-empty deletes; an identical repeat; each field refused with Taskify's sample values; bad tenant and user ids; `default` in three letter cases on every verb.
+  - `20-tenant-rules.json`: Taskify's three default rules created, repeated (same id) and listed in order; a name conflict (409); an unknown key (400); a catch-all critical rule refused; another tenant's rule is 404 on delete.
+  - `21-tenant-notify.json`: 202, then 200 duplicate with the same id; the same key in two tenants gives two ids; every refusal; preferences `PUT`, `GET`, `DELETE`. If 40a-4's 202 body includes the class and decision status, it also pins the critical rule over HTTP: a rule-made critical event with `channels: ["digest"]` is sent; `priorityHint: critical` alone stays standard; `bypassDigest` is never background; a muted critical event is still sent. Otherwise these stay in Go tests and file 26 (40d-1) pins them through the feed.
+  - Steps use only known action keys, so 40b-4's stricter check does not change any step.
+- **Go-only marker:** a top-level `"goOnly": true`. Go's runner ignores the key and runs every file. Java's `ContractTest` aborts such a file with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as skipped. The contract README lists the Go-only files.
+- **Contract environment:** no new settings unless 40a-4 needs some (memory stores, logging provider). If it does, they go in the README table.
+- **Renumbering:** a text change in living documents only. Archived records, the milestone 39 plan and record, `docs/releases/0.39.0.md` and existing CHANGELOG entries stay as written. The roadmap and the new CHANGELOG entry carry the old-to-new table. "Milestone 40" meaning this tenant API stays; "milestone 40" meaning delivery channels becomes 41.
+
+  | Old | New | Milestone |
+  |---|---|---|
+  | 40 | 41 | Delivery channels |
+  | 41 | 42 | Metrics |
+  | 42 | 43 | Inbox and read path (F10) |
+  | 43 | 44 | SDK foundation |
+  | 44 | 45 | Security, edge hardening, critical double send (F1, F2, F11, F12, F6, L1) |
+  | 45 | 46 | Core resilience and audit |
+  | 46 | 47 | Identity and console; per-person delivery now notes what 40 delivered (send-time contact lookup and per-person preferences for tenants) |
+  | 47 | 48 | Queue and scale |
+  | 48 | 49 | Production readiness |
+  | 49 | 50 | Hosted product; multi-tenancy now notes what 40 delivered (tenant as a column, `/v1`). Still to do: per-tenant API keys, per-tenant Slack workspaces (OAuth), billing, console for tenants |
+
+- **`docs/app-integration.md` outline:**
+  - Base URL and auth (Bearer; sessions refused).
+  - Ids (tenant, user and idempotency key rules; `default` reserved; case-sensitive, never trimmed).
+  - Quick start (curl: contact, rule, notify).
+  - Contacts.
+  - Rules: `matchAny`, the order (workspace locked critical rules first, then the tenant's in creation order), a critical rule needs a real condition, channel narrowing, `bypassDigest`.
+  - Notify: fields, idempotency (202 or 200 with the same id), channels, `priorityHint`, what "held" means today.
+  - Preferences.
+  - What is guaranteed for critical events.
+  - Errors table; what to retry (429 and 503 with `Retry-After`, 5xx; never 400); limits.
+  - "Coming next" for 40b to 40d, marked not yet available.
+  - Linked from `docs/README.md`, the root README and `architecture.md`.
+- **Critical events and AI:** no runtime change. The existing invariant suites in Go and Java run unchanged.
+- **Java parity:** deferred. The only Java change is the test-runner skip.
+
+### 3. Database changes
+None. Java: nothing.
+
+### 4. APIs
+No new or changed endpoint. The contract pins the statuses as built:
+
+| Endpoint | Statuses pinned |
+|---|---|
+| `GET /healthz` (no key) | 200 |
+| `PUT /v1/tenants/{tenantId}/users/{userId}/contact` | 200, 400 (field named, bad ids, `default`), 401 (no key, wrong key, wrong scheme), 405 |
+| `GET` / `DELETE` same path | 200 or 404 / 204; 400; 401 |
+| `POST /v1/rules`; `GET /v1/rules?tenantId=`; `DELETE /v1/rules/{id}?tenantId=` | 201, 400, 401, 409 / 200, 400 / 204, 400, 404 |
+| `POST /v1/notify` | 202, 200 (duplicate), 400, 401 (429 and 503 can't be reproduced in the contract; Go tests cover them) |
+| `PUT` / `GET` / `DELETE /v1/tenants/{tenantId}/users/{userId}/preferences` | As built in 40a-4 |
+
+### 5. Folder changes
+- New: `docs/contract/19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `docs/app-integration.md`.
+- Changed:
+  - `docs/contract/README.md` (Go-only marker, file list, 21 files).
+  - `java-server/notification-service/src/test/java/com/agentpulse/notification/interfaces/ContractTest.java` (skip; test code only).
+  - `docs/roadmap.md`, `docs/implementation-sync.md`, root `README.md`, `docs/architecture.md` (tenancy section, `/v1` route table), `docs/java-service.md`, `docs/deployment.md`, `docs/README.md`, `docs/milestones/README.md`, this record, `docs/CHANGELOG.md`, `agents.md` section 7.
+
+### 6. Risks
+- **Renumbering mistakes**, such as a stale number, a number changed twice, or "40" read as delivery channels. Mitigation: one pass driven by a search for `milestone 4[0-9]`, `M4[0-9]` and `(4[0-9])` in living documents, each hit reviewed by hand; the old-to-new table; the PR lists every file and its hits; records left untouched.
+- **The contract pins behaviour a later phase must change.** Mitigation: only known action keys; error text asserted only where the plan fixes it.
+- **Go-only files never run in Java.** Mitigation: the skip is reported with its reason, the README lists the files, and the roadmap gets a Java parity entry (open question 1).
+- **The guide drifts from the code.** Mitigation: every curl example runs against `docker compose up` before commit; relative links checked.
+
+### 7. Tests
+- **Unit:** none new (no product code). The Java runner change is checked by its result: 18 files run, 3 skipped.
+- **Integration (`-tags integration`):** the Go suite runs unchanged and green. Then replay 19 to 21 with `CONTRACT_BASE_URL` against the Go binary on PostgreSQL 16, to prove the memory and PostgreSQL stores agree. Record the result.
+- **Contract:** Go `TestContract` passes 21 files; Java `ContractTest` runs 18 and skips 3.
+- **Critical path:** file 21's invariant steps (if 40a-4 exposes the decision); the Go and Java invariant suites unchanged and green.
+
+### 8. Acceptance criteria
+- [ ] Go `TestContract` passes with 21 files; Java `mvn verify` passes with 18 run and 3 reported skipped.
+- [ ] Files 19 to 21 cover every 40a endpoint's success and every refusal in section 4, `default` in at least three letter cases, both auth headers, and `/healthz` without a key.
+- [ ] Replaying 19 to 21 against the Go binary on PostgreSQL passes (result in the record).
+- [ ] The roadmap has milestone 40's section, milestones 41 to 50 as mapped, updated scopes for 47 and 50, and the old-to-new table. A search of living documents finds no stale number (hits listed in the PR).
+- [ ] `docs/app-integration.md` exists, is linked from `docs/README.md`, the root README and `architecture.md`, and every example in it ran.
+- [ ] This record marks 40a-5 built and slice 40a ready for review; CHANGELOG entry; `agents.md` section 7 updated.
+- [ ] The diff touches only docs, contract JSON and `ContractTest.java`.
+
+### Open questions
+1. Where does Java parity for the `/v1` tenant API go: its own milestone after 40, inside 50 (hosted product), or "not scheduled" for now? Proposed: "not scheduled" until you choose.
+2. The milestone 39 plan and record are not archived yet. Should their forward references (for example "milestone 41 metrics") stay as written, like archived records? Proposed: yes.
+3. Should 40a-4's 202 body include `attentionClass` and the decision status, so the contract can pin the critical rule over HTTP? To raise with the 40a-4 plan.
+
+---
+
+## Phase 40b-1 plan: per-user feedback (`POST /v1/feedback`)
+
+### 1. Goals
+- Taskify records what one user did with a notification (R4): `opened`, `acted`, `dismissed`, `snoozed` (with a duration) or `muted`.
+- Feedback may name the notification, or only the task. With only the task, it is attributed to that user's latest notification for the task. Unattributed feedback is kept but never counted.
+- Feedback is stored per tenant and user. Another tenant's or another user's notification is a 404. The console's feedback, learning and Java never see tenant feedback.
+- The memory and PostgreSQL feedback stores hold the tenant and pass one contract.
+
+### 2. Architecture decisions
+- **Request:** `{tenantId, userId, notificationId?, taskId?, signal, snoozeDuration?, reason?, idempotencyKey?}`, decoded strictly like `/v1/rules` (an unknown key is a 400).
+  - `signal` is one of `opened`, `acted`, `dismissed`, `snoozed`, `muted`, stored in the existing `feedback.action` column. These values appear only on tenant rows; console actions are unchanged.
+  - `snoozeDuration` is required for `snoozed` and refused otherwise: `^[1-9][0-9]{0,3}[mhd]$` (`2h`, `30m`, `1d`), stored as sent.
+  - An empty `notificationId` means the same as leaving it out. At least one of `notificationId` and `taskId` is required. `taskId` is a string of 1 to 128 printable characters.
+  - With `notificationId`: looked up by tenant and user. Unknown, another tenant's and another user's notification all answer 404 `notification not found`. When both ids are sent, the notification wins and the task id is also stored.
+  - With `taskId` only: the user's latest notification in the tenant whose `payload.taskId` is that exact JSON string. A number never matches, in memory or in SQL. Ties go to the higher id. If none matches, the feedback is stored unattributed (empty `event_id`, `task_id` set) and is never counted by analytics (40c-1) or learning evidence (40c-2).
+  - `reason` is at most 1000 characters (`MaxReasonLength`).
+  - `idempotencyKey` is optional, validated by `tenant.ValidateIdempotencyKey`. With it, the feedback id is `f-` plus 32 hex characters of SHA-256(tenantId, NUL, key), inserted with `ON CONFLICT (id) DO NOTHING`, so a repeat is a no-op answered with the same 202. The first body wins. Console and Java feedback ids are 24 random hex characters and never start with `f-`. The guide recommends always sending a key.
+- **Signals are only signals.** No override, preference or mute is created or changed; mutes belong to the 40a-4 preferences API. This phase never writes a tenant `scope_key` to `overrides`.
+- **Layers:** the handler decodes, calls `feedback.TenantService.Record` and encodes 202. The service depends on two interfaces defined in `pkg/feedback`:
+  - `TenantEvents`: `GetForRecipient(ctx, tenantID, userID, eventID)` and `LatestForTask(ctx, tenantID, userID, taskID)`, implemented by both event repositories.
+  - `TenantStore`: `AddTenant(ctx, tenantID, f) (bool, error)` and `ListTenant(ctx, tenantID, Filter)`, implemented by `MemoryStore` and `PostgresStore`. The tenant is always an explicit parameter.
+  - The console `Store.Add` and `List` keep writing and reading `default`; the memory `List` now returns `default` rows only. Wired in `server.go`.
+- **Critical events and AI:** feedback on a critical notification is stored as a signal and changes nothing. No override, no preference, no class change, no pipeline call. Learning keeps ignoring feedback on critical events. This is layer 4; no AI.
+- **Java parity:** deferred; no Java change.
+- **Route label:** `/v1/feedback`.
+
+### 3. Database changes (`pkg/db/migrate.go`, appended, idempotent)
+- `ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''` (owned by `pkg/feedback`)
+- `ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''`
+- `CREATE INDEX IF NOT EXISTS events_tenant_task_idx ON events (tenant_id, recipient_id, (payload->>'taskId'), created_at DESC) WHERE recipient_id IS NOT NULL` (owned by `pkg/event`, for the attribution lookup)
+- Java: nothing. Its inserts don't name the new columns, and its feedback reads filter `default`.
+
+### 4. APIs
+`POST /v1/feedback`: API key (`X-API-Key` or Bearer); a session is refused.
+```json
+{"tenantId":"tenant_dev","userId":"u-1","taskId":"T-42","signal":"snoozed","snoozeDuration":"2h","idempotencyKey":"fb-7f3a"}
+```
+| Status | When |
+|---|---|
+| 202 `{"status":"recorded"}` | Stored (attributed or not), or a repeat of an idempotency key |
+| 400 | Invalid JSON; unknown key; bad or `default` tenantId; bad userId; neither notificationId nor taskId; unknown signal; snoozeDuration missing, unexpected or malformed; taskId or reason too long; bad idempotencyKey. The message names the field |
+| 401 | No key, wrong key, or a session |
+| 404 `notification not found` | notificationId unknown, another tenant's, or another user's |
+| 405 | Not `POST` |
+| 413 | Body over `MAX_BODY_BYTES` |
+| 500 | Store failure (logged without the body) |
+
+### 5. Folder changes
+- `pkg/feedback`:
+  - `tenant.go` (new): `TenantService`, `TenantEvents`, `TenantStore`, signal constants.
+  - Changed: `model.go` (`SnoozeDuration`, `TaskID`), `postgres.go` (tenant methods, `snooze_duration`, `task_id`), README.
+  - Tests: `tenant_store_contract_test.go`, `postgres_integration_test.go`.
+- `pkg/event`: the two tenant lookups in memory and PostgreSQL, with contract and integration tests.
+- `pkg/server`: `tenant_feedback_handlers.go` and tests, route in `handlers.go`, `knownRoutes` in `middleware.go`, wiring in `server.go`.
+- `pkg/db/migrate.go`, and its migration test.
+- Docs: `docs/contract/22-tenant-feedback.json` (Go-only), contract README, `app-integration.md`, `architecture.md` route table, this record, CHANGELOG, package READMEs.
+
+### 6. Risks
+- **Reading or attributing across tenants or users.** Mitigation: tenant and user in every lookup; one 404 answer for all three cases; two-tenant, two-user tests on memory and PostgreSQL.
+- **Tenant feedback reaching console learning, insights or Java.** Mitigation: console reads filter `default` (PostgreSQL since 40a-3, memory now); `pkg/db/tenant_isolation_integration_test.go` gains a tenant row written through the new path.
+- **Outbox retries counted twice.** Mitigation: optional `idempotencyKey`; the guide recommends it.
+- **Attribution picks an unexpected notification.** Mitigation: "latest by time, then id" is documented and tested with ties.
+- **Memory and SQL disagree on JSON types.** Mitigation: the string-only `taskId` rule is in the shared contract.
+- **Reason text or payload in logs.** Mitigation: the handler logs neither; a log-capture test.
+
+### 7. Tests
+- **Unit (`pkg/feedback`):** every refusal; empty and missing `notificationId` behave the same; snooze rules; attribution with ties; unattributed stored; idempotent repeat; one 404 for unknown, other tenant and other user; the console `List` never returns tenant rows.
+- **Store contract:** on memory, and under `-tags integration` on PostgreSQL (`dbtest.Open`, `dbtest.Clear` of `feedback` and `events`): two tenants, two users, idempotent insert. Event lookup contract on both stores (string versus number `taskId`, ties, recipient scoping).
+- **Server:** both auth headers, session refused, `default` in any case, route label, no body in logs.
+- **Contract:** `22-tenant-feedback.json`: notify, then feedback by id, by task and unattributed; a keyed repeat; each 400; 404 for another tenant and another user; `default` refused; 401.
+- **Critical path:** a rule-made critical tenant event gets `muted` and `dismissed` feedback. The next identical critical event is still critical, delivered inline and not merged, and no override or preference row exists. Invariant suite green.
+- **Java:** `mvn verify` on the migrated database.
+
+### 8. Acceptance criteria
+- [ ] Every status in section 4 has a test.
+- [ ] Rows hold tenant, user, signal and duration, plus the notification's id, source and type when attributed. Unattributed rows keep the task id with an empty event id.
+- [ ] Two tenants and two users can't read or attribute to each other's notifications (memory and PostgreSQL).
+- [ ] Existing feedback, learning and insights tests pass unchanged; Java green on the migrated database.
+- [ ] The critical-path test passes.
+- [ ] Coverage at least 80 percent in changed packages; contract 22 passes in Go and is skipped in Java; docs updated.
+
+### Open questions
+1. Confirm Taskify's R4 field names and signal list (`opened`, `acted`, `dismissed`, `snoozed`, `muted`, `snoozeDuration`), and whether it sends an idempotency key.
+2. Should `muted` feedback also write a per-user mute? Proposed: no; the app calls the preferences API itself, so a signal never quietly changes routing.
+
+---
+
+## Phase 40b-2 plan: tenant callback URL and the signed callback sender
+
+### 1. Goals
+- An app registers where AgentPulse calls it back: `PUT`, `GET`, `DELETE /v1/tenants/{tenantId}/callback`.
+- A durable, signed, retried callback sender on the existing delivery queue. Each attempt is signed again with a fresh timestamp; the body and `callbackId` stay the same on every retry. Calls go through the connect-time address check and a dedicated host allow-list.
+- Nothing creates callback jobs yet (40b-3 does); tests enqueue them directly.
+
+### 2. Architecture decisions
+- **`pkg/callbacks`:** `Store` (memory, PostgreSQL, one contract), `Service` (validate, set, get, delete), `Signer` (`sha256=` plus hex HMAC-SHA256(secret, `<ts>.<body>`)), and `Sender`, which reads the tenant's URL when it sends, signs and posts the stored body bytes unchanged.
+- **URL rules:** https; the host matches `ACTIONS_CALLBACK_ALLOWED_HOSTS` (exact or `*.suffix`, compared lower-case; no default, so an empty list refuses every URL); no user info, no fragment; at most 2048 characters; stored as sent.
+  - The address is checked when connecting (loopback, private and link-local refused) and redirects are not followed. The dialer is moved out of `WebhookProvider` into a shared guarded-client constructor in `pkg/delivery`.
+  - For local development, `ACTIONS_CALLBACK_ALLOW_INSECURE=true` allows http and private addresses and warns at start, like `ALLOW_UNSIGNED_WEBHOOKS`.
+- **Secret:** `ACTIONS_CALLBACK_SECRET`, shared with the app, at least 32 bytes, one per deployment (per-tenant secrets later). Unset means no callback sender is registered, and 40b-3 refuses clicks before using anything.
+- **A callback is a `delivery_jobs` row:**
+  - `channel = 'callback'`.
+  - `event_id` = the `callbackId` (`cb-` plus 32 hex characters, one per click). The existing `UNIQUE (event_id, channel)` then makes the enqueue idempotent.
+  - `tenant_id`, `recipient_id`; `title` = the action key; `message` = the exact JSON body; empty class.
+  - The URL is never stored. The body holds ids only.
+  - `delivery.ParseChannels` and tenant rules refuse `callback` as a routing channel.
+- **Dispatcher hook:** `pkg/delivery` gains `JobSender` (`Send(ctx, Job) error`), registered per channel with `WithJobSender`. It is used before the targets and provider path and before 40a-4's contact lookup. If 40a-4 already added a job-level hook for tenant jobs, the sender plugs into that one instead.
+- **Retries:** per-channel attempt limit `WithMaxAttempts(channel, n)`. Callbacks get 12 attempts: doubling from 30 seconds up to the one-hour cap is about five hours of retries.
+  - 2xx: sent.
+  - 408, 429, 5xx, network errors, and "no callback URL set": retried.
+  - Any other 4xx: permanent (dead).
+- **Visibility:** tenant jobs are hidden from the console (40a-3). A dead callback is logged (`tenant_id`, `callback_id`, attempts, redacted error; never the URL path, body or signature) and counted in a new `/metrics` counter, `callbacks_dead_total`.
+- **Audit:** `PUT` and `DELETE` are written to the audit trail with the host only.
+- **Critical events and AI:** the pipeline is untouched. Critical events are delivered inline and never queued, so the hook and the per-channel limit never see one. No AI.
+- **Java parity:** deferred. Java never claims tenant jobs; no change. Callbacks need the Go dispatcher on (`DISPATCHER_ENABLED=true` on Go); the service warns at start if the secret is set and the dispatcher is off.
+
+### 3. Database changes
+- `CREATE TABLE IF NOT EXISTS tenant_callbacks (tenant_id TEXT PRIMARY KEY, url TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`, owned by `pkg/callbacks`.
+- `delivery_jobs` is unchanged; callback jobs use existing columns.
+- Java: nothing.
+
+### 4. APIs
+| Method and path | Request | Statuses |
+|---|---|---|
+| `PUT /v1/tenants/{tenantId}/callback` | `{"url":"https://taskify.example.com/api/v1/webhooks/agentpulse"}` (strict) | 200 `{url, updatedAt}` (an identical repeat leaves `updatedAt` alone); 400 (bad or `default` tenant, url missing, not https, host not allowed, user info, fragment, too long, unknown key, bad JSON); 401; 405; 413 |
+| `GET` same path | none | 200 `{url, updatedAt}`; 404 `callback not set`; 400; 401 |
+| `DELETE` same path | none | 204; 400; 401 |
+
+Outbound, not an endpoint: `POST <url>` with `Content-Type: application/json`, `X-AgentPulse-Timestamp: <unix seconds>`, `X-AgentPulse-Signature: sha256=<hex>`, and the stored body (format in 40b-3).
+
+### 5. Folder changes
+- New `pkg/callbacks`: `callbacks.go`, `memory.go`, `postgres.go`, `signer.go`, `sender.go`, contract and integration tests, README with a signature test vector.
+- `pkg/delivery`: `JobSender` and the per-channel limit in `dispatcher.go`, the guarded client, the `ChannelCallback` constant, README.
+- `pkg/config`: the three settings and their tests. `pkg/metrics`: one counter.
+- `pkg/server`: the callback route in `tenant_handlers.go`, `initCallbackStore`, dispatcher wiring.
+- `pkg/db/migrate.go`.
+- Docs: `docs/contract/23-tenant-actions.json` (Go-only); contract README (`ACTIONS_CALLBACK_ALLOWED_HOSTS=callbacks.contract.test`); `deployment.md` (settings, allow-list, Go dispatcher); `runbook.md` ("Callbacks are not arriving", including requeueing dead callbacks with SQL); `app-integration.md` (registering, verifying signatures); `architecture.md`; CHANGELOG; this record.
+
+### 6. Risks
+- **A callback URL pointing inside the network.** Mitigation: https, a dedicated allow-list that is empty by default, the private-address check at connect time, no redirects, set only by the API key holder; a test with a host that resolves to 127.0.0.1.
+- **The URL path, body or signature leaking.** Mitigation: `RedactError` on every error; body and headers never logged; a log-capture test.
+- **The receiver deduplicates on the wrong thing.** Mitigation: a constant `callbackId` and body per job; a test that two attempts differ only in timestamp and signature, and both verify.
+- **Long app outages lose clicks.** Mitigation: 12 attempts (about five hours); dead callbacks logged and counted; the runbook shows how to requeue them.
+- **The dispatcher change breaks existing channels.** Mitigation: the hook only runs for registered channels; the per-channel limit defaults to the global one; existing dispatcher tests unchanged.
+
+### 7. Tests
+- **Unit:** URL validation table; store contract on memory (two tenants, identical repeat); signer against a fixed vector in Taskify's format; sender outcome mapping; the dispatcher's `JobSender` routing, per-channel limit, a constant body and a fresh signature per attempt (injected clock); `ParseChannels` refuses `callback`.
+- **Integration (`-tags integration`):**
+  - The PostgreSQL store contract.
+  - A callback job claimed by the dispatcher and posted to an httptest app, which checks the signature. This test uses `dbtest.OpenIsolated`, because the dispatcher claims across tenants.
+  - The isolation test adds a callback row the console claim never returns.
+- **Contract:** `23-tenant-actions.json` (callback steps): `PUT`, `GET`, `DELETE`, every 400, `default` refused, 401.
+- **Critical path:** a critical tenant event is delivered inline and logged as direct while the callback sender fails every attempt and the queue holds dead callbacks. No queued job is made for it. Invariant suite green.
+- **Java:** `mvn verify` on the migrated database.
+
+### 8. Acceptance criteria
+- [ ] `PUT`, `GET` and `DELETE` answer as in section 4; an empty allow-list refuses every URL.
+- [ ] On PostgreSQL, a 503 then a 200 from a fake app gives two attempts with the same body and `callbackId`, different timestamps and signatures, both valid.
+- [ ] A callback goes dead after 12 attempts or a permanent 4xx, is logged without the URL path, body or signature, and the counter goes up.
+- [ ] Existing delivery and invariant tests unchanged and green; Java green.
+- [ ] Coverage at least 80 percent in `pkg/callbacks`; docs include a signature-check example for app developers.
+
+### Open questions
+1. A dedicated `ACTIONS_CALLBACK_ALLOWED_HOSTS` rather than reusing `NOTIFY_ALLOWED_WEBHOOK_HOSTS`: agreed?
+2. Twelve attempts (about five hours): enough for Taskify's outages?
+
+---
+
+## Phase 40b-3 plan: action tokens and the click flow
+
+### 1. Goals
+- `GET /v1/actions/{token}` shows a confirmation page and changes nothing. `POST` acts once: one signed callback queued and one feedback signal recorded, in the same transaction that marks the token used.
+- Forged, malformed, expired and replayed tokens do nothing and say so plainly.
+- The token never appears in logs, metric labels, spans or errors.
+- Only tests mint tokens in this phase. Links reach messages in 40b-4, so no link exists before its route, its redaction and its single-use check.
+
+### 2. Architecture decisions
+- **`pkg/actions`:** the fixed action table (key, callback action, duration, required id, default label: `complete`, `snooze_2h`, `approve`, `reject`, `unblock`, `view`), token minting and checking, `Service` (`Inspect`, `Act`), and a single-use `Store` (memory, PostgreSQL, one contract).
+- **Token:** `v1.<claims>.<mac>`.
+  - `claims` = base64url of `{"t":tenantId,"u":userId,"n":notificationId,"a":actionKey,"e":expiryUnix}`.
+  - `mac` = base64url(HMAC-SHA256(`ACTIONS_SIGNING_SECRET`, `"v1." + claims`)).
+  - Checks in order: length (at most 1024) and characters; the signature, compared in constant time before the claims are decoded; the action key; the expiry.
+  - Expiry is the notification's stored time plus 7 days, so the token is the same every time it is made. The duration comes from the action key, never from the token.
+  - The claims are signed, not encrypted: the link shows the tenant and user ids to whoever holds it.
+- **Settings:**
+  - `ACTIONS_PUBLIC_BASE_URL`: https; http only for `localhost` or `127.0.0.1`; no query, fragment or user info; a path prefix is allowed.
+  - `ACTIONS_SIGNING_SECRET`: at least 32 bytes, required when the base URL is set, and different from `ACTIONS_CALLBACK_SECRET` (start fails otherwise).
+  - With the base URL unset there are no links, logged once at start.
+- **Single use:** `token_hash` = hex SHA-256 of the token. `Store.Redeem(ctx, use, job, feedback) (bool, error)`.
+  - PostgreSQL, in one transaction: `INSERT INTO action_tokens_used ... ON CONFLICT (token_hash) DO NOTHING`. If a row was inserted, then `delivery.(*PostgresStore).EnqueueTx(ctx, tx, job)` and `feedback.(*PostgresStore).AddTenantTx(ctx, tx, tenantID, fb)`, then commit. Each table's SQL stays in its own package.
+  - Memory: one lock around check, mark, enqueue and add.
+  - `Used(ctx, hash)` serves the GET page.
+- **`callbackId`** = `cb-` plus the first 32 hex characters of SHA-256(`"callback"`, NUL, token).
+- **Callback body**, built here and sent byte for byte by 40b-2, with a fixed key order:
+  `{"callbackId":"cb-...","tenantId":"tenant_dev","userId":"u-1","notificationId":"n-...","action":"snooze","duration":"2h","taskId":"T-42","occurredAt":"2026-12-05T10:00:00Z"}`.
+  `duration` appears only for snooze; `taskId` or `jobId` as the table says. Both are read from the stored event (by tenant, user checked) and must be non-empty strings.
+- **Feedback per click:** `snooze_2h` records `snoozed` (`2h`); the other actions record `acted`, attributed to the notification.
+- **Pages:**
+  - `html/template`, sentence-case copy, no JavaScript, no external resources, inline CSS.
+  - Headers: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'`.
+  - The confirmation page shows the action label and the escaped notification title, plus a form that posts back with a hidden `csrf` value: 32 hex characters of HMAC(signing secret, `"csrf"`, NUL, token).
+  - The "done" page links to the `view` URL, if any, with `rel="noreferrer noopener"`.
+- **No API key:** `/v1/actions/` is registered outside the auth and service-only checks (logging and timeout only, no CORS). The form body is limited to 4 KB.
+- **Redaction:** `routeLabel` maps every `/v1/actions/...` to `/v1/actions/{token}`, which also names the span `GET /v1/actions/{token}`. `loggingMiddleware` logs `path` through a new `loggedPath` that returns that template for this prefix and the real path for everything else. Service errors carry fixed text. Handlers never log the token, claims, csrf or hash. No new span attribute.
+- **Ready to act:** `Act` answers 503 and leaves the token unused when `ACTIONS_CALLBACK_SECRET` is unset or the tenant has no callback URL.
+- **Critical events and AI:** a click is a layer-4 signal and an outbound callback. It never calls the pipeline and never changes an event's class or decision, and it works the same on a critical notification. No AI.
+- **Java parity:** deferred; no change.
+- **Rate limiting** this route belongs to milestone 45 (F1; it was 44 before 40a-5). Until then the signature is checked before any database access.
+
+### 3. Database changes
+- `CREATE TABLE IF NOT EXISTS action_tokens_used (token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, used_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`, owned by `pkg/actions`. The only lookup is the primary key.
+- No purge: one row per click. Rows older than 8 days could be removed safely, because an expired token is refused before the table is read; that is left to milestone 46 housekeeping.
+- Java: nothing.
+
+### 4. APIs (no API key; the token is the authority; answers are HTML)
+| Method | Status | When |
+|---|---|---|
+| `GET /v1/actions/{token}` | 200 | Valid and unused: confirmation page with the form |
+| | 200 | Valid and already used: "This was already done", no form |
+| | 404 | Malformed, forged, unknown action, notification gone, or not this user's: "This link isn't valid" |
+| | 410 | Expired: "This link has expired" |
+| `POST /v1/actions/{token}` (form `csrf=...`) | 200 | Acted: "Done" (callback queued, feedback recorded) |
+| | 200 | Replay: "This was already done"; nothing queued |
+| | 400 | Unreadable form |
+| | 403 | csrf missing or wrong |
+| | 404 / 410 | As for `GET` |
+| | 413 | Form over 4 KB |
+| | 503 | Callbacks not configured, or the tenant has no callback URL; the token stays usable |
+| | 500 | Store failure; transaction rolled back, token still usable |
+| Any other method | 405 | With `Allow: GET, POST` |
+
+The order of checks is method, format and signature, expiry, csrf (`POST`), event, readiness, redeem.
+
+### 5. Folder changes
+- New `pkg/actions`: `actions.go`, `token.go`, `service.go`, `memory.go`, `postgres.go`, `pages.go` (embedded templates), tests, README.
+- `pkg/delivery`: `EnqueueTx`. `pkg/feedback`: `AddTenantTx`. `pkg/config`: the two settings.
+- `pkg/server`: `action_handlers.go`, the public route in `handlers.go`, `routeLabel` and `loggedPath` in `middleware.go`, wiring.
+- `pkg/db/migrate.go`.
+- Docs: contract 23 (a garbage token without a key gives 404 HTML; `PUT` gives 405); contract README environment (`ACTIONS_PUBLIC_BASE_URL=https://actions.contract.test`, both secrets); `deployment.md` (settings; the proxy must let `/v1/actions/` through without a key; secret rotation voids open links); `runbook.md` ("Action links say not valid"); `app-integration.md`; `architecture.md` (the auth exemption); CHANGELOG; this record.
+
+### 6. Risks
+- **Token leaks through logs, metrics, spans or errors.** Mitigation: the template label, `loggedPath`, fixed error text. A capture test runs `GET` and `POST` (valid, forged, expired, replay) with a log buffer, the `/metrics` output and an in-memory span exporter, and finds no token, hash, csrf or claims text.
+- **Token leaks through the Referer header.** Mitigation: `no-referrer`, no external resources, and the view link opened with `noreferrer`.
+- **Link scanners or previews acting.** Mitigation: `GET` never writes; `POST` needs the page's csrf.
+- **Double clicks and concurrent posts.** Mitigation: one conditional insert inside a transaction. Test: 20 concurrent posts give exactly one job and one feedback row, in memory and on PostgreSQL.
+- **A crash between marking and enqueueing.** Mitigation: one transaction. Test: an enqueue failure rolls back the mark, and the link works again.
+- **Forgery.** Mitigation: HMAC-SHA256 with a secret of at least 32 bytes, checked before parsing; tests for altered claims, a swapped signature, another secret and truncation.
+- **Retention removes the event before a click.** Mitigation: a 404 page, and a start-up warning when `EVENT_RETENTION` is shorter than 7 days while actions are on.
+- **Clickjacking.** Mitigation: `frame-ancestors 'none'` and `X-Frame-Options`.
+
+### 7. Tests
+- **Unit (`pkg/actions`):** mint and check round trip; the same token every time for one action; each tamper; expiry; unknown key; limits; csrf binding; `callbackId` stable per token; the body builder; `Inspect` and `Act` against fakes; the signal per action.
+- **Store contract:** memory, plus PostgreSQL under `-tags integration`: redeem once; second redeem false; concurrent redeems; rollback on enqueue failure; `Used`.
+- **Integration:** on PostgreSQL, the token mark, the callback job (claimed by the Go dispatcher, never by the console claim) and the feedback row are written in one transaction. End to end with an httptest app: mint a token for a stored tenant event, `GET` 200, `POST` 200, one valid signed callback arrives, a second `POST` says already done and queues nothing.
+- **Server:** no key is not a 401; every header; 405, 413, 403, 503; route label, log path and span name.
+- **Contract:** file 23 additions.
+- **Critical path:** "approve" on a critical tenant notification queues one callback and one `acted` signal; the event's class and decision stay as they were; the next critical event is still inline. Invariant suite green; run `critical-invariant-guard`.
+- **Java:** `mvn verify` on the migrated database.
+
+### 8. Acceptance criteria
+- [ ] For a minted token: `GET` writes nothing; `POST` queues one callback (received signed by a fake app) and records one signal; a second `POST` queues nothing.
+- [ ] Forged gives 404, expired 410, a missing csrf 403. With no callback configured the answer is 503 and the token is still usable afterwards.
+- [ ] 20 concurrent posts give one job and one feedback row on PostgreSQL.
+- [ ] The capture test finds no token, hash or csrf in any log, metric label or span.
+- [ ] The route needs no key; every other `/v1/` route still does (existing tests).
+- [ ] Coverage at least 80 percent in `pkg/actions`; existing tests unchanged; Java green.
+
+### Open questions
+1. Same token every time it is made (expiry from the notification's time; one use per notification, user and action across channels) rather than a fresh token per message: agreed?
+2. Should an action be usable again on the same notification after it was used once (for example a second "Snooze 2h")? Proposed: no.
+
+---
+
+## Phase 40b-4 plan: action links in messages
+
+### 1. Goals
+- Every email about a tenant notification carries its action links (`Mark done: https://.../v1/actions/<token>`) and `view` as a plain link. Slack buttons come in 40d-2, feed actions in 40d-1.
+- `/v1/notify` refuses an unknown action key or a missing id with a 400 naming it (from the plan), and checks `payload.actionLabels`.
+- Slice 40b's end-to-end acceptance: notify, email, click, one signed callback.
+
+### 2. Architecture decisions
+- **Checks on `/v1/notify`,** in 40a-4's request mapper:
+  - Keys must be in the action table.
+  - `complete`, `snooze_2h` and `unblock` need `payload.taskId`; `approve` and `reject` need `payload.jobId`. Each is a non-empty string of at most 128 characters.
+  - `view` must be an https URL of at most 2048 characters.
+  - The values of the other keys are unused (AgentPulse replaces them with signed links) and only need to be strings.
+  - `payload.actionLabels` keys must be known action keys; values are 1 to 40 printable characters on one line.
+  - Messages: `actionUrls.acknowledge is not a known action`, `payload.taskId is required for actionUrls.complete`.
+- **Rendering:** `actions.Links(evt) []Link{Key, Label, URL}` is a pure function with no I/O. It returns nothing when the settings are unset or the event has no `actionUrls`. The order is fixed.
+- **Where links are added:** at send time only, through one `MessageDecorator` interface, called by 40a-4's tenant path in the dispatcher (queued email) and by the tenant critical inline path. The decorator appends an "Actions" block to the plain-text body, one link per line, each line under 998 characters. Nothing is stored, so `delivery_jobs.message` never holds a token. Only email gets links (tenant channels are email, Slack, in-app and digest). Novu gets the same text body.
+- **Critical events and AI:** rendering is pure computation that can't fail or block. A critical tenant event gets its links inline the same way, and with actions unconfigured it is delivered exactly as before. The checks run at ingest, before rules, like every other field check; a 400 is the sender's error to fix, not a suppressed alert (risk below). No AI.
+- **Java parity:** deferred; no change.
+- **Client-visible change:** 40a-4 accepted any key; `acknowledge` now gets a 400. Taskify agreed to rename it before 40b.
+
+### 3. Database changes
+None. Java: nothing.
+
+### 4. APIs
+`POST /v1/notify`: only the checks change. New 400s, each naming the field: unknown action key; missing or non-string `taskId` or `jobId`; bad `view` URL; bad `actionLabels` key or text. Every other status is as built in 40a-4 (202, 200 duplicate, 400, 401, 413, 429 and 503 with `Retry-After`). No new endpoint.
+
+### 5. Folder changes
+- `pkg/actions`: `links.go`, `validate.go`, tests.
+- 40a-4's notify mapper calls the check; the tenant send path in `pkg/delivery` and the tenant critical path in `pkg/pipeline` gain the decorator hook, wired in `server.go`.
+- Docs: contract 21 (refusal steps added); `app-integration.md` (actions complete); CHANGELOG; this record, including the slice 40b review checklist.
+
+### 6. Risks
+- **A critical alert refused because of a bad action key.** Mitigation: the 400 is the same every time for a given payload shape and names the field; the contract and Taskify's client tests catch it before production. The alternative is open question 1.
+- **Tokens stored at rest.** Mitigation: links are added at send time only; a test checks that no `delivery_jobs.message` contains `/v1/actions/`.
+- **Long URLs broken in plain-text email.** Mitigation: one link per line, under the 998-character limit; a test checks line length.
+- **Latency on the critical path.** Mitigation: the decorator's only dependencies are the secret and the base URL (its constructor proves it does no I/O).
+
+### 7. Tests
+- **Unit:** the validation table (each key, missing ids, a number `taskId` refused, `view` rules, labels); `Links` (default and overridden labels, order, none when unconfigured, view as a plain link); the decorator's format and line length.
+- **Integration:** a queued tenant email on PostgreSQL reaches a fake SMTP server with links; the stored job has none.
+- **End to end (the slice acceptance), on memory and PostgreSQL:** `/v1/notify` for a user with an email contact; the fake SMTP server receives the email; the test takes the "Mark done" link, `GET` 200, `POST` 200; a fake Taskify receives one valid signed `complete` with `taskId`; a second `POST` sends nothing.
+- **Contract:** file 21 refusals.
+- **Critical path:** a tenant event made critical by a tenant rule, with `actionUrls` and `channels: ["digest"]`, is delivered inline to the email contact with links, never queued or held. With actions unset it is delivered the same way without links. Invariant suite green.
+- **Java:** `mvn verify` on the migrated database.
+
+### 8. Acceptance criteria
+- [ ] A tenant notification email has one line per action with the default or overridden label and `view` as a plain link; none when unconfigured.
+- [ ] No action URL or token is stored in `delivery_jobs`.
+- [ ] An unknown key, a missing id or a bad label gets a 400 naming it.
+- [ ] The end-to-end click test passes on memory and PostgreSQL (slice 40b acceptance).
+- [ ] The critical-path test passes; docs updated; slice 40b review checklist in this record.
+
+### Open questions
+1. Keep the plan's 400 for an unknown action key, or accept the notification and drop the key, so a client typo can never stop an alert? Proposed: keep the 400 (agreed with Taskify).
+2. Novu: links only in the text body, or also as structured actions in Novu's payload? Proposed: text only.
+
+---
+
+## Phase 40c-1 plan: feedback analytics
+
+### 1. Goals
+- `GET /v1/analytics/feedback?tenantId=&since=` (R7): for one tenant, by event type and label, counts of delivered, acted, dismissed, muted and snoozed notifications and distinct users. One grouped SQL query on PostgreSQL, a plain loop in memory. The counts match a hand-counted fixture.
+
+### 2. Architecture decisions
+- **Definitions** (documented in the guide, pinned by the fixture):
+  - Population: the tenant's notifications stored at or after `since` (the notification's time, not the feedback's).
+  - One row per event type and each string value of `payload.labels`. A notification with two labels counts in both rows; with no labels, an empty list or a non-list it counts once under `label: null`; non-string items are ignored.
+  - `delivered`: decision status `sent` or `queued`. Held for a digest, muted, delayed and merged do not count.
+  - `acted`, `dismissed`, `muted`, `snoozed`: notifications in the row with at least one such attributed signal, so repeats count once. Unattributed feedback is excluded.
+  - `users`: distinct recipients in the row.
+  - Critical notifications are counted like any other.
+- **`since`:** RFC 3339, default 30 days ago; not in the future and at most 366 days back (bounds the cost).
+- **Output:** sorted by event type, then label (`null` first); at most 1000 rows, with `truncated: true` beyond that.
+- **Layers:** `insights.TenantFeedback` service (definitions, checks), with a `TenantFeedbackStore` interface in `pkg/insights`. The PostgreSQL implementation is one statement: `LEFT JOIN LATERAL jsonb_array_elements_text` for labels, a `LEFT JOIN feedback` on the tenant and event id, `COUNT(DISTINCT ...) FILTER (...)`. The memory implementation loops over the tenant-scoped event and feedback lists. The existing indexes `events_tenant_idx` and `feedback_event_idx` serve it.
+- **Critical events and AI:** read only. No pipeline call, nothing can change a decision, no AI.
+- **Java parity:** deferred; no change.
+
+### 3. Database changes
+None. Java: nothing.
+
+### 4. APIs
+`GET /v1/analytics/feedback?tenantId=tenant_dev&since=2026-11-01T00:00:00Z`
+| Status | Body or when |
+|---|---|
+| 200 | `{"tenantId":"tenant_dev","since":"...","groups":[{"eventType":"task.assigned","label":"backend","delivered":12,"acted":5,"dismissed":2,"muted":0,"snoozed":1,"users":4}],"truncated":false}`; `groups: []` when there is nothing |
+| 400 | `tenantId` missing, invalid or `default`; `since` malformed, in the future or more than 366 days back |
+| 401 | No key, wrong key, or a session |
+| 405 | Not `GET` |
+| 500 | Query failure |
+
+### 5. Folder changes
+- `pkg/insights`: `tenant_feedback.go`, memory and PostgreSQL stores, contract test, integration test, README.
+- `pkg/server`: `tenant_analytics_handlers.go`, route, `knownRoutes` entry `/v1/analytics`.
+- Docs: `docs/contract/24-tenant-analytics.json` (Go-only), `app-integration.md` (definitions), `architecture.md`, CHANGELOG, this record.
+
+### 6. Risks
+- **Memory and SQL disagree** (labels, nulls, repeats). Mitigation: one hand-counted fixture run on both.
+- **Another tenant's or the console's data counted.** Mitigation: the tenant is an explicit parameter; the fixture includes another tenant and console rows that must not count.
+- **Cost on large tenants.** Mitigation: bounded `since`, the tenant index, and the query plan for a 100,000-event table recorded in the PR.
+- **Too many labels.** Mitigation: the 1000-row cap with `truncated`.
+
+### 7. Tests
+- **Unit:** the fixture on memory (several labels, none, empty, non-string, merged and held not delivered, repeats counted once, unattributed excluded, critical included, `since` inclusive); handler parameters, auth, `default`.
+- **Integration (`-tags integration`):** the same contract on PostgreSQL (`dbtest.Open` with unique tenant ids).
+- **Contract:** `24-tenant-analytics.json`: notify with labels, feedback, then the expected counts.
+- **Critical path:** a critical tenant notification and its feedback are counted, and every class and decision is the same before and after the call. Invariant suite green.
+- **Java:** `mvn verify` on the migrated database.
+
+### 8. Acceptance criteria
+- [ ] The hand-counted fixture matches on memory and PostgreSQL.
+- [ ] Other tenants and the console are never counted.
+- [ ] Each 400 is tested; an empty tenant gets 200 with no groups.
+- [ ] The PostgreSQL implementation is one SQL statement; coverage at least 80 percent; docs; Java green.
+
+### Open questions
+1. Confirm the definitions with Taskify: delivered means `sent` or `queued`; signals are counted once per notification; users are distinct recipients; the period follows the notification's time.
+2. Notifications held for a digest count as not delivered until tenant digests exist (last section): acceptable?
+
+---
+
+## Phase 40c-2 plan: app-submitted learning suggestions
+
+### 1. Goals
+- R6: an app proposes a bounded score shift for one kind of its events. Nothing changes until the app's admin approves it through `/v1`. Once approved, it shifts the score of that tenant's matching non-critical events only. Reject and retire are supported.
+- AgentPulse shows its own counted evidence next to the app's claimed evidence.
+- Critical scopes are refused; the console and other tenants are never affected.
+
+### 2. Architecture decisions
+- **Storage:** a `learning_adjustments` row with the tenant, `origin = 'app'` and status `proposed`. The app's `{signalCount, rationale}` go in `claimed_evidence`; `decidedBy` goes in `resolved_by`. The `evidence` column stays `{}` for app rows; counted evidence is computed when read.
+- **Ids and keys never collide with console values** (landmine):
+  - Id: `ta-` plus 24 hex characters of SHA-256(tenantId, NUL, source, NUL, eventType). Console ids are 16 hex characters.
+  - `scope_key`: `"t"`, `\x1e`, tenantId, `\x1e`, then the console `ScopeKey(source, eventType, "")`. Console keys never contain `\x1e`: sources are `[a-z0-9_.-]`, event types `[A-Za-z0-9_.-]`, repositories GitHub names.
+  - So Go's and Java's `ON CONFLICT (id)` upserts and the unique `scope_key` never meet a tenant row.
+- **Scope:** `eventPattern {source?, eventType}`, matched exactly and without case, as console adjustments are. `source` defaults to `/v1/notify`'s default source. No wildcards. Rule scope is open question 1.
+- **`delta`:** a non-zero whole number, at most `LEARNING_MAX_ADJUSTMENT` (20) either way.
+- **Status names on `/v1`:** `PENDING_APPROVAL` (proposed), `APPROVED` (active), `REJECTED`, `RETIRED`.
+- **Submitting:**
+  - No row yet: proposed (201).
+  - Pending and identical (same delta and claimed evidence): 201 with the same id, safe to retry.
+  - Pending and different: 409.
+  - Approved: 409, retire it first.
+  - Rejected or retired: proposed again with the new values (201).
+- **Decisions:** `approve` (proposed to active; guardrail checked again, version raised, snapshot refreshed), `reject` (proposed to rejected), `retire` (active to retired, snapshot refreshed). Any other transition is a 409. Every decision is audited with `decidedBy` as the actor.
+- **Guardrail**, checked at submit, at approve and at every snapshot refresh. Refused (403, the console's message) when:
+  - a workspace locked or critical rule covers the source and type (as 38b does), or
+  - a tenant critical rule has an entry that matches every event of that type (its event types match and it has no `payloadMatch`).
+  A critical entry that depends on a payload value doesn't block, because critical events never reach the heuristic: the shift can only touch the non-critical events of that type. Adjustments shift scores only; they never change a rule, locked or not.
+- **Applying:**
+  - `attention.Tuning` gains a tenant: tenant adjustments are keyed by tenant, and the lookup uses `evt.TenantID`. A tenant event never sees a workspace adjustment and the reverse. Each tenant has its own version for the `heuristic-v1+tuned-N` label.
+  - The tuner's refresh loads the console set (filtered, as today) plus every active app adjustment across tenants (`ListActiveApp`). That is a deliberate cross-tenant read used only to build the in-memory snapshot, added to the 40a-3 exception list. The refresh checks each tenant's guardrail against its tenant rules.
+  - The live path still only reads the in-memory map, and a stale snapshot still means no adjustment.
+- **Counted evidence:** from the tenant's attributed feedback within `LEARNING_LOOKBACK` (30 days) on non-critical events of that source and type: positive (`acted`, `opened`), negative (`dismissed`, `muted`), snoozed, signals, people. One grouped query per list call; the SQL lives in `pkg/feedback`, behind an interface defined in `pkg/learning`.
+- **Precondition:** this only has a visible effect if tenant standard events reach the heuristic (assumption above). Check it before building; if 40a-4 did otherwise, stop and ask.
+- **Critical events and AI:** layer 2 only. Critical tenant events never reach the classifier (the pipeline is unchanged), so no adjustment can touch one; fully critical scopes are refused.
+- **Java parity:** deferred. Java's tuning reads filter `default`, so it never loads app adjustments; its upserts can't meet `ta-` ids. No change.
+
+### 3. Database changes
+- `ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'learned' CHECK (origin IN ('learned','app'))` (owned by `pkg/learning`)
+- `ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS claimed_evidence JSONB NOT NULL DEFAULT '{}'`
+- `CREATE INDEX IF NOT EXISTS learning_adjustments_tenant_idx ON learning_adjustments (tenant_id, status, updated_at DESC) WHERE tenant_id <> 'default'`
+- No `decided_by` column (`resolved_by` holds it). Java: nothing; its inserts get the defaults.
+
+### 4. APIs
+| Method and path | Request | Statuses |
+|---|---|---|
+| `POST /v1/learning/suggestions` | `{tenantId, eventPattern:{source?, eventType}, delta, signalCount?, rationale?}` (strict) | 201 `{suggestion}` (also for an identical repeat); 400 (ids, `default`, eventType missing or invalid, delta zero or out of range, negative signalCount, rationale over 1000 characters, unknown key); 401; 403 guardrail; 409 (a different pending one, or an approved one exists); 413 |
+| `GET /v1/learning/suggestions?tenantId=&status=` | none | 200 `{suggestions:[...]}` newest first, at most 500; 400; 401 |
+| `POST /v1/learning/suggestions/{id}/decision` | `{tenantId, decision: approve, reject or retire, decidedBy}` | 200 `{suggestion}`; 400 (no tenantId, unknown decision, decidedBy missing or over 128 characters); 401; 403 guardrail at approve; 404 (unknown id **or another tenant's**, same answer); 409 (wrong state) |
+
+A suggestion looks like `{id, tenantId, eventPattern, delta, status, claimedEvidence:{signalCount, rationale}` (marked "claimed by the app")`, countedEvidence:{positive, negative, snoozed, signals, people, windowDays}, createdAt, updatedAt, decidedBy?, decidedAt?}`.
+
+### 5. Folder changes
+- `pkg/learning`: `app_suggestions.go` (new), `tuning_model.go` (origin, claimed evidence, tenant), tenant methods and `ListActiveApp` in the memory and PostgreSQL stores, `tuning.go` (refresh with the app set and the tenant guardrail), tests, README.
+- `pkg/attention/tuning.go`: the tenant dimension, with tests and README.
+- `pkg/feedback`: the grouped tenant signal count (SQL plus memory).
+- `pkg/server`: `tenant_learning_handlers.go`, routes, `knownRoutes` entry `/v1/learning`.
+- `pkg/db/migrate.go`.
+- Docs: `docs/contract/25-tenant-learning.json` (Go-only), `app-integration.md`, `architecture.md`, `implementation-sync.md` (the new exception), CHANGELOG, this record.
+
+### 6. Risks
+- **Tenant keys colliding with console keys in the unfiltered upsert or unique index.** Mitigation: `ta-` ids and `\x1e` scope keys; a test that generates console keys over the allowed characters; a PostgreSQL test with a console and an app adjustment for the same source and type side by side.
+- **An adjustment reaching workspace or other-tenant events.** Mitigation: the tenant-keyed snapshot; a test with the same source and type in the console, tenant A and tenant B, where only A's events shift.
+- **Touching critical events.** Mitigation: the pipeline is unchanged; guardrail tests; the critical-path test below.
+- **Apps gaming the claimed evidence.** Mitigation: claims are labelled and never used by AgentPulse; only an admin's decision applies; the shift is bounded at 20.
+- **Refresh cost with many tenants.** Mitigation: one query for all active app adjustments, plus tenant rules only for tenants that have one; if it grows, it is noted for milestone 48 (queue and scale).
+- **No visible effect.** Mitigation: the precondition check above.
+
+### 7. Tests
+- **Unit:** validation; every submit transition; the decisions; guardrail cases (workspace locked, workspace critical, tenant critical entry without a payload condition refused, with one allowed); id and key formats and non-collision; the tenant lookup in `Tuning`; a refresh dropping an adjustment whose scope became protected; counted evidence on memory.
+- **Integration (`-tags integration`):** the PostgreSQL store contract with tenant methods. `ListActiveApp` uses `dbtest.OpenIsolated`, because it reads every tenant. Console `List`, `Get` and `MaxVersion` never return app rows (the isolation test is extended). Counted evidence on PostgreSQL matches memory on one fixture.
+- **Server:** auth, `default`, 404 for another tenant, audit rows.
+- **Contract:** `25-tenant-learning.json`: submit, list (`PENDING_APPROVAL`), identical repeat, 409 for a conflict, approve (`APPROVED`), a second approve 409, retire, another tenant 404, guardrail 403 (with a tenant critical rule made in the file), refusals.
+- **Critical path:** with -20 approved for `task.assigned` in tenant A:
+  - a tenant-A critical `task.assigned` (critical by a payload rule) stays critical, inline and never classified, with no "learned adjustment" reason;
+  - a standard one is classified with the shift and the tuned label;
+  - console and tenant-B events of the same source and type are unchanged.
+  Invariant suite green; run `critical-invariant-guard`.
+- **Java:** `mvn verify` on the migrated database.
+
+### 8. Acceptance criteria
+- [ ] A suggestion changes nothing until approved (same score before approval). After approval, matching non-critical tenant events show the shift and `heuristic-v1+tuned-N`; after retire they are back to unchanged.
+- [ ] The console and other tenants are unaffected, critical events untouched, protected scopes refused (403) at submit and approve.
+- [ ] The id and key non-collision test passes; Java green.
+- [ ] Counted evidence is shown next to claimed evidence.
+- [ ] Contract 25 passes in Go; coverage at least 80 percent; docs updated.
+
+### Open questions
+1. Rule-scoped suggestions (the plan's "or the rule's scope"): does Taskify need them now? Proposed: event-pattern scope only, rule scope when asked.
+2. Accept the `retire` decision (not in the plan)?
+3. Confirm the `/v1` status names and fields against Taskify's R6.
+4. When `source` is left out, default to `/v1/notify`'s default source (`taskify`)?
+
+---
+
+## Phase 40d-1 plan: in-app feed
+
+### 1. Goals
+- R8: `GET /v1/tenants/{tenantId}/users/{userId}/in-app-feed?limit=&cursor=` returns one user's in-app items, newest first, with keyset paging that never skips or repeats an item when new ones arrive. The payload and signed action links are included.
+
+### 2. Architecture decisions
+- **Rows:** events with that tenant and recipient where `in_app`, served by `events_in_app_feed_idx` (40a-1). Merged duplicates are left out (they repeat an item already shown). Everything else 40a-4 marked in-app is shown, including held, muted or delayed items, with `decisionStatus` so the app can de-emphasise them (open question 1). Critical items are always shown.
+- **Paging:** order by `created_at DESC, id DESC`. The cursor is the existing opaque `pagination` cursor (the same one `/events` uses), and the next page is `WHERE (created_at, id) < ($1, $2)`. `limit` defaults to 20, at most 100. The query fetches one extra row so `nextCursor` is only sent when more rows exist.
+- **Item:** `{id, eventType, title, body, payload, attentionClass, decisionStatus, createdAt, actions:[{key, label, url}]}`. Actions come from 40b-4's `Links`; `view` is included; the list is empty when actions are not configured.
+- **No read state;** the app sends `opened` feedback (open question 2).
+- **Layers:** `pkg/feed` (new) has a `Service` that checks ids, limit and cursor and builds items, depending on a `FeedReader` interface. `pkg/event` gains `ListFeed(ctx, tenantID, userID, cursor, limit)` on memory and PostgreSQL, with one contract.
+- **Contract runner (Go):** a request `path` may be an absolute URL saved from an earlier answer; the runner uses its path. That lets file 26 open a feed item's action URL.
+- **Critical events and AI:** read only. Critical items are never filtered out, there is no pipeline change and no AI.
+- **Java parity:** deferred; no change.
+
+### 3. Database changes
+None (the index exists since 40a-1). The PR records the query plan showing `events_in_app_feed_idx`. Java: nothing.
+
+### 4. APIs
+`GET /v1/tenants/{tenantId}/users/{userId}/in-app-feed?limit=20&cursor=...`
+| Status | When |
+|---|---|
+| 200 | `{items:[...], nextCursor?}`; `items: []` for a user with nothing |
+| 400 | Bad or `default` tenant; bad user; `limit` not 1 to 100; invalid cursor (the same message as `/events`) |
+| 401 | No key, wrong key, or a session |
+| 405 | Not `GET` |
+
+### 5. Folder changes
+- New `pkg/feed` (service, mapping, tests, README).
+- `pkg/event`: `ListFeed` on memory and PostgreSQL, with contract and integration tests.
+- `pkg/server`: the `in-app-feed` route in `tenantsHandler`, wiring; `contract_test.go` (absolute-URL paths).
+- Docs: `docs/contract/26-tenant-feed.json` (Go-only), contract README (the runner rule), `app-integration.md`, `architecture.md`, CHANGELOG, this record.
+
+### 6. Risks
+- **Items skipped or repeated when times are equal.** Mitigation: the `(created_at, id)` keyset; a test with 50 rows sharing one timestamp, pages of 7, and inserts between pages.
+- **Memory and PostgreSQL time precision differ.** Mitigation: the same contract runs on both.
+- **One user or tenant reading another's items.** Mitigation: tenant and recipient in the WHERE clause; tests.
+- **The signed URLs returned to the app backend.** Mitigation: documented as for that user only.
+
+### 7. Tests
+- **Unit (`pkg/feed`):** limit and cursor checks; mapping; actions present and absent.
+- **Store contract:** memory, and PostgreSQL under `-tags integration`: order, ties, stable paging, merged left out, other users and tenants and non-in-app rows not shown.
+- **Server:** auth and `default`.
+- **Contract:** `26-tenant-feed.json`: three in-app items, one email-only item and one for another user; pages of 2 with `nextCursor`; the first item's action URL gives 200 without a key; a `POST` without csrf gives 403. The full `POST` stays in 40b-4's Go end-to-end test, because the contract can't read the csrf out of HTML.
+- **Critical path:** a critical tenant event marked in-app is first in the feed with class critical, even while the user has that type muted and is in quiet hours. Reading the feed changes nothing. Invariant suite green.
+- **Java:** `mvn verify` on the migrated database.
+
+### 8. Acceptance criteria
+- [ ] A user's feed shows only their in-app items, newest first; the paging test with equal times passes on memory and PostgreSQL.
+- [ ] Items include the payload and, when configured, action links.
+- [ ] The query plan in the PR uses the feed index.
+- [ ] Contract 26 passes in Go; coverage at least 80 percent; docs updated.
+
+### Open questions
+1. Should the feed show items that were muted, held for a digest or delayed by quiet hours (proposed: yes, with `decisionStatus`), and should it leave out merged duplicates (proposed: yes)?
+2. Does Taskify need read or unread state stored here? Proposed: no; it keeps its own and sends `opened` feedback.
+
+---
+
+## Phase 40d-2 plan: Slack direct messages
+
+### 1. Goals
+- A tenant notification routed to `slack` reaches the person as a direct message from one bot (`SLACK_BOT_TOKEN`), with link buttons for the actions and the view link. Critical tenant events go inline; others go through the queue with retries.
+- The workspace's Slack (incoming webhooks) is unchanged.
+
+### 2. Architecture decisions
+- **Provider:** `delivery.SlackBotProvider` behind the existing `Provider` interface. `notification.NotificationRequest` gains `SlackUserIDs` and `Actions` with `json:"-"`, so only the server fills them and the public `/notify` body can't. 40a-4's tenant path fills them from the contact when it sends.
+- **Call:** `POST {SLACK_API_URL}/chat.postMessage` (default `https://slack.com/api`), Bearer token, body `{channel: <slackUserId>, text, blocks: [section, actions with url buttons], unfurl_links: false, unfurl_media: false}`. Text is escaped for Slack (`&`, `<`, `>`). The bot needs the `chat:write` scope.
+- **Outcomes:**
+  - `ok: true`: sent.
+  - HTTP 429, `ratelimited`, 5xx and network errors: retried.
+  - `invalid_auth`, `not_authed`, `account_inactive`, `token_revoked`, `channel_not_found`, `user_not_found`, `msg_too_long`, `invalid_blocks` and unknown codes: permanent, with the code kept in the job's last error.
+- **Client:** its own `http.Client` with a 10-second timeout, no redirects and no proxy from the environment. `SLACK_API_URL` is for tests (https unless localhost). The token must start with `xoxb-`, is checked at start, never logged, and errors are redacted.
+- **Routing:** tenant jobs on `slack` use this provider when the token is set and the contact has a `slackUserId`. Without them the channel is skipped, as 40a-4 does for missing contacts. A critical tenant event goes inline to every channel the person can be reached on, now including a Slack DM. A Slack failure fails the critical delivery in the same way as other channels.
+- **Link previews:** Slack's preview fetches can't act, because `GET` only confirms.
+- **One Slack workspace per deployment;** per-tenant workspaces belong to milestone 50.
+- **Critical events and AI:** no classifier, dedup or suppression change. The only effect on critical events is one more inline channel when it is configured. No AI.
+- **Java parity:** deferred. Java has no tenant delivery; no change.
+
+### 3. Database changes
+None. Java: nothing.
+
+### 4. APIs
+No endpoint. New settings: `SLACK_BOT_TOKEN`, `SLACK_API_URL`. Outbound: `chat.postMessage` as above. The `slack` channel in tenant rules now delivers for tenants.
+
+### 5. Folder changes
+- `pkg/delivery`: `slack_bot_provider.go`, tests against a fake Slack API, README.
+- `pkg/notification/model.go`: the two server-only fields.
+- `pkg/config`: the two settings. `pkg/server`: wiring into the tenant queued and critical paths.
+- Docs: `deployment.md` (creating the Slack app, the `chat:write` scope, the token); `runbook.md` ("Slack DMs are not arriving", by error code); `app-integration.md` (`slackUserId` must belong to the deployment's Slack workspace); CHANGELOG; this record, including the slice 40d review checklist and the manual check result.
+
+### 6. Risks
+- **Token leaks.** Mitigation: never logged; errors redacted; a capture test.
+- **Slack rate limits.** Mitigation: queue retries with backoff; critical sends are rare.
+- **A user id from another Slack workspace.** Mitigation: `channel_not_found` is permanent; covered in the runbook.
+- **Slack adds latency to critical delivery.** Mitigation: the 10-second timeout, as for other inline channels. The existing open question F3 is unchanged.
+- **The fake API differs from the real one.** Mitigation: a manual check against a real test workspace, recorded in this record.
+
+### 7. Tests
+- **Unit:** the request body (blocks, escaping, buttons, previews off); the auth header; the outcome table (ok, each error, 429, 5xx, timeout); no token in errors or logs.
+- **Integration (`-tags integration`):** a queued tenant Slack job on PostgreSQL reaches the fake Slack as one DM to the contact's user id; a permanent error makes it dead; a workspace Slack job still goes to the webhook.
+- **Contract:** none (outbound only; the contract environment has no Slack).
+- **Critical path:** a critical tenant event for a user with an email and a Slack id is delivered inline to both (fake SMTP and fake Slack) and never queued; a Slack failure fails the critical delivery; a standard event is queued. Invariant suite green; run `critical-invariant-guard`.
+- **Manual:** a DM with buttons in a real test workspace; a click opens the confirmation page.
+- **Java:** `mvn verify` on the migrated database.
+
+### 8. Acceptance criteria
+- [ ] The fake Slack receives the correct `chat.postMessage` with buttons for queued and for critical tenant events.
+- [ ] Retried and permanent outcomes follow the table.
+- [ ] The token appears in no log or error.
+- [ ] Workspace Slack is unchanged (existing tests).
+- [ ] A DM reached a real test workspace, recorded here, or the record says it was not done.
+- [ ] Docs updated; slice 40d review checklist in this record.
+
+### Open questions
+1. Is a real Slack test workspace available for the manual check, or is the fake API enough for 40d?
+
+---
+
+## Tenant digests: decided (owner, 2026-12-05)
+Option (b): scheduled per-person digests are folded into milestone 47 (identity and console, per-person delivery). Milestone 40 stays at the nine phases above. Until then, held `digest` items show in the person's in-app feed with `decisionStatus: "digest"` (40d-1), and `docs/app-integration.md` says so and points to milestone 47 for scheduled email and Slack digests. A phase 40d-3 is added only if Taskify needs proactive digest emails or DMs before milestone 47. Critical events are never held.

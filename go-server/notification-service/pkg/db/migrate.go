@@ -321,6 +321,21 @@ func Migrate(ctx context.Context, db Execer) error {
 			PRIMARY KEY (tenant_id, id),
 			UNIQUE (tenant_id, name)
 		)`,
+		// One person's quiet hours and muted event types, per tenant (milestone 40a-4a), owned
+		// by pkg/preferences. Workspace preferences never apply to tenant events. user_id ''
+		// is reserved for a later tenant-wide row.
+		`CREATE TABLE IF NOT EXISTS tenant_preferences (
+			tenant_id         TEXT NOT NULL,
+			user_id           TEXT NOT NULL DEFAULT '',
+			quiet_start       TEXT NOT NULL DEFAULT '',
+			quiet_end         TEXT NOT NULL DEFAULT '',
+			quiet_timezone    TEXT NOT NULL DEFAULT '',
+			muted_event_types JSONB NOT NULL DEFAULT '[]',
+			updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (tenant_id, user_id),
+			CHECK ((quiet_start = '') = (quiet_end = '') AND (quiet_start = '') = (quiet_timezone = '')),
+			CHECK (jsonb_typeof(muted_event_types) = 'array')
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
