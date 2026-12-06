@@ -211,3 +211,43 @@ func TestDecoratorReadsTheNotificationOfTheJob(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestActionLinksAreTheLinksAsButtons(t *testing.T) {
+	l := newTestLinker(t)
+	evt := linkEvent(map[string]any{"complete": "", "view": "https://t.example/1"}, map[string]any{"complete": "Finish it"})
+	links, buttons := l.Links(evt), l.ActionLinks(evt)
+	if len(buttons) != 2 || len(links) != 2 {
+		t.Fatalf("links %d buttons %d", len(links), len(buttons))
+	}
+	for i := range links {
+		if buttons[i].Key != links[i].Key || buttons[i].Label != links[i].Label || buttons[i].URL != links[i].URL {
+			t.Fatalf("button %d = %+v, link %+v", i, buttons[i], links[i])
+		}
+	}
+	if got := l.ActionLinks(linkEvent(nil, nil)); len(got) != 0 {
+		t.Fatalf("an event without actionUrls got buttons: %+v", got)
+	}
+	var none *Linker
+	if got := none.ActionLinks(evt); len(got) != 0 {
+		t.Fatal("a nil linker made buttons")
+	}
+}
+
+func TestDecoratorActionLinksReadTheNotificationOfTheJob(t *testing.T) {
+	l := newTestLinker(t)
+	ev := &fakeEvents{evt: linkEvent(map[string]any{"complete": ""}, nil), ok: true}
+	d := NewDecorator(l, ev)
+	job := delivery.Job{EventID: "n-1", TenantID: "acme", RecipientID: "u1"}
+	got, err := d.ActionLinks(context.Background(), job)
+	if err != nil || len(got) != 1 || !strings.HasPrefix(got[0].URL, linkTestBase+"/v1/actions/") || ev.ask != [3]string{"acme", "u1", "n-1"} {
+		t.Fatalf("got %+v %v ask %v", got, err, ev.ask)
+	}
+	ev.ok = false
+	if got, err := d.ActionLinks(context.Background(), job); err != nil || len(got) != 0 {
+		t.Fatalf("missing notification: %+v %v", got, err)
+	}
+	ev.err = errors.New("db down")
+	if _, err := d.ActionLinks(context.Background(), job); err == nil || !errors.Is(err, ev.err) || strings.Contains(err.Error(), "/v1/actions/") {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -624,6 +624,8 @@ flowchart TD
 
 Critical events skip every box between the rules and the save except the inline send: no classifier, preferences, budget, request or rule channels, async worker or workspace channels. A person with no address (or an instance with no email provider) gets in-app only. Everything that is not a bad request answers 503 with `Retry-After: 5`, which Taskify retries. Held events carry the tenant and recipient, so the workspace list and digest never show them.
 
+**Slack direct messages (40d-2).** With `SLACK_BOT_TOKEN` set, `slack` is a second tenant channel next to email. It is a delivery provider (`delivery.SlackBotProvider`, `chat.postMessage` to the person's `slackUserId`, one bot, one Slack workspace per deployment) behind the same `Provider` interface and the same tenant queue: a standard event queues an email job and a Slack job, the dispatcher sends the Slack one with link buttons built at send time from the stored notification (so no job holds a link), retries rate limits and outages (honouring `Retry-After`) and dead-letters permanent Slack errors. A critical event keeps its inline email exactly as before; the Slack DM is best-effort after it, in the background with its own timeout, so Slack can never delay, block or fail a critical delivery, and critical events are still never queued. The pipeline and domain only know a one-method `TenantSlack` interface.
+
 
 ---
 

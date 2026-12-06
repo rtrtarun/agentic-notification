@@ -54,3 +54,5 @@ Table `action_tokens_used (token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
 `Decorator` (`NewDecorator(linker, events)`) implements `delivery.MessageDecorator`: at send time the dispatcher gives it the queued tenant email job, it reads the stored notification (`GetForRecipient`) and decorates the body. The job in the queue never holds a link or token. A notification that is gone gets the plain body; a failed read is an error and the dispatcher retries (its text carries no link).
 
 Critical events: the pipeline calls the `Linker` inline for a critical tenant event's email, guarded so that nothing about links can delay or fail the send (`pipeline/tenant_links_test.go`, `server/action_links_test.go`). The token appears only in the email body: never in a log line, span, metric, job, error or `last_error`.
+
+**Slack buttons (40d-2):** `Linker.ActionLinks(evt)` returns the same links and tokens as `Links` as `notification.ActionLink`s; `Decorator.ActionLinks(ctx, job)` reads the stored notification (so it satisfies `delivery.ActionLinker`). The Slack provider turns each into a url button with `action_id` `ap_action_<key>`.

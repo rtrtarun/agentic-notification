@@ -49,17 +49,20 @@ const (
 	readTimeout       = 30 * time.Second
 	// writeTimeout must exceed the request timeout so handlers can still answer
 	// after a slow delivery hits its own deadline.
-	writeTimeout        = 40 * time.Second
-	idleTimeout         = 120 * time.Second
-	shutdownTimeout     = 10 * time.Second
-	redisConnectTimeout = 5 * time.Second
-	githubEventHeader   = "X-GitHub-Event"
-	githubDeliveryHdr   = "X-GitHub-Delivery"
-	maxDeliveryIDLen    = 64
-	errInternal         = "internal error"
-	errInvalidPayload   = "invalid request payload"
-	errTooLarge         = "request body too large"
-	errMethod           = "method not allowed"
+	writeTimeout    = 40 * time.Second
+	idleTimeout     = 120 * time.Second
+	shutdownTimeout = 10 * time.Second
+	// backgroundDrainTimeout bounds the wait, at shutdown, for the best-effort Slack sends of
+	// critical events to finish before the database closes.
+	backgroundDrainTimeout = 10 * time.Second
+	redisConnectTimeout    = 5 * time.Second
+	githubEventHeader      = "X-GitHub-Event"
+	githubDeliveryHdr      = "X-GitHub-Delivery"
+	maxDeliveryIDLen       = 64
+	errInternal            = "internal error"
+	errInvalidPayload      = "invalid request payload"
+	errTooLarge            = "request body too large"
+	errMethod              = "method not allowed"
 )
 
 // Server wires the HTTP layer to the pipeline and its dependencies.
@@ -95,6 +98,8 @@ type Server struct {
 	callbacks *callbacks.Service
 	// actionLinker makes the action links of tenant emails; nil without ACTIONS_PUBLIC_BASE_URL.
 	actionLinker *actions.Linker
+	// slackBot sends Slack direct messages to app users; nil without SLACK_BOT_TOKEN.
+	slackBot delivery.Provider
 	// actions serves GET and POST /v1/actions/{token}; nil without ACTIONS_SIGNING_SECRET.
 	actions     *actions.Service
 	actionPages *actions.Pages
@@ -222,6 +227,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	if err := s.initActions(); err != nil {
 		s.releaseOnStartupFailure()
 		return nil, fmt.Errorf("init actions: %w", err)
+	}
+	if err := s.initSlackBot(); err != nil {
+		s.releaseOnStartupFailure()
+		return nil, err
 	}
 	s.initLearning()
 	s.initTuning(ctx)
@@ -485,8 +494,21 @@ func (s *Server) releaseOnStartupFailure() {
 	}
 }
 
+// drainBackground waits, up to backgroundDrainTimeout, for the pipeline's background Slack sends
+// to finish, so their delivery-log rows are written before the database closes. On timeout it
+// logs how many were left (a count only) and carries on: shutdown is never held up by Slack.
+func (s *Server) drainBackground() {
+	if s.eventPipeline == nil {
+		return
+	}
+	if left := s.eventPipeline.WaitBackgroundFor(backgroundDrainTimeout); left > 0 {
+		s.logger.Warn("shutdown did not wait for every critical slack send", "unfinished", left)
+	}
+}
+
 // closeAll releases the resources opened by NewServer, joining any errors.
 func (s *Server) closeAll() error {
+	s.drainBackground()
 	var errs []error
 	for _, closeFn := range s.closers {
 		errs = append(errs, closeFn())
@@ -528,6 +550,10 @@ func (s *Server) initTenantNotify(repo event.Repository, cfg *config.Config) {
 	}
 	if s.actionLinker != nil {
 		tenants.Links = s.actionLinker
+		tenants.SlackLinks = s.actionLinker
+	}
+	if s.slackBot != nil {
+		tenants.Slack = s.slackBot
 	}
 	s.eventPipeline.WithTenants(tenants)
 	reader, _ := repo.(event.TenantDecisionReader)

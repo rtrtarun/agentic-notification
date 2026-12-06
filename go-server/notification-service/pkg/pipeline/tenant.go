@@ -24,8 +24,9 @@ var ErrTenantEvent = errors.New("tenant events are decided at ingest, not by the
 // without WithTenants.
 var ErrTenantsNotConfigured = errors.New("tenant events are not enabled on this pipeline")
 
-// Channels an app may ask for. Only email and in_app are delivered to app users today; slack
-// and webhook are accepted so a request naming them is not refused, and held for the digest.
+// Channels an app may ask for. Email, in_app and (with a Slack bot configured and a Slack user
+// id on the contact) slack are delivered to app users; webhook is accepted so a request naming
+// it is not refused, and held for the digest.
 const (
 	channelEmail   = delivery.ChannelEmail
 	channelInApp   = "in_app"
@@ -57,6 +58,18 @@ type TenantLinks interface {
 	Decorate(evt event.Event, body string) string
 }
 
+// TenantSlack sends a Slack direct message to a tenant person (milestone 40d-2). It is the
+// delivery.Provider of the Slack bot, behind an interface so the pipeline never imports one.
+type TenantSlack interface {
+	Send(ctx context.Context, req notification.NotificationRequest) error
+}
+
+// TenantSlackLinks builds the link buttons of a notification for its Slack message. Like
+// TenantLinks it is pure computation.
+type TenantSlackLinks interface {
+	ActionLinks(evt event.Event) []notification.ActionLink
+}
+
 // Tenants are the dependencies of tenant events. A nil field means "none": no rules, no
 // preferences, no addresses.
 type Tenants struct {
@@ -69,6 +82,11 @@ type Tenants struct {
 	// Links, when set, adds action links to the body of a critical event's inline email. Queued
 	// emails get theirs at send time from the dispatcher. Nil means no links.
 	Links TenantLinks
+	// Slack, when set, delivers Slack direct messages to app users: queued for standard events
+	// and best-effort inline for critical ones (see sendCriticalSlack). Nil means the slack
+	// channel is not delivered. SlackLinks adds the buttons; nil means none.
+	Slack      TenantSlack
+	SlackLinks TenantSlackLinks
 	// Now is the clock that stamps a tenant event's stored time; nil means time.Now. The stamp is
 	// set before delivery so a link's token and the stored event agree on the time.
 	Now func() time.Time
@@ -134,6 +152,12 @@ func (p *Pipeline) handleTenant(ctx context.Context, evt event.Event) (event.Eve
 		p.forgetDedup(evt)
 		return evt, fmt.Errorf("persist event: %w", err)
 	}
+	if evt.AttentionClass == event.AttentionCritical {
+		// Only now that the event is stored: a failed Save makes the app retry, and a retry must
+		// not send a second Slack message (with buttons) for an event that was never stored.
+		// The send never feeds back into the decision above.
+		p.sendCriticalSlack(ctx, evt)
+	}
 	// Ids, titles, bodies and addresses never go in this line.
 	p.logger.Debug("tenant event decided", "event_id", evt.ID, "attention_class", evt.AttentionClass, "decision_status", evt.DecisionState.Status)
 	return evt, nil
@@ -172,8 +196,14 @@ func payloadBypassDigest(payload map[string]interface{}) bool {
 // deliverTenantCritical sends a critical event at once to the one person it is for, by email,
 // and marks it for their in-app feed. A person with no email address, or an instance with no
 // email provider, gets in-app only. A send failure is returned so the caller forgets the dedup
-// entry and stores nothing.
+// entry and stores nothing. The Slack direct message is not sent here: handleTenant starts it
+// (best-effort, in the background) only after the event is stored, see sendCriticalSlack.
 func (p *Pipeline) deliverTenantCritical(ctx context.Context, evt *event.Event) error {
+	return p.deliverTenantCriticalEmail(ctx, evt)
+}
+
+// deliverTenantCriticalEmail is the inline email of a critical tenant event.
+func (p *Pipeline) deliverTenantCriticalEmail(ctx context.Context, evt *event.Event) error {
 	var addr string
 	if p.tenants.Contacts != nil {
 		var err error
@@ -267,8 +297,11 @@ func noEmailReason(hasAddress bool) string {
 //  4. email possible and in quiet hours: delayed, the email waits for the window to end
 //  5. email possible and the person's budget is used up: held (budget_exceeded)
 //  6. email possible: queued now
-//  7. no email possible but in_app allowed: sent in-app only
-//  8. otherwise (slack or webhook only, or no way to email): held
+//  7. no email or slack possible but in_app allowed: sent in-app only
+//  8. otherwise (webhook only, or no way to email or message): held
+//
+// "Possible" channels are email (a provider and an address) and slack (a bot and a Slack user
+// id); every possible channel the request and rule allow gets one queued job.
 //
 // In-app never counts against the budget and is not affected by mutes or quiet hours.
 func (p *Pipeline) routeTenant(ctx context.Context, evt *event.Event, adaptive, bypass bool) error {
@@ -308,26 +341,37 @@ func (p *Pipeline) routeTenant(ctx context.Context, evt *event.Event, adaptive, 
 		return nil
 	}
 
+	var channels []string
 	emailPossible, err := p.canEmail(ctx, evt, allowed)
 	if err != nil {
 		return err
 	}
+	if emailPossible {
+		channels = append(channels, channelEmail)
+	}
+	slackPossible, err := p.canSlack(ctx, evt, allowed)
+	if err != nil {
+		return err
+	}
+	if slackPossible {
+		channels = append(channels, channelSlack)
+	}
 	switch {
-	case emailPossible && adjusted && adj.Status == event.DecisionDelayed:
+	case len(channels) > 0 && adjusted && adj.Status == event.DecisionDelayed:
 		state.Status = event.DecisionDelayed
 		state.Reason += "; " + adj.Reason
-		return p.enqueueTenant(ctx, evt, adj.Until)
-	case emailPossible && p.tenantBudgetUsedUp(ctx, evt):
+		return p.enqueueTenant(ctx, evt, adj.Until, channels)
+	case len(channels) > 0 && p.tenantBudgetUsedUp(ctx, evt):
 		return nil
-	case emailPossible:
+	case len(channels) > 0:
 		state.Status = event.DecisionQueued
-		return p.enqueueTenant(ctx, evt, time.Time{})
+		return p.enqueueTenant(ctx, evt, time.Time{}, channels)
 	case allowed[channelInApp]:
 		state.Status = event.DecisionSent
 		state.Reason += "; in-app only"
 		return nil
 	}
-	hold(event.DecisionDigest, "no way to deliver it: slack and webhook are not delivered to app users, or there is no email address or provider; held")
+	hold(event.DecisionDigest, "no way to deliver it: webhook is not delivered to app users, or there is no email or Slack address or provider; held")
 	return nil
 }
 
@@ -342,6 +386,19 @@ func (p *Pipeline) canEmail(ctx context.Context, evt *event.Event, allowed map[s
 		return false, fmt.Errorf("read recipient contact: %w", err)
 	}
 	return addr != "", nil
+}
+
+// canSlack reports whether a Slack direct message can go to the person: slack is allowed, the
+// bot and the outbox are configured, and the person has a Slack user id now. The id is not kept.
+func (p *Pipeline) canSlack(ctx context.Context, evt *event.Event, allowed map[string]bool) (bool, error) {
+	if !allowed[channelSlack] || p.tenants.Slack == nil || p.outbox == nil || p.tenants.Contacts == nil {
+		return false, nil
+	}
+	id, err := p.tenants.Contacts.Address(ctx, evt.TenantID, evt.RecipientID, channelSlack)
+	if err != nil {
+		return false, fmt.Errorf("read recipient contact: %w", err)
+	}
+	return id != "", nil
 }
 
 // tenantBudgetUsedUp counts one interruption against the person's own allowance and, when it is
@@ -363,11 +420,14 @@ func (p *Pipeline) tenantBudgetUsedUp(ctx context.Context, evt *event.Event) boo
 	return true
 }
 
-// enqueueTenant queues the person's email, due at notBefore (now when it is zero or past). A
-// failure is returned: an email that was promised must not be lost silently.
-func (p *Pipeline) enqueueTenant(ctx context.Context, evt *event.Event, notBefore time.Time) error {
-	if _, err := p.outbox.Enqueue(ctx, tenantMessage(*evt, delivery.ChannelEmail, notBefore)); err != nil {
-		return fmt.Errorf("queue tenant email: %w", err)
+// enqueueTenant queues one job per channel for the person, due at notBefore (now when it is zero
+// or past). A failure is returned: a message that was promised must not be lost silently. A
+// retry of the same event creates no second job for a channel that was already queued.
+func (p *Pipeline) enqueueTenant(ctx context.Context, evt *event.Event, notBefore time.Time, channels []string) error {
+	m := tenantMessage(*evt, channels[0], notBefore)
+	m.Channels = channels
+	if _, err := p.outbox.Enqueue(ctx, m); err != nil {
+		return fmt.Errorf("queue tenant delivery: %w", err)
 	}
 	return nil
 }

@@ -46,6 +46,16 @@ type Dispatcher struct {
 	channelAttempts map[string]int
 	onDead          func(Job, error)
 	decorator       MessageDecorator
+	// tenantSlack sends the Slack direct messages of tenant jobs; links builds their buttons.
+	tenantSlack Provider
+	links       ActionLinker
+}
+
+// ActionLinker builds the link buttons of a queued tenant Slack message when it is sent (milestone
+// 40d-2). Like MessageDecorator it runs at send time only, so a job never holds a link, and an
+// error it returns must never carry one (a link's token is a secret).
+type ActionLinker interface {
+	ActionLinks(ctx context.Context, j Job) ([]notification.ActionLink, error)
 }
 
 // MessageDecorator adds to the text of a queued tenant email when it is sent, for example the
@@ -129,6 +139,14 @@ func (d *Dispatcher) WithJobSender(channel string, s JobSender) *Dispatcher {
 // events are never queued, so it never touches one.
 func (d *Dispatcher) WithDecorator(dec MessageDecorator) *Dispatcher {
 	d.decorator = dec
+	return d
+}
+
+// WithTenantSlack makes p send the jobs of tenant people on the slack channel, as direct messages.
+// Without it those jobs are dead-lettered. The workspace's Slack webhook provider is never used
+// for a tenant job, and p is never used for a workspace job.
+func (d *Dispatcher) WithTenantSlack(p Provider, links ActionLinker) *Dispatcher {
+	d.tenantSlack, d.links = p, links
 	return d
 }
 
@@ -218,7 +236,12 @@ func (d *Dispatcher) process(ctx context.Context, j Job) {
 			d.onDead(j, err)
 		}
 	default:
-		retryAt := now.Add(d.backoff(j.Attempts))
+		wait := d.backoff(j.Attempts)
+		var ra *RetryAfterError
+		if errors.As(err, &ra) && ra.After > wait {
+			wait = ra.After
+		}
+		retryAt := now.Add(wait)
 		d.fail(ctx, j, err, &retryAt, now)
 		d.logger.Warn("delivery failed; will retry", "id", j.ID, "channel", j.Channel, "attempts", j.Attempts, "error", RedactError(err))
 	}
@@ -237,6 +260,13 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 		return js.Send(ctx, j)
 	}
 	provider, ok := d.providers[j.Channel]
+	if !j.IsDefaultTenant() && j.Channel == ChannelSlack {
+		// A tenant person's Slack message goes through the bot, never the workspace webhook.
+		provider, ok = d.tenantSlack, d.tenantSlack != nil
+		if !ok {
+			return fmt.Errorf("%w: slack direct messages are not configured", ErrPermanent)
+		}
+	}
 	if !ok {
 		return fmt.Errorf("%w: no provider for channel %q", ErrPermanent, j.Channel)
 	}
@@ -266,11 +296,14 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 	return provider.Send(ctx, req)
 }
 
-// tenantRequest builds the request of a tenant job: email only, to the one address the person
-// has now. Workspace targets are never used. Errors never carry the address.
+// tenantRequest builds the request of a tenant job: email or a Slack direct message, to the one
+// address the person has now. Workspace targets are never used. Errors never carry the address.
 func (d *Dispatcher) tenantRequest(ctx context.Context, j Job) (notification.NotificationRequest, error) {
+	if j.Channel == ChannelSlack {
+		return d.tenantSlackRequest(ctx, j)
+	}
 	if j.Channel != ChannelEmail {
-		return notification.NotificationRequest{}, fmt.Errorf("%w: tenant deliveries are email only", ErrPermanent)
+		return notification.NotificationRequest{}, fmt.Errorf("%w: tenant deliveries are email and slack only", ErrPermanent)
 	}
 	if d.recipients == nil {
 		return notification.NotificationRequest{}, fmt.Errorf("%w: no recipient directory is configured", ErrPermanent)
@@ -292,6 +325,32 @@ func (d *Dispatcher) tenantRequest(ctx context.Context, j Job) (notification.Not
 		Agent: notification.AgentInfo{Name: "attention-orchestration", Group: j.Group},
 		Title: j.Title, Message: message, EmailRecipients: []string{addr},
 	}, nil
+}
+
+// tenantSlackRequest builds the direct message of a tenant job: the person's Slack user id as
+// it is now, and the link buttons of the notification. A button that cannot be made is left
+// out; a failed read of the notification is retried.
+func (d *Dispatcher) tenantSlackRequest(ctx context.Context, j Job) (notification.NotificationRequest, error) {
+	if d.recipients == nil {
+		return notification.NotificationRequest{}, fmt.Errorf("%w: no recipient directory is configured", ErrPermanent)
+	}
+	id, err := d.recipients.Address(ctx, j.TenantID, j.RecipientID, j.Channel)
+	if err != nil {
+		return notification.NotificationRequest{}, fmt.Errorf("look up recipient: %w", err)
+	}
+	if id == "" {
+		return notification.NotificationRequest{}, fmt.Errorf("%w: recipient has no Slack contact", ErrPermanent)
+	}
+	req := notification.NotificationRequest{
+		Agent: notification.AgentInfo{Name: "attention-orchestration", Group: j.Group},
+		Title: j.Title, Message: j.Message, SlackUserIDs: []string{id},
+	}
+	if d.links != nil {
+		if req.Actions, err = d.links.ActionLinks(ctx, j); err != nil {
+			return notification.NotificationRequest{}, fmt.Errorf("build action links: %w", err)
+		}
+	}
+	return req, nil
 }
 
 // backoff doubles from the base each attempt, up to an hour.
