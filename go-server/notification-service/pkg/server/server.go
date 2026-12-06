@@ -12,10 +12,13 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/agentpulse/notification-service/pkg/actions"
+	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/attention"
 	"github.com/agentpulse/notification-service/pkg/attention/llm"
 	"github.com/agentpulse/notification-service/pkg/auth"
 	"github.com/agentpulse/notification-service/pkg/budget"
+	"github.com/agentpulse/notification-service/pkg/callbacks"
 	"github.com/agentpulse/notification-service/pkg/channels"
 	"github.com/agentpulse/notification-service/pkg/config"
 	"github.com/agentpulse/notification-service/pkg/contacts"
@@ -82,15 +85,25 @@ type Server struct {
 	channelTester   *channels.Tester
 	preferences     *preferences.Service
 	contacts        *contacts.Service
-	// tenantPreferences are app integration people's preferences; nothing evaluates them yet.
+	// tenantPreferences are app integration people's preferences, applied to their non-critical events.
 	tenantPreferences *preferences.TenantService
 	tenantRules       *rules.TenantService
-	broker            *stream.Broker
+	// appNotify serves POST /v1/notify.
+	appNotify *appnotify.Service
+
+	// callbacks holds each tenant's callback URL; the signed sender is registered on the dispatcher.
+	callbacks *callbacks.Service
+	// actions serves GET and POST /v1/actions/{token}; nil without ACTIONS_SIGNING_SECRET.
+	actions     *actions.Service
+	actionPages *actions.Pages
+	broker      *stream.Broker
 	// shutdown is closed when the server stops, so live streams end instead of delaying shutdown.
-	shutdown        chan struct{}
-	shutdownOnce    sync.Once
-	feedback        *feedback.Service
-	feedbackStore   feedback.Store
+	shutdown      chan struct{}
+	shutdownOnce  sync.Once
+	feedback      *feedback.Service
+	feedbackStore feedback.Store
+	// tenantFeedback records app integration people's signals (POST /v1/feedback); it only stores them.
+	tenantFeedback  *feedback.TenantService
 	learning        *learning.Service
 	tuner           *learning.Tuner
 	tuning          *attention.Tuning
@@ -180,6 +193,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
 		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit).
 		WithRecipients(s.contacts)
+	if err := s.initCallbacks(); err != nil {
+		s.releaseOnStartupFailure()
+		return nil, err
+	}
 	s.channelTester = channels.NewTester(deliverySvc, s.channelSettings(), channelTestGap)
 	prefService, err := preferences.NewService(ctx, s.initPreferencesStore())
 	if prefService != nil {
@@ -199,6 +216,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	if err := s.initFeedback(ctx); err != nil {
 		s.releaseOnStartupFailure()
 		return nil, fmt.Errorf("init feedback: %w", err)
+	}
+	if err := s.initActions(); err != nil {
+		s.releaseOnStartupFailure()
+		return nil, fmt.Errorf("init actions: %w", err)
 	}
 	s.initLearning()
 	s.initTuning(ctx)
@@ -251,6 +272,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	if attentionBudget != nil {
 		s.eventPipeline.WithBudget(attentionBudget)
 	}
+	s.initTenantNotify(eventRepo, cfg)
 	if queue, ok := eventRepo.(event.WorkQueue); ok {
 		s.attentionWorker = attention.NewWorker(queue, s.eventPipeline, logger).WithInterval(cfg.AttentionWorkerInterval)
 		if cfg.AttentionAsync {
@@ -490,4 +512,18 @@ func (s *Server) initPersonalPreferencesStore() preferences.PersonalStore {
 		return preferences.NewMemoryPersonalStore()
 	}
 	return preferences.NewPostgresPersonalStore(s.sqlDB)
+}
+
+// initTenantNotify turns on tenant events in the pipeline and builds the service behind
+// POST /v1/notify. Email is available to app users when an email provider is configured; the
+// provider list is the same one the dispatcher sends tenant jobs with.
+func (s *Server) initTenantNotify(repo event.Repository, cfg *config.Config) {
+	s.eventPipeline.WithTenants(pipeline.Tenants{
+		Rules:           s.tenantRules,
+		Preferences:     s.tenantPreferences,
+		Contacts:        s.contacts,
+		EmailConfigured: emailProvider(cfg) != nil,
+	})
+	reader, _ := repo.(event.TenantDecisionReader)
+	s.appNotify = appnotify.NewService(s.eventPipeline, reader)
 }

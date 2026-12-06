@@ -45,9 +45,7 @@ func (r *InMemoryRepository) Save(ctx context.Context, evt Event) error {
 			return nil
 		}
 	}
-	if evt.CreatedAt.IsZero() {
-		evt.CreatedAt = time.Now().UTC()
-	}
+	evt.CreatedAt = storedTime(evt.CreatedAt)
 	r.events = append(r.events, evt)
 	if evt.AttentionPending {
 		r.markPending(evt.ID)
@@ -95,4 +93,49 @@ func (r *InMemoryRepository) List(ctx context.Context) ([]Event, error) {
 		out = out[len(out)-DefaultListLimit:]
 	}
 	return out, nil
+}
+
+// TenantDecision is the outcome stored for a tenant event: the two values POST /v1/notify
+// answers with.
+type TenantDecision struct {
+	AttentionClass string
+	Status         string
+}
+
+// TenantDecisionReader looks up the stored decision of one tenant event. It is separate from
+// Repository, which stays a console store: the tenant is part of every lookup, so an event of
+// another tenant is never found.
+type TenantDecisionReader interface {
+	// TenantDecision reports false when the tenant has no event with this id.
+	TenantDecision(ctx context.Context, tenantID, id string) (TenantDecision, bool, error)
+}
+
+// TenantDecision implements TenantDecisionReader.
+func (r *InMemoryRepository) TenantDecision(ctx context.Context, tenantID, id string) (TenantDecision, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return TenantDecision{}, false, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.events {
+		if e.ID == id && e.TenantID == tenantID {
+			d := TenantDecision{AttentionClass: e.AttentionClass}
+			if e.DecisionState != nil {
+				d.Status = e.DecisionState.Status
+			}
+			return d, true, nil
+		}
+	}
+	return TenantDecision{}, false, nil
+}
+
+// storedTime is the creation time as every store keeps it: UTC, truncated to microseconds (the
+// precision of PostgreSQL's timestamptz), and the current time when t is zero. The same value
+// in both stores keeps anything derived from it, such as an action token's expiry, identical
+// across stores and across a round trip.
+func storedTime(t time.Time) time.Time {
+	if t.IsZero() {
+		t = time.Now()
+	}
+	return t.UTC().Truncate(time.Microsecond)
 }

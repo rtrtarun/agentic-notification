@@ -59,6 +59,21 @@ The API key is entered in the browser and kept per tab. Rotate it by changing `A
 ### Logs show `bind message has N result formats but query has M columns` or `prepared statement "" requires N`
 The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host and add `binary_parameters=yes` to `DATABASE_URL`, then redeploy.
 
+### Callbacks are not arriving (tenant apps, milestone 40b-2)
+- **Nothing is sent:** `ACTIONS_CALLBACK_SECRET` is unset (no sender is registered) or this process has `DISPATCHER_ENABLED=false` (the start-up log warns). Callbacks run only on the Go dispatcher.
+- **`PUT .../callback` answers 400 `host is not allowed`:** add the host to `ACTIONS_CALLBACK_ALLOWED_HOSTS` (exact or `*.suffix`; it is separate from `NOTIFY_ALLOWED_WEBHOOK_HOSTS`). A URL changed to a host that is no longer allowed dies as "no longer allowed".
+- **Attempts keep failing:** the log shows `delivery failed; will retry` with `channel=callback` and the status (for example `callback answered status 503`) or the network error; the URL is never logged. 408, 429, 5xx and network errors are retried for 12 attempts (about 5 hours); any other answer, including a redirect, kills the callback at once. `blocked address` means the host resolves to a private address.
+- **Dead callbacks:** `callbacks_dead_total` on `/metrics` and the log line `callback dead-lettered` (`tenant_id`, `callback_id`, `attempts`). The console does not list tenant jobs. Requeue one after fixing the cause:
+  `UPDATE delivery_jobs SET status = 'pending', attempts = 0, next_attempt_at = NOW(), last_error = '' WHERE channel = 'callback' AND status = 'dead' AND event_id = '<callback id>';`
+- **The app rejects the signature:** it must hash `<X-AgentPulse-Timestamp>.<raw body bytes>` with the shared secret (test vector in `pkg/callbacks/README.md`) and compare with `X-AgentPulse-Signature` in constant time; each retry has a new timestamp and signature but the same body.
+
+### Action links say "This link isn't valid" (tenant apps, milestone 40b-3)
+- **Every link:** `ACTIONS_SIGNING_SECRET` is unset on this instance, or was rotated after the links were sent (rotating voids every open link), or two instances have different secrets.
+- **One link:** the notification was purged (`EVENT_RETENTION` under 7 days), the link was altered or truncated by a mail client, or it belongs to another person. "This link has expired" is a separate page: links last 7 days from the notification.
+- **"This can't be done right now" (503):** `ACTIONS_CALLBACK_SECRET` is unset, or the tenant has no callback URL (`PUT /v1/tenants/{tenantId}/callback`). The link is not used up; it works once that is fixed.
+- **"Something went wrong" (500):** a store failure; the link is not used up. The log line `action request failed` has the error text, never the token.
+- **The proxy answers 401 or 403:** it must let `/v1/actions/` through without an API key. Do not log the request path there: it holds the token.
+
 ### Webhooks return 401
 Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitHub webhook settings. Logs show `rejected webhook with invalid signature`.
 
@@ -122,6 +137,17 @@ Open the event: its decision reason names the override ("never notify override f
 
 ### Digests are empty, or something was held that should not be
 A digest covers events whose outcome is `digest` or `delayed` since the last one. If it is empty, nothing was held: check Activity for outcomes. If something was held that should not be, open it and press "Explain in words": it names the rule, any override and whether Attention Intelligence took part. To stop Attention refining a rule, edit the rule and turn off "Let Attention refine this"; to stop it everywhere set `ATTENTION_CLASSIFY=false`. A digest is only delivered when `NOTIFY_DIGEST_CHANNELS` names a configured channel; otherwise it is stored and visible under Digests. Digests are made every `ATTENTION_DIGEST_EVERY` after start (`24h` is typical) or by an admin on request.
+
+### An app user was not emailed (`POST /v1/notify`)
+Read the `decisionStatus` and reason of the event first (the 202 answer carries the status; the reason is stored with the event). Then, in this order:
+- `sent` with "in-app only: no email provider is configured": configure SMTP or Novu (see deployment.md). Nothing was queued.
+- `sent` with "in-app only: no email address on file", or a critical event that reached nobody: the person has no contact. `PUT /v1/tenants/{tenantId}/users/{userId}/contact` with their email. A tenant event is never sent to the workspace's channels instead.
+- `digest` (or `held`): a mute in the person's preferences (a mute holds even an event sent with `bypassDigest`; only a critical event overrides it), a background rule or a digest-only `channels` list, or the request or rule allowed only Slack or webhook, which are not delivered to app users yet. `GET /v1/tenants/{tenantId}/users/{userId}/preferences` and `GET /v1/rules?tenantId=` show the settings.
+- `budget_exceeded`: the person used their hour's interruptions (`ATTENTION_BUDGET_PER_HOUR`, counted per person). In-app is unaffected.
+- `delayed`: the person is in quiet hours; the email job is due when the window ends.
+- `queued` but nothing arrived: no Go dispatcher is running (`DISPATCHER_ENABLED=false` everywhere), or the job is dead. `GET /api/deliveries` does not list tenant jobs; look in `delivery_jobs` where `tenant_id <> 'default'` (`status`, `last_error`, addresses are masked as `<email>`). "recipient has no email contact" means the contact was removed after queueing.
+- Taskify reports 503 for a critical event: the inline email failed (the log says `tenant notify failed` with the masked reason). Nothing was stored; Taskify's retry sends it again once the mail server answers.
+- Logs and spans never carry a tenant id, user id, title, body or address; use the `event_id` (the answer's `id`).
 
 ## Deploying
 

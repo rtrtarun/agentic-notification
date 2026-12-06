@@ -146,3 +146,35 @@ func TestRefusePrivateAddressesRejectsHostnames(t *testing.T) {
 		t.Fatalf("public address must pass: %v", err)
 	}
 }
+
+// TestNewWebhookProviderKeepsItsGuardsAfterTheGuardedClientRefactor pins the behaviour the
+// webhook provider had before its client moved into NewGuardedClient.
+func TestNewWebhookProviderKeepsItsGuardsAfterTheGuardedClientRefactor(t *testing.T) {
+	var hits atomic.Int32
+	dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer dest.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dest.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	// Blocking on: the loopback target is refused at connect time, redirect or not.
+	err := NewWebhookProvider(true).Send(context.Background(), webhookRequest([]string{redirector.URL}, []string{dest.URL}))
+	if !errors.Is(err, ErrBlockedAddress) {
+		t.Fatalf("expected ErrBlockedAddress, got %v", err)
+	}
+	// Blocking off: the redirect answer is an error and is not followed.
+	if err := NewWebhookProvider(false).Send(context.Background(), webhookRequest([]string{redirector.URL}, nil)); err == nil {
+		t.Fatal("a redirect response is not a success")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("the redirect target was reached %d times", hits.Load())
+	}
+	c := NewWebhookProvider(true).client
+	if c.Timeout != WebhookTimeout {
+		t.Fatalf("timeout = %v, want %v", c.Timeout, WebhookTimeout)
+	}
+	if tr, ok := c.Transport.(*http.Transport); !ok || tr.Proxy != nil {
+		t.Fatal("the webhook client must not use a proxy")
+	}
+}

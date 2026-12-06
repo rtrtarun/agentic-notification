@@ -47,6 +47,9 @@ type Event struct {
 	Body  string `json:"-"`
 	// InApp marks an event that is shown in the recipient's in-app feed.
 	InApp bool `json:"-"`
+	// RequestedChannels are the channels the app asked for on a tenant event (empty means all). They
+	// only narrow where a non-critical event goes and are not stored.
+	RequestedChannels []string `json:"-"`
 }
 
 // DefaultTenant is the tenant id of the workspace's own events. An empty Event.TenantID means it.

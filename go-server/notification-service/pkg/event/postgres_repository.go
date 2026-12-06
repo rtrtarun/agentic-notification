@@ -61,8 +61,8 @@ func (r *PostgresRepository) Save(ctx context.Context, evt Event) error {
 			decision_model_version, decision_confidence, decision_matched_rule,
 			payload, dedup_key, thread_id, merged_into, attention_state,
 			trace_id, parent_event_id, agent_name,
-			tenant_id, recipient_id, idempotency_key, in_app, title, body
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+			tenant_id, recipient_id, idempotency_key, in_app, title, body, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, COALESCE($25, NOW()))
 		ON CONFLICT (id) DO NOTHING`,
 		evt.ID,
 		evt.Source,
@@ -88,6 +88,7 @@ func (r *PostgresRepository) Save(ctx context.Context, evt Event) error {
 		evt.InApp,
 		evt.Title,
 		evt.Body,
+		createdAtArg(evt.CreatedAt),
 	)
 	return err
 }
@@ -262,4 +263,34 @@ func (r *PostgresRepository) DeleteOlderThan(ctx context.Context, cutoff time.Ti
 
 func nullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
+}
+
+// TenantDecision implements TenantDecisionReader. The tenant is part of the WHERE clause.
+func (r *PostgresRepository) TenantDecision(ctx context.Context, tenantID, id string) (TenantDecision, bool, error) {
+	rows, err := r.queryer.QueryContext(ctx,
+		`SELECT attention_class, COALESCE(decision_status, '') FROM events WHERE id = $1 AND tenant_id = $2`, id, tenantID)
+	if err != nil {
+		return TenantDecision{}, false, fmt.Errorf("read tenant event decision: %w", err)
+	}
+	defer rows.Close()
+	var d TenantDecision
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return TenantDecision{}, false, fmt.Errorf("read tenant event decision: %w", err)
+		}
+		return TenantDecision{}, false, nil
+	}
+	if err := rows.Scan(&d.AttentionClass, &d.Status); err != nil {
+		return TenantDecision{}, false, fmt.Errorf("scan tenant event decision: %w", err)
+	}
+	return d, true, nil
+}
+
+// createdAtArg is the created_at to write: the given time truncated to microseconds (see
+// storedTime), or NULL so the database stamps the row with NOW() when none was given.
+func createdAtArg(t time.Time) sql.NullTime {
+	if t.IsZero() {
+		return sql.NullTime{}
+	}
+	return sql.NullTime{Time: storedTime(t), Valid: true}
 }

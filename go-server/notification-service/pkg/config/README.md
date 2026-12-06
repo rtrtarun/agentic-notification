@@ -1,3 +1,7 @@
 # config
 
 `LoadConfig` reads and validates environment variables (see the service README for the full table). Defaults fail closed: no API key means no access, CORS is closed, webhooks must be signed. `WebhookHostAllowList` combines the configured allow-list with the hosts of operator-configured webhook URLs.
+
+**Tenant callbacks (40b-2):** `ACTIONS_CALLBACK_ALLOWED_HOSTS` (list, empty refuses every URL), `ACTIONS_CALLBACK_ALLOW_INSECURE` (bool; tests only, never in production: it allows http and disables the private-address block, and `LoadConfig` has no production flag to refuse it, so only a startup warning guards it), `ACTIONS_CALLBACK_SECRET` (at least 32 bytes, otherwise `LoadConfig` fails without repeating the value).
+
+**Action links (40b-3):** `ACTIONS_PUBLIC_BASE_URL` (https, or http for `localhost` or `127.0.0.1`; no query, fragment or user info; a path prefix is allowed; kept without a trailing slash) and `ACTIONS_SIGNING_SECRET` (at least 32 bytes; required with the base URL; must differ from `ACTIONS_CALLBACK_SECRET`). Errors name the setting and never repeat a value.

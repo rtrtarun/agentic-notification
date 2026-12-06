@@ -155,11 +155,24 @@ type Config struct {
 	CORSAllowedOrigins  []string
 	AllowedWebhookHosts []string
 	AllowedEmailDomains []string
-	EventRetention      time.Duration
-	DBMaxOpenConns      int
-	DBMaxIdleConns      int
-	DBConnMaxLifetime   time.Duration
-	LogLevel            slog.Level
+	// ActionsCallbackAllowedHosts lists the hosts a tenant callback URL may use (exact or "*.suffix"; empty
+	// refuses every URL). ActionsCallbackAllowInsecure also allows http and private addresses, for local
+	// development. ActionsCallbackSecret signs callbacks (at least 32 bytes, never logged); unset means
+	// no callback is sent.
+	ActionsCallbackAllowedHosts  []string
+	ActionsCallbackAllowInsecure bool
+	ActionsCallbackSecret        string
+	// ActionsPublicBaseURL is where action links point (https, or http for localhost; no query,
+	// fragment or user info; a path prefix is allowed), without a trailing slash. Unset means no
+	// links. ActionsSigningSecret signs the tokens in them (at least 32 bytes, required with the
+	// base URL, never logged, different from ActionsCallbackSecret).
+	ActionsPublicBaseURL string
+	ActionsSigningSecret string
+	EventRetention       time.Duration
+	DBMaxOpenConns       int
+	DBMaxIdleConns       int
+	DBConnMaxLifetime    time.Duration
+	LogLevel             slog.Level
 }
 
 // LoadConfig reads configuration from the environment and validates it.
@@ -374,9 +387,69 @@ func LoadConfig() (*Config, error) {
 	cfg.CORSAllowedOrigins = envList("CORS_ALLOWED_ORIGINS", "")
 	cfg.AllowedWebhookHosts = envList("NOTIFY_ALLOWED_WEBHOOK_HOSTS", defaultWebhookHostList)
 	cfg.AllowedEmailDomains = envList("NOTIFY_ALLOWED_EMAIL_DOMAINS", "")
+	cfg.ActionsCallbackAllowedHosts = envList("ACTIONS_CALLBACK_ALLOWED_HOSTS", "")
+	if cfg.ActionsCallbackAllowInsecure, err = envBool("ACTIONS_CALLBACK_ALLOW_INSECURE"); err != nil {
+		return nil, err
+	}
+	cfg.ActionsCallbackSecret = os.Getenv("ACTIONS_CALLBACK_SECRET")
+	if n := len(cfg.ActionsCallbackSecret); n > 0 && n < MinActionsCallbackSecretLen {
+		// Never repeat the value: report only that it is too short.
+		return nil, fmt.Errorf("ACTIONS_CALLBACK_SECRET must be at least %d bytes", MinActionsCallbackSecretLen)
+	}
+	if err := loadActionLinks(&cfg); err != nil {
+		return nil, err
+	}
 
 	return &cfg, nil
 }
+
+// MinActionsSigningSecretLen is the shortest ACTIONS_SIGNING_SECRET accepted, in bytes.
+const MinActionsSigningSecretLen = 32
+
+// loadActionLinks reads and checks the action link settings (milestone 40b-3). Errors name the
+// setting and never repeat a value.
+func loadActionLinks(cfg *Config) error {
+	cfg.ActionsSigningSecret = os.Getenv("ACTIONS_SIGNING_SECRET")
+	raw := strings.TrimSpace(os.Getenv("ACTIONS_PUBLIC_BASE_URL"))
+	if n := len(cfg.ActionsSigningSecret); n > 0 && n < MinActionsSigningSecretLen {
+		return fmt.Errorf("ACTIONS_SIGNING_SECRET must be at least %d bytes", MinActionsSigningSecretLen)
+	}
+	if cfg.ActionsSigningSecret != "" && cfg.ActionsSigningSecret == cfg.ActionsCallbackSecret {
+		return errors.New("ACTIONS_SIGNING_SECRET must differ from ACTIONS_CALLBACK_SECRET")
+	}
+	if raw == "" {
+		return nil
+	}
+	if cfg.ActionsSigningSecret == "" {
+		return errors.New("ACTIONS_SIGNING_SECRET is required when ACTIONS_PUBLIC_BASE_URL is set")
+	}
+	base, err := validActionsBaseURL(raw)
+	if err != nil {
+		return err
+	}
+	cfg.ActionsPublicBaseURL = base
+	return nil
+}
+
+// validActionsBaseURL checks the public base URL of action links and returns it without a
+// trailing slash. The error never repeats the value.
+func validActionsBaseURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "", errors.New("ACTIONS_PUBLIC_BASE_URL must be an absolute url")
+	}
+	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
+		return "", errors.New("ACTIONS_PUBLIC_BASE_URL must use https (http only for localhost or 127.0.0.1)")
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") {
+		return "", errors.New("ACTIONS_PUBLIC_BASE_URL must not contain user info, a query or a fragment")
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+// MinActionsCallbackSecretLen is the shortest ACTIONS_CALLBACK_SECRET accepted, in bytes.
+const MinActionsCallbackSecretLen = 32
 
 // DefaultEmailRecipients returns DEFAULT_NOTIFY_EMAIL as a trimmed list.
 func (c *Config) DefaultEmailRecipients() []string {

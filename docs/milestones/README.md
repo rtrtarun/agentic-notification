@@ -4,7 +4,8 @@ Records for the **current milestone** only. Finished milestones, 1 to 38, with t
 
 | Milestone | State |
 |---|---|
-| [40](milestone-40.md) Tenant notification API (Taskify) | Plan approved 2026-11-23 ([plan](tenant-api-plan.md)). Slice 40a: phases 40a-1 (foundation), 40a-2 (tenant rules) and 40a-3 (isolation) built, awaiting review |
+| [40](milestone-40.md) Tenant notification API (Taskify) | Plan approved 2026-11-23 ([plan](tenant-api-plan.md)); plans for the remaining phases approved 2026-12-05. 40a-1 to 40a-3 merged; 40a-4a to 40a-4c, 40a-5, 40b-1 and 40b-2 built, awaiting review; the rest not started |
+| 41 to 50 (old 40 to 49, renumbered) | Plans approved 2026-12-05, not started: [41 delivery channels](milestone-41-plan.md), [42 metrics](milestone-42-plan.md), [43 inbox and read path](milestone-43-plan.md), [44 SDKs](milestone-44-plan.md), [45 security](milestone-45-plan.md), [46 resilience](milestone-46-plan.md), [47 identity and console](milestone-47-plan.md), [48 queue and scale](milestone-48-plan.md), [49 production readiness](milestone-49-plan.md), [50 hosted product](milestone-50-plan.md) |
 | [39](milestone-39.md) Observability and MCP | Plan approved 2026-11-21 ([plan](milestone-39-plan.md)). 39a Java agent events and traces and 39b Java MCP: merged (PR #20, PR #21). 39c OpenTelemetry span export: merged (PR #24). 39d real-client verification: done, awaiting the final milestone review |
 
 Each record holds goals, decisions, database and API changes, folders, risks, tests, acceptance and a review checklist. When a milestone is finished and merged, `git mv` its record and plan to `../archived/milestones/`, fix the links, and update [../archived/README.md](../archived/README.md).

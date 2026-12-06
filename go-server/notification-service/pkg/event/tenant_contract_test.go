@@ -81,6 +81,21 @@ func tenantContract(t *testing.T, r queueRepo) {
 			t.Fatalf("a second save under a tenant's id leaked into the console: %q", idsOf(got))
 		}
 	})
+	t.Run("TenantDecision answers only for the owning tenant", func(t *testing.T) {
+		reader, ok := r.(TenantDecisionReader)
+		if !ok {
+			t.Fatal("repository does not implement TenantDecisionReader")
+		}
+		got, found, err := reader.TenantDecision(ctx, "acme", "tc-theirs-delayed")
+		if err != nil || !found || got.AttentionClass != AttentionStandard || got.Status != DecisionDelayed {
+			t.Fatalf("TenantDecision = %+v, %v, %v", got, found, err)
+		}
+		for _, c := range [][2]string{{"other", "tc-theirs"}, {"default", "tc-theirs"}, {"acme", "tc-mine"}, {"acme", "tc-missing"}} {
+			if _, found, err := reader.TenantDecision(ctx, c[0], c[1]); err != nil || found {
+				t.Fatalf("TenantDecision(%s, %s) = %v, %v; want not found", c[0], c[1], found, err)
+			}
+		}
+	})
 }
 
 func TestMemoryTenantContract(t *testing.T) { tenantContract(t, NewInMemoryRepository()) }

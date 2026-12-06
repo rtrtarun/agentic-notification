@@ -28,6 +28,7 @@ import com.agentpulse.notification.infrastructure.InMemoryEventRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
@@ -65,6 +66,7 @@ class ContractTest {
     private static final Path RULES = Path.of("../../go-server/notification-service/config/rules.yaml");
     private static final String KEY = "contract-key";
     private static final String SECRET = "contract-secret";
+    private static final String GO_ONLY_REASON = "Go only until a Java parity milestone";
 
     @TestFactory
     Stream<DynamicTest> contractFiles() throws Exception {
@@ -79,6 +81,10 @@ class ContractTest {
 
     private void run(Path file) throws Exception {
         JsonNode contract = JSON.readTree(Files.readString(file));
+        // A file marked "goOnly": true pins behaviour only the Go service has. It is reported as skipped, with this reason.
+        if (contract.path("goOnly").asBoolean(false)) {
+            Assumptions.abort(GO_ONLY_REASON);
+        }
         String external = System.getenv("CONTRACT_BASE_URL");
         HttpServer server = null;
         String base;

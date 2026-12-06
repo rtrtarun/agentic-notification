@@ -162,10 +162,10 @@ curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
 
 ---
 
-## 7. Live environment facts *(live, checked 2026-12-03)*
+## 7. Live environment facts *(live, checked 2026-12-06)*
 
 - **Repo:** `github.com/rtrtarun/agentic-notification`, default branch `master`. Released version `0.40.0` (`VERSION`).
-- **Roadmap position:** milestones 1–39 done. Milestone 40 (tenant API for app integrations such as Taskify): 40a-1, 40a-2, 40a-3 and 40a-4a merged; **40a-4b (tenant rows in the shared stores, Go dispatcher sends tenant email) is next**, then 40a-4c (`POST /v1/notify`). Plans for 40a-4 to 40d-2 and for milestones 41 to 50 are approved (`docs/milestones/`). 40b–40d not started.
+- **Roadmap position:** milestones 1–39 done. Milestone 40 (tenant API for app integrations such as Taskify): 40a-1, 40a-2, 40a-3 merged; 40a-4a, 40a-4b, 40a-4c (`POST /v1/notify`), 40a-5 (contract files 19 to 23, roadmap renumbered, `docs/app-integration.md`), 40b-1 (`POST /v1/feedback`) and 40b-2 (tenant callback API) are built and awaiting review. The roadmap is renumbered: the old milestones 40–49 are now 41–50. Tenant email needs an email provider and a Go dispatcher (`DISPATCHER_ENABLED=true`); layer 2 for tenant events is the heuristic only. Plans for the rest of 40 and for milestones 41 to 50 are approved (`docs/milestones/`). 40b-3 onward not started. Java parity for `/v1` is not scheduled; contract files marked `goOnly` are skipped by Java.
 - **Go:** module `go 1.21`, toolchain pinned `go1.26.11` (security fix GO-2026-6859). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
 - **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `python-sdk`; PostgreSQL 16 and Redis 7 service containers; Node 20; Java 17. Coverage gate 80%.
 - **Publishing:** console on GitHub Pages (`pages.yml`, demo mode); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).

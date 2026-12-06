@@ -50,13 +50,23 @@ func (r *statusRecorder) status() int {
 // knownRoutes is the closed set of metric labels; anything else is "other" so
 // scanners probing random paths cannot create unbounded label cardinality.
 var knownRoutes = map[string]bool{
-	"/notify": true, "/health": true, "/healthz": true, "/v1/tenants": true, "/v1/rules": true, "/metrics": true, "/webhooks/github": true, "/feedback": true, "/events": true,
+	"/notify": true, "/health": true, "/healthz": true, "/v1/tenants": true, "/v1/rules": true, "/v1/notify": true, v1FeedbackPath: true, "/metrics": true, "/webhooks/github": true, "/feedback": true, "/events": true,
 	inboxPrefix:      true,
 	"/api/analytics": true, "/api/activity": true, "/api/rules": true, "/api/policies": true,
 	"/api/channels": true, "/api/deliveries": true, "/api/auth": true, "/api/users": true, "/api/audit": true, "/api/overrides": true, "/api/digests": true, "/api/explain": true, "/api/attention": true, "/api/learning": true, "/api/events": true, "/api/mcp": true, "/api/traces": true, "/api/me": true, "/api/integrations": true, "/api/preferences": true, "/api/stream": true,
 }
 
+// v1ActionsPrefix is the route of the action links, and actionsRouteLabel the only name it has in
+// metrics, spans and logs: the real path holds the token, which is a secret.
+const (
+	v1ActionsPrefix   = "/v1/actions/"
+	actionsRouteLabel = "/v1/actions/{token}"
+)
+
 func routeLabel(path string) string {
+	if strings.HasPrefix(path, v1ActionsPrefix) {
+		return actionsRouteLabel
+	}
 	// Ids in the path would otherwise make one label per notification.
 	if path == inboxPrefix || strings.HasPrefix(path, inboxPrefix+"/") {
 		return inboxPrefix

@@ -377,6 +377,7 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do. **[docs/RE
 | See where it is deployed, the secrets and the releases | [Deployment](docs/deployment.md#where-we-have-deployed), [Releases and images](docs/deployment.md#releases-and-images) |
 | Work on the console | [Frontend](docs/frontend.md) |
 | Work on the Java service | [Java service](docs/java-service.md), [HTTP contract](docs/contract/README.md) |
+| Integrate an app (tenant API: contacts, rules, notify, feedback, callbacks) | [App integration guide](docs/app-integration.md), [HTTP contract](docs/contract/README.md) |
 | Build an AI agent integration | [Python SDK](sdk/python/README.md), [API endpoints](docs/architecture.md#19--key-api-endpoints), [MCP client set-up](docs/deployment.md), [Milestone 31](docs/archived/milestones/milestone-31.md) |
 | Contribute code | [CONTRIBUTING](CONTRIBUTING.md), [Coding standards](docs/rules/coding-standards.md) |
 
@@ -386,16 +387,17 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do. **[docs/RE
 
 **Next** (details in [roadmap.md](docs/roadmap.md)):
 
+0. **Milestone 40, the tenant API for app integrations such as Taskify** ([record](docs/milestones/milestone-40.md)): 40a is built and waiting for its slice review; 40b to 40d are planned. App developers start at [docs/app-integration.md](docs/app-integration.md).
 1. **Milestone 39 review**: all four slices are built (39d checked Claude Code, the MCP Inspector and Jaeger against both services); the milestone awaits its final review.
-2. **Finish Java parity** (milestones 40 to 42): SMS, Novu and the channels API; metrics; the inbox, event retention and SQL read paths for everything that reads the newest 1000 events (F10).
-3. **SDKs** (milestone 43): TypeScript and Go first, hand-written, held to a shared test contract.
-4. **Security and resilience** (milestones 44 and 45): ingestion rate limits, the critical double send (F2), a trusted proxy, sessions on one site, Java SSRF at connect time, secrets; then the audit gaps.
-5. **Identity, console and scale** (milestones 46 and 47): email verification, password reset and single sign-on in Java; per-person delivery; console screens for the newer features; NATS if polling stops being enough.
-6. **Production readiness** (milestone 48) and the **hosted product** (milestone 49: multi-tenancy, billing, event replay, an agent registry).
+2. **Finish Java parity** (milestones 41 to 43): SMS, Novu and the channels API; metrics; the inbox, event retention and SQL read paths for everything that reads the newest 1000 events (F10).
+3. **SDKs** (milestone 44): TypeScript and Go first, hand-written, held to a shared test contract.
+4. **Security and resilience** (milestones 45 and 46): ingestion rate limits, the critical double send (F2), a trusted proxy, sessions on one site, Java SSRF at connect time, secrets; then the audit gaps.
+5. **Identity, console and scale** (milestones 47 and 48): email verification, password reset and single sign-on in Java; per-person delivery; console screens for the newer features; NATS if polling stops being enough.
+6. **Production readiness** (milestone 49) and the **hosted product** (milestone 50: multi-tenancy, billing, event replay, an agent registry).
 
 **Known issues**
 
-- The Java service does not yet have SMS, Novu, the channels API, metrics, the inbox, event retention, single sign-on, CORS or a language model (milestones 40 to 46). Two services sharing one database must run one queue dispatcher, one digest schedule and one learning schedule. See [java-service.md](docs/java-service.md).
+- The Java service does not yet have SMS, Novu, the channels API, metrics, the inbox, event retention, single sign-on, CORS or a language model (milestones 41 to 47). Two services sharing one database must run one queue dispatcher, one digest schedule and one learning schedule. See [java-service.md](docs/java-service.md).
 - **Sign-up and one workspace:** an approved member sees every event (no tenants); that is why sign-up needs an admin's approval. There is no email verification or password reset yet.
 - **Sessions across sites:** the console on `github.io` and the service elsewhere need `AUTH_COOKIE_SAMESITE=none` (or one shared site); browsers that block third-party cookies still refuse it. Behind a proxy every person shares one address for the per-address sign-in and sign-up limits.
 - **No ingestion rate limiting**, and a critical event can be sent twice if the same delivery arrives twice at once; the full audit list is in [implementation-sync.md](docs/implementation-sync.md).

@@ -599,6 +599,32 @@ sequenceDiagram
     C-->>O: "Dismissed." with Undo (sends action undo)
 ```
 
+### 10.7 App notification (`POST /v1/notify`, milestone 40a-4c, Go only)
+
+An app backend (Taskify) sends one notification for one person. The guide for the people who call it is [app-integration.md](app-integration.md); the HTTP contract for it is `docs/contract/19` to `23`. It is decided by the same four-layer pipeline, with a tenant branch (`pipeline.handleTenant`) that never touches the console workspace's preferences, overrides, tuning, targets or digest.
+
+```mermaid
+flowchart TD
+    A[POST /v1/notify<br/>API key only] --> B{valid? tenant not default}
+    B -- no --> E400[400 names the field]
+    B -- yes --> C[keyed lock on the event id<br/>id = n- + SHA-256 tenant, key]
+    C --> D{event id already stored?}
+    D -- yes --> E200[200 duplicate<br/>stored class and status]
+    D -- no --> F[locked workspace critical rules,<br/>then the tenant's rules, else standard]
+    F --> G[dedup with tenant keys<br/>critical is tagged, never merged]
+    G --> H{critical?}
+    H -- yes --> I[read the person's email<br/>send inline to that one address<br/>in-app, status sent]
+    I -- send fails --> E503[forget dedup, store nothing<br/>503 Retry-After 5]
+    H -- no --> J[heuristic only, never a model<br/>mute, quiet hours, per-person budget,<br/>channels narrowed by the rule]
+    J --> K[queued or delayed email job,<br/>in-app only, or held: digest / budget_exceeded]
+    I --> L[save the event]
+    K --> L
+    L --> E202[202 id, attentionClass, decisionStatus]
+```
+
+Critical events skip every box between the rules and the save except the inline send: no classifier, preferences, budget, request or rule channels, async worker or workspace channels. A person with no address (or an instance with no email provider) gets in-app only. Everything that is not a bad request answers 503 with `Retry-After: 5`, which Taskify retries. Held events carry the tenant and recipient, so the workspace list and digest never show them.
+
+
 ---
 
 ## 11. The Data Contracts
@@ -778,7 +804,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Tracing | `traceparent` and span logs only; no collector export |
 | Event window | Digests, traces and learning read the newest 1000 events |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
-| Java service | Matches Go for the core, `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b, 17-file shared contract); SMS, Novu, metrics, inbox, retention, single sign-on and a language model to follow (milestones 40 to 46) |
+| Java service | Matches Go for the core, `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b, 18-file shared contract); SMS, Novu, metrics, inbox, retention, single sign-on and a language model to follow (milestones 41 to 47). The `/v1` tenant API (milestone 40) is Go only; its contract files 19 to 23 are marked `goOnly` and Java reports them as skipped |
 | NATS | In the intended stack only; not in Compose and not used |
 | At-least-once critical delivery | If an alert is delivered but saving fails, the redelivery notifies again. Deliberate: a duplicate beats a lost critical alert |
 
@@ -795,7 +821,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | **Queue and scale** | Move the worker and delivery from polling to NATS (or another queue) if polling stops being enough; share the circuit breaker across replicas |
 | **Observability** | An OpenTelemetry exporter for the spans already recorded |
 | **Product** | Event replay, an agent registry, multi-tenancy and billing for the hosted offering |
-| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with a 17-file shared contract (`docs/contract`, replayed by both services). Next: span export (39c), then channels, metrics, inbox and retention (milestones 40 to 42), extending the contract each time |
+| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Next: span export (39c), then channels, metrics, inbox and retention (milestones 41 to 43), extending the contract each time |
 | **Housekeeping** | Reconcile the two `k8s/` directories; raise packages below 80 percent coverage |
 
 ---
@@ -1051,7 +1077,12 @@ Auth: **key** means the API key or a signed-in session; **admin** means an admin
 |---|---|---|
 | `GET /health`, `GET /healthz` | none | Liveness and readiness (`/healthz` is the same answer, for app integrations that probe it) |
 | `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/contact` | API key only (`X-API-Key` or `Authorization: Bearer`; a session is refused) | Milestone 40a-1, Go only: how an app integration's person can be reached. PUT replaces the whole contact. Tenant `default` is refused on every `/v1/` route |
-| `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Not evaluated by any endpoint until 40a-3 |
+| `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Evaluated by `POST /v1/notify` (40a-4c) |
+| `POST /v1/notify` | API key only | Milestone 40a-4c, Go only: one notification for one person of an app tenant, through the attention pipeline (section 10.7). 202 `{id, duplicate:false, attentionClass, decisionStatus}`, 200 `duplicate:true` with the stored values, 400 names the field, 503 + `Retry-After: 5` for every other failure. Route label `/v1/notify` |
+| `PUT\|GET\|DELETE /v1/tenants/{tenantId}/callback` | API key only | Milestone 40b-2, Go only: where an app is called back (https, host on `ACTIONS_CALLBACK_ALLOWED_HOSTS`). `PUT` answers `{url, updatedAt}`; `GET` 404 `callback not set`; `DELETE` 204. Callbacks are signed and retried on the delivery queue (12 attempts, about 5 hours) |
+| `PUT|GET|DELETE /v1/tenants/{tenantId}/users/{userId}/preferences` | API key only | Milestone 40a-4a, Go only: one person's quiet hours and muted event types for an app tenant. PUT replaces the whole object (nothing set deletes it); GET 404 when none; DELETE 204. `/v1/notify` applies them to non-critical events only |
+| `GET\|POST /v1/actions/{token}` | **none** (the signed token is the authority) | Milestone 40b-3, Go only: the click flow of an action link. `GET` shows a confirmation page and changes nothing (200, 404, 410); `POST` with the page's csrf value acts once: one signed callback and one feedback signal in one transaction with the single-use mark (200 done or already done, 400, 403, 404, 410, 413, 503 callbacks not ready, 500). Answers are HTML. Route label, log path and span name are the template `/v1/actions/{token}`: the token is a secret in a URL path. Exempt from the API key and service-only checks, with no CORS |
+| `POST /v1/feedback` | API key only | Milestone 40b-1, Go only: one person's signal (`opened`, `acted`, `dismissed`, `snoozed` with `snoozeDuration`, `muted`) about a notification or task. 202 `{"status":"recorded"}`; 404 for another tenant's or person's notification; optional `idempotencyKey`. Stored in `feedback` with the tenant; never changes routing and never reaches the console or learning |
 | `GET /metrics` | key | Prometheus metrics |
 | `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event; 202 with the decision, 200 `duplicate` on redelivery |
 | `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata); same pipeline as a webhook |
@@ -1167,7 +1198,7 @@ Unit tests use in-memory fakes behind the same interfaces as production. Real-in
 | Docker, compose, Kubernetes, CI | **Done** | The Go and web CI jobs pass the steps that have run; see section 12.2 |
 | Per-person delivery | Not built | Personal digests are stored, not delivered |
 | NATS | Not used | Named in the intended stack only |
-| Java service | Parity through milestone 39b; the rest planned (milestones 40 to 46) | `java-service` job green on `master` (run 44879871735) |
+| Java service | Parity through milestone 39b; the rest planned (milestones 41 to 47); `/v1` not scheduled | `java-service` job green on `master` (run 44879871735) |
 | Event replay, agent registry | Not planned | Vision documents only |
 
 **One-line summary:** the four layers are built end to end and the critical invariant is tested at every layer; the remaining work is proving the parts that have only run against fakes, per-person delivery, and the console screens that are still API-only.

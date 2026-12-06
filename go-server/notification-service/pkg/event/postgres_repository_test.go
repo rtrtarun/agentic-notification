@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 )
 
 type fakeQueryer struct {
@@ -54,8 +55,11 @@ func TestPostgresRepositorySaveUsesExpectedColumns(t *testing.T) {
 	if len(queryer.queries) != 1 {
 		t.Fatalf("expected 1 query, got %d", len(queryer.queries))
 	}
-	if len(queryer.args[0]) != 24 {
-		t.Fatalf("expected 24 query args, got %d", len(queryer.args[0]))
+	if len(queryer.args[0]) != 25 {
+		t.Fatalf("expected 25 query args, got %d", len(queryer.args[0]))
+	}
+	if at, ok := queryer.args[0][24].(sql.NullTime); !ok || at.Valid {
+		t.Fatalf("an event with no time must leave created_at to the database, got %v", queryer.args[0][24])
 	}
 	if queryer.args[0][14] != AttentionStateDone {
 		t.Fatalf("an event decided at ingest must not be pending, got %v", queryer.args[0][14])
@@ -110,5 +114,34 @@ func TestPostgresRepositorySaveLeavesRecipientAndKeyNullWhenEmpty(t *testing.T) 
 		if ns, ok := queryer.args[0][i].(sql.NullString); !ok || ns.Valid {
 			t.Fatalf("arg %d must be NULL, got %v", i, queryer.args[0][i])
 		}
+	}
+}
+
+type failingQueryer struct{ fakeQueryer }
+
+func (f *failingQueryer) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	return nil, errors.New("boom")
+}
+
+func TestPostgresRecipientLookupsWrapQueryErrors(t *testing.T) {
+	r := NewPostgresRepository(&failingQueryer{})
+	if _, _, err := r.GetForRecipient(context.Background(), "acme", "u1", "x"); err == nil || err.Error() != "get event for recipient: boom" {
+		t.Errorf("GetForRecipient error = %v", err)
+	}
+	if _, _, err := r.LatestForTask(context.Background(), "acme", "u1", "T1"); err == nil || err.Error() != "latest event for task: boom" {
+		t.Errorf("LatestForTask error = %v", err)
+	}
+}
+
+func TestPostgresRepositorySaveWritesCreatedAtTruncatedToMicroseconds(t *testing.T) {
+	queryer := &fakeQueryer{}
+	at := time.Date(2026, 3, 2, 8, 0, 0, 999999600, time.FixedZone("x", 3600))
+	if err := NewPostgresRepository(queryer).Save(context.Background(), Event{ID: "evt-t", CreatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := queryer.args[0][24].(sql.NullTime)
+	want := time.Date(2026, 3, 2, 7, 0, 0, 999999000, time.UTC)
+	if !ok || !got.Valid || !got.Time.Equal(want) || got.Time.Location() != time.UTC {
+		t.Fatalf("created_at arg = %+v, want %v", queryer.args[0][24], want)
 	}
 }

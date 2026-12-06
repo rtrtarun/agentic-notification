@@ -19,6 +19,7 @@ var latencyBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5,
 // Registry counts requests and records latencies per route and status class.
 type Registry struct {
 	notifications atomic.Uint64
+	callbacksDead atomic.Uint64
 
 	mu     sync.Mutex
 	routes map[routeKey]*routeStats
@@ -73,6 +74,22 @@ func (r *Registry) NotificationAccepted() {
 	}
 }
 
+// CallbackDead counts one callback that was dead-lettered (milestone 40b-2). It has no labels:
+// a tenant or URL label would be unbounded and could leak.
+func (r *Registry) CallbackDead() {
+	if r != nil {
+		r.callbacksDead.Add(1)
+	}
+}
+
+// CallbacksDead returns the number of dead-lettered callbacks.
+func (r *Registry) CallbacksDead() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.callbacksDead.Load()
+}
+
 // Requests returns the total number of observed requests.
 func (r *Registry) Requests() uint64 {
 	if r == nil {
@@ -118,6 +135,10 @@ func (r *Registry) WritePrometheus(w io.Writer) {
 	fmt.Fprintln(w, "# HELP notifications_accepted_total Notifications accepted by /notify.")
 	fmt.Fprintln(w, "# TYPE notifications_accepted_total counter")
 	fmt.Fprintf(w, "notifications_accepted_total %d\n", r.notifications.Load())
+
+	fmt.Fprintln(w, "# HELP callbacks_dead_total Tenant callbacks that used every attempt or were refused for good.")
+	fmt.Fprintln(w, "# TYPE callbacks_dead_total counter")
+	fmt.Fprintf(w, "callbacks_dead_total %d\n", r.callbacksDead.Load())
 
 	fmt.Fprintln(w, "# HELP http_requests_total HTTP requests by route and status class.")
 	fmt.Fprintln(w, "# TYPE http_requests_total counter")

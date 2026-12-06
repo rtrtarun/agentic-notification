@@ -1,0 +1,217 @@
+{
+  "name": "the /v1 rules API: Taskify's three default rules created, repeated (same id) and listed in order; a name conflict is 409; every refusal is 400; a catch-all critical rule is refused; another tenant's rule is 404; deletes",
+  "goOnly": true,
+  "steps": [
+    {
+      "name": "creating a rule needs the key",
+      "request": { "method": "POST", "path": "/v1/rules", "body": { "tenantId": "tenant_dev", "name": "taskify:ws-1:critical-or-blocked", "attentionClass": "critical", "matchAny": [ { "payloadMatch": { "priority": "p1_critical", "workspaceId": "ws-1" } }, { "payloadMatch": { "blockedReason": "manual", "status": "blocked", "workspaceId": "ws-1" } }, { "eventTypes": [ "task.escalated" ], "payloadMatch": { "workspaceId": "ws-1" } } ], "channels": [ "slack", "email", "in_app" ], "bypassDigest": true } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "Taskify's default rule 1 is created",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "taskify:ws-1:critical-or-blocked", "attentionClass": "critical", "matchAny": [ { "payloadMatch": { "priority": "p1_critical", "workspaceId": "ws-1" } }, { "payloadMatch": { "blockedReason": "manual", "status": "blocked", "workspaceId": "ws-1" } }, { "eventTypes": [ "task.escalated" ], "payloadMatch": { "workspaceId": "ws-1" } } ], "channels": [ "slack", "email", "in_app" ], "bypassDigest": true } },
+      "expect": { "status": 201, "present": [ "id" ] },
+      "save": { "rule1": "id" }
+    },
+    {
+      "name": "Taskify's default rule 2 is created",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "taskify:ws-1:assignments-and-mentions", "matchAny": [ { "eventTypes": [ "task.assigned" ], "payloadMatch": { "workspaceId": "ws-1" } }, { "eventTypes": [ "task.comment_added" ], "payloadMatch": { "isMentioned": true, "workspaceId": "ws-1" } } ], "channels": [ "in_app", "email" ] } },
+      "expect": { "status": 201, "present": [ "id" ] },
+      "save": { "rule2": "id" }
+    },
+    {
+      "name": "Taskify's default rule 3 is created",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "taskify:ws-1:low-priority-digest", "matchAny": [ { "payloadMatch": { "priority": "p4_low", "workspaceId": "ws-1" } } ], "channels": [ "digest" ] } },
+      "expect": { "status": 201, "present": [ "id" ] },
+      "save": { "rule3": "id" }
+    },
+    {
+      "name": "rule 1 sent again is 201",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "taskify:ws-1:critical-or-blocked", "attentionClass": "critical", "matchAny": [ { "payloadMatch": { "priority": "p1_critical", "workspaceId": "ws-1" } }, { "payloadMatch": { "blockedReason": "manual", "status": "blocked", "workspaceId": "ws-1" } }, { "eventTypes": [ "task.escalated" ], "payloadMatch": { "workspaceId": "ws-1" } } ], "channels": [ "slack", "email", "in_app" ], "bypassDigest": true } },
+      "expect": { "status": 201, "present": [ "id" ] },
+      "save": { "again1": "id" }
+    },
+    {
+      "name": "rule 2 sent again is 201",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "taskify:ws-1:assignments-and-mentions", "matchAny": [ { "eventTypes": [ "task.assigned" ], "payloadMatch": { "workspaceId": "ws-1" } }, { "eventTypes": [ "task.comment_added" ], "payloadMatch": { "isMentioned": true, "workspaceId": "ws-1" } } ], "channels": [ "in_app", "email" ] } },
+      "expect": { "status": 201, "present": [ "id" ] },
+      "save": { "again2": "id" }
+    },
+    {
+      "name": "rule 3 sent again is 201",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "taskify:ws-1:low-priority-digest", "matchAny": [ { "payloadMatch": { "priority": "p4_low", "workspaceId": "ws-1" } } ], "channels": [ "digest" ] } },
+      "expect": { "status": 201, "present": [ "id" ] },
+      "save": { "again3": "id" }
+    },
+    {
+      "name": "the list holds exactly the three, in creation order",
+      "request": { "method": "GET", "path": "/v1/rules?tenantId=tenant_dev", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "rules": [ { "tenantId": "tenant_dev", "name": "taskify:ws-1:critical-or-blocked", "attentionClass": "critical", "channels": [ "slack", "email", "in_app" ] }, { "tenantId": "tenant_dev", "name": "taskify:ws-1:assignments-and-mentions", "channels": [ "in_app", "email" ] }, { "tenantId": "tenant_dev", "name": "taskify:ws-1:low-priority-digest", "channels": [ "digest" ] } ] } }
+    },
+    {
+      "name": "another tenant lists none, as [] and not null",
+      "request": { "method": "GET", "path": "/v1/rules?tenantId=tenant_other", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 200, "json": { "rules": [] } }
+    },
+    {
+      "name": "a rule of the same name with other content is a conflict",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "taskify:ws-1:low-priority-digest", "matchAny": [ { "payloadMatch": { "priority": "p4_low", "workspaceId": "ws-1" } } ], "channels": [ "digest" ], "bypassDigest": true } },
+      "expect": { "status": 409, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "default", "name": "r", "matchAny": [ { "eventTypes": [ "a" ] } ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "DEFAULT", "name": "r", "matchAny": [ { "eventTypes": [ "a" ] } ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "Default", "name": "r", "matchAny": [ { "eventTypes": [ "a" ] } ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing tenantId is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "name": "r", "matchAny": [ { "eventTypes": [ "a" ] } ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing name is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_x", "matchAny": [ { "eventTypes": [ "a" ] } ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing matchAny is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_x", "name": "r" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a catch-all critical rule is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_x", "name": "r", "attentionClass": "critical", "matchAny": [ {} ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a critical rule with an event type of wildcards only is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_x", "name": "r", "attentionClass": "critical", "matchAny": [ { "eventTypes": [ "*" ] } ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a misspelt attentionClass is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_x", "name": "r", "attentionClas": "critical", "matchAny": [ { "eventTypes": [ "a" ] } ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a misspelt eventTypes is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_x", "name": "r", "matchAny": [ { "eventType": [ "a" ] } ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown key is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_x", "name": "r", "matchAny": [ { "eventTypes": [ "a" ] } ], "adaptive": true } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "matchAny of the wrong type is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_x", "name": "r", "matchAny": "x" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "not JSON is 400",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "rawBody": "not json" },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "none of the refused rules was stored",
+      "request": { "method": "GET", "path": "/v1/rules?tenantId=tenant_x", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "rules": [] } }
+    },
+    {
+      "name": "listing without a tenantId is 400",
+      "request": { "method": "GET", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "listing tenant default is 400",
+      "request": { "method": "GET", "path": "/v1/rules?tenantId=default", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "listing tenant Default is 400",
+      "request": { "method": "GET", "path": "/v1/rules?tenantId=Default", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "listing tenant DEFAULT is 400",
+      "request": { "method": "GET", "path": "/v1/rules?tenantId=DEFAULT", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "deleting without a tenantId is 400",
+      "request": { "method": "DELETE", "path": "/v1/rules/{{rule3}}", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "deleting for tenant default is 400",
+      "request": { "method": "DELETE", "path": "/v1/rules/{{rule3}}?tenantId=default", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "another tenant's rule is 404 on delete",
+      "request": { "method": "DELETE", "path": "/v1/rules/{{rule3}}?tenantId=tenant_other", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown id is 404, the same answer",
+      "request": { "method": "DELETE", "path": "/v1/rules/tr-nope?tenantId=tenant_other", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "present": [ "error" ] }
+    },
+    {
+      "name": "PUT /v1/rules is 405",
+      "request": { "method": "PUT", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 405, "json": { "error": "method not allowed" } }
+    },
+    {
+      "name": "GET /v1/rules/{id} is 405",
+      "request": { "method": "GET", "path": "/v1/rules/{{rule3}}", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 405, "json": { "error": "method not allowed" } }
+    },
+    {
+      "name": "a path with two segments is 404",
+      "request": { "method": "DELETE", "path": "/v1/rules/a/b", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "deleting rule 1 by the id of the repeated POST is 204 (so the id never changed)",
+      "request": { "method": "DELETE", "path": "/v1/rules/{{again1}}?tenantId=tenant_dev", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "deleting it again by the first id is 404",
+      "request": { "method": "DELETE", "path": "/v1/rules/{{rule1}}?tenantId=tenant_dev", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "present": [ "error" ] }
+    },
+    {
+      "name": "the list now holds rules 2 and 3",
+      "request": { "method": "GET", "path": "/v1/rules?tenantId=tenant_dev", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "rules": [ { "tenantId": "tenant_dev", "name": "taskify:ws-1:assignments-and-mentions", "channels": [ "in_app", "email" ] }, { "tenantId": "tenant_dev", "name": "taskify:ws-1:low-priority-digest", "channels": [ "digest" ] } ] } }
+    },
+    {
+      "name": "rule 3 is deleted",
+      "request": { "method": "DELETE", "path": "/v1/rules/{{rule3}}?tenantId=tenant_dev", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "rule 2 is deleted",
+      "request": { "method": "DELETE", "path": "/v1/rules/{{rule2}}?tenantId=tenant_dev", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "the list is empty again",
+      "request": { "method": "GET", "path": "/v1/rules?tenantId=tenant_dev", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "rules": [] } }
+    }
+  ]
+}

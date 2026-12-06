@@ -206,6 +206,11 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | Channels | `SLACK_WEBHOOK_URL` | Your Slack incoming webhook |
 | | `NOTIFY_ALLOWED_WEBHOOK_HOSTS` | `hooks.slack.com,webhook.office.com` (the SSRF allow-list) |
 | | `NOTIFY_STANDARD_CHANNELS`, `NOTIFY_DIGEST_CHANNELS` | For example `slack,email` |
+| Tenant callbacks (milestone 40b-2, Go only) | `ACTIONS_CALLBACK_ALLOWED_HOSTS` | Hosts an app's callback URL may use, exact or `*.suffix`, for example `taskify.example.com`. Empty (the default) refuses every URL. Separate from `NOTIFY_ALLOWED_WEBHOOK_HOSTS` |
+| | `ACTIONS_CALLBACK_SECRET` | At least 32 bytes, shared with the app, used to sign callbacks (`X-AgentPulse-Signature`). A secret: never logged. Unset means no callback is sent. Needs the Go dispatcher on (`DISPATCHER_ENABLED` not `false`) |
+| | `ACTIONS_CALLBACK_ALLOW_INSECURE` | Tests only; never in production. It allows http and turns off the private-address block, so a callback URL could reach internal hosts (SSRF). Only a warning is logged at start. Leave unset |
+| Action links (milestone 40b-3, Go only) | `ACTIONS_PUBLIC_BASE_URL` | Where action links point, for example `https://attention.example.com` (https; http only for `localhost` or `127.0.0.1`; no query, fragment or user info; a path prefix is allowed). Unset means messages carry no action links. Nothing uses it until 40b-4. If a proxy strips a path prefix, set the prefix here: the confirmation form posts back to the URL it was served from. The proxy must let `/v1/actions/` through **without an API key** (the person who clicks has none) and should keep the path out of its own logs (it holds the token). Keep `EVENT_RETENTION` at 7 days or more |
+| | `ACTIONS_SIGNING_SECRET` | At least 32 bytes, required when `ACTIONS_PUBLIC_BASE_URL` is set, different from `ACTIONS_CALLBACK_SECRET` (start fails otherwise). Signs the tokens in links. A secret: never logged. **Rotating it voids every open link.** Without it `/v1/actions/{token}` answers 404 to every link |
 | Attention budget (milestone 29) | `ATTENTION_BUDGET_PER_HOUR` | Standard interruptions per rolling hour (default `10`, `0` off); shared across replicas through `REDIS_URL` |
 | | `ATTENTION_ASYNC`, `ATTENTION_WORKER_INTERVAL` | Defer the attention step to a background worker (default off); poll interval (default `2s`) |
 | Email (milestone 32) | `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID` | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email |
@@ -216,6 +221,15 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `OTEL_EXPORT_BATCH`, `OTEL_EXPORT_BUFFER` | Spans per request (default `100`, at most `1000`) and spans waiting (default `2048`); when the buffer is full new spans are dropped, never waited for |
 
 The budget, the worker, agent traces and the Novu provider are implemented. Their PostgreSQL, Redis and real-service parts have only run in CI or against local fakes; try Novu with one test recipient before relying on it. 
+
+### App notifications (`POST /v1/notify`, milestone 40a-4c)
+- App developers: the integration guide is [app-integration.md](app-integration.md).
+- The endpoint is Go only and needs the API key (`X-API-Key` or `Authorization: Bearer`). Java needs no change and does not serve it. Run one implementation per database (the dispatcher landmine in `agents.md` section 4).
+- **Email to app users needs two things.** An email provider (SMTP with `SMTP_HOST` and `SMTP_SENDER`, or Novu with `NOVU_API_KEY`); without one, nothing is queued or sent and every app user is told "in-app only" in the decision reason. And, for any email that is not critical, a Go dispatcher with `DISPATCHER_ENABLED=true` (the default) on at least one replica: a standard event is queued and the dispatcher sends it, to the address the person has at that moment, read from their contact. A **critical** event is emailed inline in the request and does not need the dispatcher.
+- A person with no contact gets in-app only (critical included): a tenant event is never sent to the workspace's Slack, Teams, SMS or default email recipients.
+- Quiet hours are decided once, when the event arrives: the email job waits in `delivery_jobs.next_attempt_at` until the window ends and its status stays `delayed`. The budget is not checked again at that time.
+- Layer 2 for app events is the built-in heuristic only, whatever `ATTENTION_PROVIDER` says, until there is a per-tenant opt-in for a model.
+- `POST /v1/notify` answers 503 with `Retry-After: 5` for every failure that is not a bad request; Taskify retries it. A critical event whose inline email failed is stored nowhere, so the retry delivers it.
 
 ### Seeing traces locally (slice 39d)
 The optional `observability` profile adds Jaeger 2.11.0 (OTLP over HTTP on 4318, the UI on http://localhost:16686, traces kept in memory). Both services read `OTEL_EXPORTER_OTLP_ENDPOINT` from your shell and leave export off when it is empty:

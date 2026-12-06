@@ -1,0 +1,242 @@
+{
+  "name": "the tenant callback API (PUT, GET, DELETE /v1/tenants/{tenantId}/callback): allow-listed https URLs only, every refusal, tenant default refused in four letter cases on every verb",
+  "goOnly": true,
+  "env": { "ACTIONS_CALLBACK_ALLOWED_HOSTS": "callbacks.contract.test", "ACTIONS_CALLBACK_SECRET": "contract-callback-secret-0123456789abcdef" },
+  "steps": [
+    {
+      "name": "the callback needs the key",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a wrong key is 401",
+      "request": { "method": "GET", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer wrong" } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a tenant with no callback has 404",
+      "request": { "method": "GET", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "callback not set" } }
+    },
+    {
+      "name": "PUT sets the URL (a host on the allow-list)",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 200, "json": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" }, "present": [ "updatedAt" ] }
+    },
+    {
+      "name": "the same URL again is 200",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "X-API-Key": "contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 200, "json": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } }
+    },
+    {
+      "name": "GET reads it back",
+      "request": { "method": "GET", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" }, "present": [ "updatedAt" ] }
+    },
+    {
+      "name": "a new URL replaces the old",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse2" } },
+      "expect": { "status": 200, "json": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse2" } }
+    },
+    {
+      "name": "a subdomain of the listed host is refused (an entry without * matches the host exactly)",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://evil.callbacks.contract.test/h" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "DELETE is 204 with no body",
+      "request": { "method": "DELETE", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "deleting again is 204",
+      "request": { "method": "DELETE", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "GET after DELETE is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "callback not set" } }
+    },
+    {
+      "name": "an http URL is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "http://callbacks.contract.test/h" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a host that is not on the allow-list is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://evil.contract.test/h" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a URL with user info is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://u:p@callbacks.contract.test/h" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a URL with a fragment is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse#x" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a URL over 2048 characters is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing url is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an empty url is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a relative URL is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "/hook" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown key is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse", "secret": "x" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a url of the wrong type is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": 5 } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "not JSON is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "rawBody": "{\"url\":" },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "no refused PUT saved anything",
+      "request": { "method": "GET", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "callback not set" } }
+    },
+    {
+      "name": "tenant default is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/default/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/default/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/default/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/Default/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/Default/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/Default/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/DEFAULT/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/DEFAULT/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/DEFAULT/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant dEfAuLt is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/dEfAuLt/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant dEfAuLt is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/dEfAuLt/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant dEfAuLt is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/dEfAuLt/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant bad%20id is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/bad%20id/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant bad%20id is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/bad%20id/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant bad%20id is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/bad%20id/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant %20acme is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/%20acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant %20acme is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/%20acme/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant %20acme is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/%20acme/callback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "POST is 405",
+      "request": { "method": "POST", "path": "/v1/tenants/acme/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 405, "json": { "error": "method not allowed" } }
+    },
+    {
+      "name": "/v1/tenants/acme/callback/ is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/acme/callback/", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "/v1/tenants/acme/callback/x is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/acme/callback/x", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "/v1/tenants/acme/callbacks is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/acme/callbacks", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "/v1/tenants/acme is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/acme", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "another tenant sets its own callback",
+      "request": { "method": "PUT", "path": "/v1/tenants/other/callback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } },
+      "expect": { "status": 200, "json": { "url": "https://callbacks.contract.test/api/v1/webhooks/agentpulse" } }
+    }
+  ]
+}
