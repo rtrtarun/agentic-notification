@@ -2,7 +2,7 @@
 
 The single place that says **what is built, what was proven, what is open and who decided what**. Rule: the code and tests are the truth; if this file disagrees with them, this file is the bug. Update it in the same commit as any milestone work. Never mark something done that has not been run.
 
-*Last updated: 2026-11-21, after slice 39d (real-client verification; awaiting the owner's milestone review). The version before the 2026-11-07 cleanup, with the decision log for milestones 26 to 33, is [archived/design-notes/implementation-sync-through-m35.md](archived/design-notes/implementation-sync-through-m35.md).*
+*Last updated: 2026-11-21, after slice 39d (real-client verification; awaiting the owner's milestone review). The version before the 2026-11-07 cleanup, with the decision log for milestones 26 to 33, is [archived/design-notes/implementation-sync-through-m35.md](archived/design-notes/implementation-sync-through-m35.md). The milestone 40 rows were updated 2026-12-06, after phase 40a-5.*
 
 ## 1. Ground rules
 1. Critical events never touch AI and are never merged, muted, budgeted, delayed, deferred or queued. They are delivered inline. Every milestone adds a test proving it.
@@ -20,7 +20,7 @@ The single place that says **what is built, what was proven, what is open and wh
 | `/notify`, rules and policies API, durable delivery queue | Yes | Yes (M35, contract 07 to 09) | [contract/](contract/README.md) |
 | Rule `payloadMatch` and per-rule `channels` | Yes | Yes (M37a, contract 11) | |
 | Accounts, sessions, roles, sign-up with admin approval | Yes | Yes (M36, contract 10) | |
-| OpenID Connect single sign-on | Yes | **No** (M46) | |
+| OpenID Connect single sign-on | Yes | **No** (M47) | |
 | Feedback (`/feedback`) and always/never overrides (`/api/overrides`) | Yes | Yes (M37b, contract 12) | Overrides cache is per process in both |
 | Heuristic Attention Intelligence: classifier, explanations, digests, attention budget | Yes | Yes (M37c, contract 13; digests stored, not delivered; no personal digests) | Budget shared through Redis |
 | Language-model classification and digest wording (Ollama, Claude) | Yes | **No** (refused at start) | |
@@ -30,9 +30,10 @@ The single place that says **what is built, what was proven, what is open and wh
 | Agent steps and traces (`/api/events`, `/api/traces`) | Yes | Yes (M39a, contract 16) | Same tie order; chain columns NULL outside a run |
 | MCP server (`/api/mcp`; stdio through Go's `cmd/mcp-server`) | Yes | Yes (M39b, contract 17; the stdio server also works against Java) | Protocol `2024-11-05`; Claude Code 2.1.328 and MCP Inspector 2.16.0 call all four tools against both (39d) |
 | `traceparent` propagation, spans and OTLP span export | Yes (M39c export) | Yes (M39c, contract 18) | Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; read back from Jaeger 2.11.0 by `scripts/verify_jaeger.py` (39d) |
-| SMS, Novu, channels API | Yes | **No** (M40) | |
-| Metrics and analytics | Yes | **No** (M41) | |
-| Inbox, event retention | Yes | **No** (M42) | |
+| `/v1` tenant API for app integrations (contacts, rules, notify, preferences, feedback, callbacks) | Yes (M40a-1 to 40b-2, contract 19 to 23) | **No** (Go only; Java reads and claims only tenant `default` since 40a-3; not scheduled) | [app-integration.md](app-integration.md), [milestones/milestone-40.md](milestones/milestone-40.md) |
+| SMS, Novu, channels API | Yes | **No** (M41) | |
+| Metrics and analytics | Yes | **No** (M42) | |
+| Inbox, event retention | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |
 | Python SDK | Talks to Go | Yes: `example.py` run against Java gives the same trace as against Go, apart from ids and times (39d) | [../sdk/python/README.md](../sdk/python/README.md) |
 
@@ -68,6 +69,7 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | Console queries filter `tenant_id = 'default'` in both services before any code writes tenant rows. Exceptions: the duplicate check (ids are unique across tenants), retention (applies to everyone) and the SMS daily cap (limits spend) | A tenant's data must never reach the console or workspace channels | M40a-3 |
 | `POST /v1/notify` (Go only) decides a tenant event once, at ingest, with the heuristic only (never a configured model), a person's preferences and budget, and eight fixed routing rows; a critical tenant event is emailed inline to that person's address only (in-app only without an address or email provider) | App users are not the workspace: no workspace targets, preferences, tuning or digest; the sacred invariant holds over HTTP | M40a-4c |
 | Every `/v1/notify` failure that is not a bad request is 503 with `Retry-After: 5` (never 500 or 429), including a failed read of the tenant's rules or the person's preferences and a failed inline critical email | Taskify retries 429 and 5xx only; failing closed never demotes or mutes a critical event by accident | M40a-4c |
+| A contract file marked `"goOnly": true` is replayed by Go and reported as skipped by Java (`Assumptions.abort`); a file may set a top-level `env` that Go applies to that file's fresh service | Milestone 40 is Go only (owner, 2026-12-05); a Go-only file would otherwise fail Java's build | M40a-5 |
 | A quiet-hours email waits in `delivery_jobs.next_attempt_at` (event status stays `delayed`); the budget is not re-checked when it is sent | Quiet hours are decided once at ingest (owner, 2026-12-05) | M40a-4c |
 | `PROMPT_SPEC.md` stays untracked | It is an input prompt, not product documentation | M27 |
 
@@ -79,14 +81,14 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | `go test -race`, `golangci-lint`, `govulncheck` | Not runnable locally; **green in CI** |
 | `mvn verify` (Maven container) | With PostgreSQL and Redis: 426 tests, none skipped, 95.0 percent (slice 39d). Offline: 395 tests, 5 skipped, 90.7 percent (milestone 39c) |
 | `npm test -- --run`, `npm run build` | Pass locally (238 Vitest tests, milestone 36; the console has not changed since) |
-| Shared HTTP contract (18 files) | Pass on Go (`TestContract`) and Java (`ContractTest`) |
+| Shared HTTP contract (23 files) | Go `TestContract` passes all 23; Java `ContractTest` runs files 01 to 18 and reports 19 to 23 as skipped (`goOnly`) |
 | Go and Java on one PostgreSQL | One agent run published through both gave identical traces (M39a); Go's stdio MCP server answered against the Java jar as against Go (M39b); both exported the same span tree for one caller trace to a fake OTLP collector (M39c) and to Jaeger (39d); one agent step sent to Go and again to Java is merged by Java through the shared Redis key (39d) |
 | Latest recorded CI | `master` after merging PR #24 (slice 39c): CI run 44913179270 and "Publish service images" run 44913179273, both green. Earlier: PR #20 (run 44879506261) and PR #21 (run 44879871735): `go-service`, `java-service`, `web`, `python-sdk` all green. The "Publish service images" workflow succeeded on both merges (runs 44879506245, 44879871660); `VERSION` is still `0.36.0`, so no new GitHub Release was made |
 | Sign-up, approval and sign-in in a browser against the live service | **Not verified** |
-| Real Ollama, Claude, Novu, SNS, OpenID provider | **Not verified.** Fakes and replay tests only (milestone 48) |
+| Real Ollama, Claude, Novu, SNS, OpenID provider | **Not verified.** Fakes and replay tests only (milestone 49) |
 | Real MCP client, real collector and trace viewer | **Verified 2026-11-21 (slice 39d)** in Docker Compose: Claude Code 2.1.328 (`claude mcp add`, `claude -p`) and MCP Inspector 2.16.0 (CLI) called all four tools through the stdio server against Go and against Java; `scripts/verify_jaeger.py` read both services' spans back from Jaeger 2.11.0, including one trace across both. Details in [milestones/milestone-39.md](milestones/milestone-39.md#slice-39d-real-client-verification) |
 
-Coverage is below 80 percent locally in `db`, `event`, `feedback`, `inbox`, `mail`, `delivery`, `rules` and `auth` (mostly PostgreSQL code only the integration tests reach); raising them is housekeeping in milestone 45. New code lands at 80 percent or more.
+Coverage is below 80 percent locally in `db`, `event`, `feedback`, `inbox`, `mail`, `delivery`, `rules` and `auth` (mostly PostgreSQL code only the integration tests reach); raising them is housekeeping in milestone 46. New code lands at 80 percent or more.
 
 ## 5. Open questions for the owner
 1. **Default budget.** `ATTENTION_BUDGET_PER_HOUR=10` quietly holds events in busy workspaces after an upgrade. Keep it, or default to 0 and announce it?
@@ -94,38 +96,39 @@ Coverage is below 80 percent locally in `db`, `event`, `feedback`, `inbox`, `mai
 3. **Versioning policy.** Answered for now: a release is cut when the owner asks, with the minor number following the milestone (`0.39.0` covers milestones 37 to 39b). Still open: start at `1.0.0` for the first hosted release?
 4. **MCP and notifications.** A `tools/call` sent as a JSON-RPC notification (no id) still runs, in both services, and is locked in contract file 17 for parity. Keep it, or refuse to run tools without an id?
 5. **App integration user ids (milestone 40a-1).** The plan fixes no format for `userId`. Built as `^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$`. Taskify's contract (R2.4) allows 1 to 128 characters from space to tilde, which is wider: confirm its ids fit, or widen ours.
-6. **Digests for app users (milestone 40a-4).** Preferences have an API (40a-4a) and `/v1/notify` applies them (40a-4c); held events are marked `digest` or `budget_exceeded` and kept out of the workspace digest, but nothing builds or reads a tenant digest. Build it in its own milestone?
-7. **Two replicas, one idempotency key (milestone 40a-4c).** The keyed lock serialises repeats inside one process only. Two replicas receiving the same key at the same moment can both run the pipeline (for a critical event, send twice); the unique event id stops the second save, and the same check-then-act exists for workspace events (F2, milestone 44). A repeat whose first event is not yet visible answers 503, so it is retried.
+6. **Digests for app users (milestone 40a-4).** Preferences have an API (40a-4a) and `/v1/notify` applies them (40a-4c); held events are marked `digest` or `budget_exceeded` and kept out of the workspace digest, but nothing builds or reads a tenant digest. Held `digest` items will show in the in-app feed (40d-1); scheduled email and Slack digests are tracked under milestone 47. Still open: confirm that is enough.
+7. **Two replicas, one idempotency key (milestone 40a-4c).** The keyed lock serialises repeats inside one process only. Two replicas receiving the same key at the same moment can both run the pipeline (for a critical event, send twice); the unique event id stops the second save, and the same check-then-act exists for workspace events (F2, milestone 45). A repeat whose first event is not yet visible answers 503, so it is retried.
 
-Answered or scheduled: two dispatchers (`DISPATCHER_ENABLED`, PR #13); Java retention and the F10 read window (milestone 42); rate limiting F1, the critical double send F2 and the trusted proxy F11 (milestone 44); per-person delivery, email verification and password reset (milestone 46); multi-tenancy (milestone 49). See [roadmap.md](roadmap.md).
+Answered or scheduled: two dispatchers (`DISPATCHER_ENABLED`, PR #13); Java retention and the F10 read window (milestone 43); rate limiting F1, the critical double send F2 and the trusted proxy F11 (milestone 45); per-person delivery, email verification and password reset (milestone 47); multi-tenancy (milestone 50). See [roadmap.md](roadmap.md).
 
 ## 6. Audit findings
 First logged on 2026-11-07 by a reverse-engineering audit of the code (archived as [archived/design-notes/feature-flows.md](archived/design-notes/feature-flows.md), section 6). They were read from the code, not reproduced. An item is closed only when a milestone changes the code and a test proves it.
 
 | ID | Severity | Finding | State |
 |---|---|---|---|
-| F1 | High | No inbound rate limiting on ingestion endpoints (limiters exist only for sign-in, channel tests, model calls, SMS) | Open; milestone 44 (also `/api/mcp` and `/api/traces`) |
-| F2 | High | Check-then-act on duplicate deliveries: two concurrent deliveries of one critical event can both send (`Exists` then `Save` in the pipeline, both services) | Open; milestone 44 (moved from 45 by the owner, 2026-11-21) |
+| F1 | High | No inbound rate limiting on ingestion endpoints (limiters exist only for sign-in, channel tests, model calls, SMS) | Open; milestone 45 (also `/api/mcp` and `/api/traces`) |
+| F2 | High | Check-then-act on duplicate deliveries: two concurrent deliveries of one critical event can both send (`Exists` then `Save` in the pipeline, both services) | Open; milestone 45 (moved from 46 by the owner, 2026-11-21) |
 | F3 | Medium | Critical delivery runs inside the webhook request; latency equals the slowest channel | Open question 2 |
-| F4 | Medium | Workers poll PostgreSQL, so deferred and retried work waits up to one interval; NATS unused | Milestone 47 |
+| F4 | Medium | Workers poll PostgreSQL, so deferred and retried work waits up to one interval; NATS unused | Milestone 48 |
 | F5 | Medium | Two dispatchers on one database can dead-letter a job for a missing channel | Mitigated by `DISPATCHER_ENABLED` (PR #13) |
-| F6 | Medium | Java SSRF check is pre-flight, not dial-time, so a changing DNS answer is not covered | Open; milestone 44 |
+| F6 | Medium | Java SSRF check is pre-flight, not dial-time, so a changing DNS answer is not covered | Open; milestone 45 |
 | F7 | Medium | Dedup, budget and classifier fail open by design: no alert is hidden, duplicates or extra interruptions are possible | Accepted behaviour; documented in [architecture.md](architecture.md) |
 | F8 | Medium | Java had no accounts; the API key was its only gate | **Closed** in milestone 36 |
-| F9 | Medium | Ollama, Claude, Novu, SNS, OpenID Connect and the Java SMTP success path have only run against fakes | Open; milestone 48. **Narrowed in slice 39d:** the MCP server has now been driven by real clients (Claude Code, MCP Inspector) and the span export read back from a real trace viewer (Jaeger) |
+| F9 | Medium | Ollama, Claude, Novu, SNS, OpenID Connect and the Java SMTP success path have only run against fakes | Open; milestone 49. **Narrowed in slice 39d:** the MCP server has now been driven by real clients (Claude Code, MCP Inspector) and the span export read back from a real trace viewer (Jaeger) |
 | F15 | High | Java ignored the agent run when threading and deduplicating: every agent step of one source shared one thread (`agent:`), so steps of different runs were merged and grouped together, and Java's Redis keys never matched Go's | **Closed** in slice 39d (found by the real-client check); `Dedup` now writes Go's thread and key text, pinned by tests in both services and two new steps in contract file 16 |
-| F10 | Medium | Inbox, digests, learning, traces, MCP reads and explanations read the newest 1000 events into memory (`event.List` in Go, `listRecent` in Java): older events are invisible to them and cost grows per request | Open; milestone 42 |
-| F11 | Medium | Behind a proxy every person shares one address, so the per-address sign-up and sign-in limits are shared by everyone | Open; milestone 44 |
-| F12 | Medium | Sessions need the console and the API on one site, or `AUTH_COOKIE_SAMESITE=none`; browsers that block third-party cookies still refuse it | Open; milestone 44 |
-| F13 | Medium | An approved member sees every event: one workspace, no tenancy | Open; milestone 49 |
+| F10 | Medium | Inbox, digests, learning, traces, MCP reads and explanations read the newest 1000 events into memory (`event.List` in Go, `listRecent` in Java): older events are invisible to them and cost grows per request | Open; milestone 43 |
+| F11 | Medium | Behind a proxy every person shares one address, so the per-address sign-up and sign-in limits are shared by everyone | Open; milestone 45 |
+| F12 | Medium | Sessions need the console and the API on one site, or `AUTH_COOKIE_SAMESITE=none`; browsers that block third-party cookies still refuse it | Open; milestone 45 |
+| F13 | Medium | An approved member sees every event: one workspace, no tenancy | Open; milestone 50 |
 | F14 | Medium | CI did not run on `master`, the default branch | **Closed** in milestone 36; CI runs on `master` (runs above) |
-| L1 | Low | Local secrets are hardcoded in `docker-compose.yml` (`local-dev-key`, webhook secret, SMTP password), local use only | Milestone 44 (secret management) |
-| L2 | Low | Not audited: every list query for an unbounded `SELECT` | Milestone 45 |
-| L3 | Low | Not profiled: inbox and analytics queries for N+1 patterns | Milestone 45 |
-| L4 | Low | Not inspected: query plans of heavy queries | Milestone 45 |
-| L5 | Low | Not searched: every discarded error | Milestone 45 |
+| L1 | Low | Local secrets are hardcoded in `docker-compose.yml` (`local-dev-key`, webhook secret, SMTP password), local use only | Milestone 45 (secret management) |
+| L2 | Low | Not audited: every list query for an unbounded `SELECT` | Milestone 46 |
+| L3 | Low | Not profiled: inbox and analytics queries for N+1 patterns | Milestone 46 |
+| L4 | Low | Not inspected: query plans of heavy queries | Milestone 46 |
+| L5 | Low | Not searched: every discarded error | Milestone 46 |
 
 ## 7. Owner decisions (dated)
+- **2026-12-05, milestone 40 phases 40a-4 to 40d-2 and milestones 41 to 50:** plans approved. The roadmap is renumbered (old 40 to 49 become 41 to 50); Java parity for `/v1` is "not scheduled" (a post-40 backlog item); milestone 39's forward references stay as written; contract files 19 to 26 are Go only. Done in phase 40a-5.
 - **2026-11-28, milestone 40a-2:** accepted, including the changes from the plan. Each phase gets its own pull request, and commits carry no `Co-Authored-By` trailer.
 - **2026-11-23, milestone 40 plan:** approved ([milestones/tenant-api-plan.md](milestones/tenant-api-plan.md)); slice 40a is built in phases, each reviewed before the next.
 - **2026-11-21, slice 39c review:** contract file 18 and the Go change that stops tracing `/health` accepted; merged as PR #24. For 39d: check spans as Jaeger parsed them (not only the collector's 200), one trace across both services, the Python SDK and console against Java, record client versions and protocol findings, fix bugs but keep any protocol upgrade out of scope.

@@ -9,14 +9,15 @@ docs/
 ├── README.md                this index
 ├── implementation-sync.md   what is built, proven, open and decided (read this first for status)
 ├── architecture.md          the checked reference: layers, flows, contracts, endpoints, status
-├── roadmap.md               what is not built yet, milestones 39 to 49
+├── roadmap.md               what is not built yet, milestones 39 to 50
+├── app-integration.md       guide for app developers: the /v1 tenant API (contacts, rules, notify, feedback, callbacks)
 ├── java-service.md          the Java service: scope, layout, config, tests
 ├── frontend.md              the web console
 ├── deployment.md            going live
 ├── runbook.md               diagnosing problems
 ├── CHANGELOG.md             every change, newest first
-├── contract/                the shared HTTP contract both services pass (17 files)
-├── milestones/              records for the current milestone (39)
+├── contract/                the shared HTTP contract: 18 files both services pass, 5 more (19 to 23) only Go passes
+├── milestones/              records for the current milestones (39, 40)
 ├── releases/                one note per release (0.36.0, 0.39.0, 0.40.0): what changed, upgrade notes, what was checked
 ├── rules/                   coding standards every change follows
 └── archived/                finished milestones (1 to 38), superseded design notes and audits
@@ -32,6 +33,7 @@ docs/
 | Know what is built and what was proven | [implementation-sync.md](implementation-sync.md) |
 | Understand the design | [architecture.md](architecture.md) |
 | Know what comes next | [roadmap.md](roadmap.md) |
+| Integrate an app with the `/v1` API | [app-integration.md](app-integration.md) |
 | Work on the Java service | [java-service.md](java-service.md), [contract/](contract/README.md), [milestones/](milestones/README.md) |
 | Work on the console | [frontend.md](frontend.md), [../apps/web/README.md](../apps/web/README.md) |
 | Report an agent run | [../sdk/python/README.md](../sdk/python/README.md), [architecture.md section 19](architecture.md#19--key-api-endpoints) (`/api/events`, `/api/traces`, `/api/mcp`), [deployment.md](deployment.md) (MCP client set-up) |

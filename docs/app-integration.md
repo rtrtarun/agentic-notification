@@ -1,0 +1,336 @@
+# App integration guide
+
+For developers of an app (such as Taskify) that sends its people's notifications through this service. You decide **what happened and to whom**; this service decides **whether, when, where and how** to interrupt that person. The service sits above delivery: it never replaces your own screens, it only protects people's attention.
+
+This guide covers what is built today: the `/v1` API of milestone 40, slices 40a (contacts, rules, preferences, notify), 40b-1 (feedback) and 40b-2 (callback registration). Everything else is listed under [Coming next](#coming-next) and is **not available yet**. The HTTP behaviour described here is pinned by the contract files `docs/contract/19` to `23` ([contract/README.md](contract/README.md)); the service is Go only (the Java service does not serve `/v1`).
+
+## Contents
+1. [Base URL and authentication](#1-base-url-and-authentication)
+2. [Ids](#2-ids)
+3. [Quick start](#3-quick-start)
+4. [Contacts](#4-contacts)
+5. [Rules](#5-rules)
+6. [Notify](#6-notify)
+7. [Preferences](#7-preferences)
+8. [Feedback](#8-feedback)
+9. [Callbacks](#9-callbacks)
+10. [What is guaranteed for critical events](#10-what-is-guaranteed-for-critical-events)
+11. [Errors and retries](#11-errors-and-retries)
+12. [Digests](#12-digests)
+13. [Coming next](#coming-next)
+
+## 1. Base URL and authentication
+
+The base URL is wherever the service runs (`http://localhost:8080` with `docker compose up`). Every `/v1/` call is made by your **backend**, never a browser, with the service's API key in either header:
+
+```text
+Authorization: Bearer <api key>
+X-API-Key: <api key>
+```
+
+- The key is the service's `API_KEY` setting (`local-dev-key` in Compose, a secret you are given in production). One key serves every tenant for now; per-tenant keys are planned (milestone 50).
+- A missing, wrong or differently-schemed key (for example `Authorization: Basic ...`) is `401 {"error":"missing or invalid api key"}`. A signed-in console session does **not** count: `/v1` is for services only.
+- `GET /healthz` needs no key and answers like `/health`; use it for your readiness check.
+- Send JSON with `Content-Type: application/json`. A body larger than the service's limit (1 MiB by default) is `413`. Bodies are decoded strictly: an unknown field is `400`, so a misspelt name never silently does nothing.
+
+The examples below use these shell variables:
+
+```bash
+BASE=http://localhost:8080
+KEY=local-dev-key
+AUTH="Authorization: Bearer $KEY"
+JSON="Content-Type: application/json"
+```
+
+## 2. Ids
+
+You choose the ids; the service never rewrites them. A value is accepted exactly as sent or refused: it is **never trimmed or case-folded**, so `Acme` and `acme` are two tenants.
+
+| Id | Rule |
+|---|---|
+| `tenantId` | 1 to 64 characters of letters, digits, `.`, `_` or `-`, starting with a letter or digit. **`default` is reserved**: it is refused on every `/v1` endpoint in any letter case (`default`, `Default`, `DEFAULT`, `dEfAuLt`), because it is the service's own console workspace. Use one tenant per customer workspace of your app (for example `taskify-prod` or one per organisation). |
+| `userId` | 1 to 128 characters of letters, digits, `.`, `_`, `:`, `@` or `-`, starting with a letter or digit. Use your own stable user id, not an email address. |
+| `idempotencyKey` | 1 to 320 printable ASCII characters. See [Notify](#6-notify). |
+| Rule `name` | Your label; unique inside a tenant. |
+
+An object that belongs to another tenant answers `404`, the same as one that does not exist, so a tenant cannot learn what another has.
+
+## 3. Quick start
+
+Register a person's contact, a rule that makes blocked tasks critical, and send two notifications.
+
+```bash
+# 1. How to reach Asha (the contact is looked up when an email is sent; it is not copied into jobs)
+curl -s -X PUT "$BASE/v1/tenants/acme/users/u1/contact" -H "$AUTH" -H "$JSON" \
+  -d '{"email":"asha@example.com","slackUserId":"U0123ABCD"}'
+
+# 2. A rule: a P1 task is critical
+curl -s -X POST "$BASE/v1/rules" -H "$AUTH" -H "$JSON" -d '{
+  "tenantId":"acme","name":"p1-is-critical","attentionClass":"critical",
+  "matchAny":[{"payloadMatch":{"priority":"p1_critical"}}]}'
+
+# 3. An ordinary notification
+curl -s -i -X POST "$BASE/v1/notify" -H "$AUTH" -H "$JSON" -d '{
+  "tenantId":"acme","userId":"u1","idempotencyKey":"assign-task-42-v1",
+  "eventType":"task.assigned","title":"Ben assigned you Fix login","body":"Due Friday",
+  "payload":{"taskId":"task-42","priority":"p3_medium"}}'
+# HTTP/1.1 202 Accepted   {"id":"n-...","duplicate":false,"attentionClass":"standard","decisionStatus":"sent"}
+
+# 4. A critical one (the rule above matches the payload)
+curl -s -X POST "$BASE/v1/notify" -H "$AUTH" -H "$JSON" -d '{
+  "tenantId":"acme","userId":"u1","idempotencyKey":"blocked-task-43-v1",
+  "eventType":"task.escalated","title":"Prod deploy is blocked","body":"Needs a decision now",
+  "payload":{"taskId":"task-43","priority":"p1_critical"}}'
+# {"id":"n-...","duplicate":false,"attentionClass":"critical","decisionStatus":"sent"}
+```
+
+`decisionStatus` is `sent` in these examples because no email provider is configured on a plain local service; the person is told in-app only. With email configured, the standard one would be `queued`.
+
+## 4. Contacts
+
+Where a person can be reached. `PUT /v1/tenants/{tenantId}/users/{userId}/contact` **replaces** the whole contact.
+
+| Field | Rule |
+|---|---|
+| `email` | A plain address (`asha@example.com`); a display name such as `Asha <asha@example.com>` is refused |
+| `slackUserId` | Upper case, as Slack writes it, for example `U0123ABCD` |
+| `phone` | International format with `+`, for example `+919876543210` |
+
+| Request | Answer |
+|---|---|
+| `PUT` with a body | `200` with the stored contact. A field that is `null` or missing is **cleared**; a body with every field empty deletes the contact. An identical repeat is `200`. |
+| `GET` | `200` with the contact (`null` for an empty field), or `404 {"error":"contact not found"}` |
+| `DELETE` | `204`, also when there was none |
+| A bad value, bad id, `default` or invalid JSON | `400`; the error names the field and never repeats the value (a contact is personal data) |
+
+Contact addresses are never logged and are read when a message is sent. A person with no contact still gets in-app delivery.
+
+## 5. Rules
+
+A rule tells the service how to treat a kind of event for your tenant. Rules are optional: with none, every event is `standard`.
+
+```json
+{
+  "tenantId": "acme",
+  "name": "p1-is-critical",
+  "attentionClass": "critical",
+  "matchAny": [
+    { "payloadMatch": { "priority": "p1_critical" } },
+    { "eventTypes": ["task.escalated"], "payloadMatch": { "workspaceId": "ws-1" } }
+  ],
+  "channels": ["slack", "email", "in_app"],
+  "bypassDigest": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `matchAny` | Required. The rule applies when **any** entry matches. An entry matches when the event type is one of `eventTypes` (`*` wildcards allowed) **and** every `payloadMatch` field equals the payload value exactly (text keeps its case, `"3"` is not `3`). An entry may have either part or both. |
+| `attentionClass` | Optional: `critical`, `standard` or `background`. Without it the rule only chooses channels and the event stays `standard`. |
+| `channels` | Optional: narrows where a matching **non-critical** event may go (`slack`, `email`, `in_app`, `webhook`, `digest`). |
+| `bypassDigest` | Optional: keeps a matching event out of the digest. It never makes an event critical. |
+
+How rules are applied:
+
+1. **Order.** The service's own locked critical rules (workspace rules for security alerts and outages) run first, then your tenant's rules **in creation order**. The first rule that matches decides; no other workspace rule applies to your events.
+2. **A critical rule needs a real condition.** A `critical` rule whose entry has no `payloadMatch` and no event type (or only wildcard event types such as `*`) is refused with `400`, because it would make everything critical.
+3. **Channel narrowing** (`channels`) applies to non-critical events. A critical event ignores it and is always delivered.
+4. **`bypassDigest`** lifts a `background` event to `standard`; it never makes an event critical, and a person's mute still wins over it for non-critical events.
+
+| Request | Answer |
+|---|---|
+| `POST /v1/rules` | `201 {"id":"tr-..."}`. Sending the **same rule again** (same name and content) is `201` with the **same id**, so you can register your defaults on every start. The same name with different content is `409`. |
+| `GET /v1/rules?tenantId=acme` | `200 {"rules":[...]}` in evaluation order, `[]` when none |
+| `DELETE /v1/rules/{id}?tenantId=acme` | `204`. Another tenant's rule and an unknown id are both `404`. |
+| Missing or reserved tenant, missing name or `matchAny`, an unknown key, a critical rule with no condition | `400` naming the field |
+
+Tenant rules never appear in the console and never change how the service's own workspace events are handled.
+
+## 6. Notify
+
+`POST /v1/notify` sends one notification for **one person**.
+
+```json
+{
+  "tenantId": "acme",
+  "userId": "u1",
+  "idempotencyKey": "assign-task-42-v1",
+  "source": "taskify",
+  "eventType": "task.assigned",
+  "title": "Ben assigned you Fix login",
+  "body": "Due Friday",
+  "channels": ["in_app", "email"],
+  "priorityHint": "medium",
+  "payload": { "taskId": "task-42", "priority": "p3_medium", "bypassDigest": false }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `tenantId`, `userId` | Required, as in [Ids](#2-ids) |
+| `idempotencyKey` | Required. **Unique per tenant**, not per person: the notification's id is derived from the tenant and the key. Build it from the thing that happened (`assign-task-42-v1`), so a retry sends the same key. |
+| `source` | Optional, default `taskify`: lower case letters, digits, `_`, `.`, `-` (1 to 50) |
+| `eventType` | Required: letters, digits, `_`, `.`, `-` (1 to 100), starting with a letter or digit. Rules match on it. |
+| `title` | Required, at most 500 characters, **one line**: a line break or other control character is refused, not rewritten |
+| `body` | Required, at most 20000 characters |
+| `channels` | Optional, a non-empty list without repeats of `slack`, `email`, `in_app`, `webhook`, `digest`. It only narrows non-critical delivery; a critical event ignores it. |
+| `priorityHint` | Optional: `critical`, `high`, `medium`, `low` (an empty string is accepted). It is an input your rules may match; it **never decides**: a hint of `critical` does not make an event critical. |
+| `payload` | Optional JSON object your rules match on. `payload.bypassDigest`, if present, must be a boolean. |
+
+### Answers
+
+| Status | Body | Meaning |
+|---|---|---|
+| `202` | `{"id","duplicate":false,"attentionClass","decisionStatus"}` | Accepted and decided |
+| `200` | `{"id","duplicate":true,"attentionClass","decisionStatus"}` | The key was seen before. Nothing was sent again; the answer carries the **first** request's stored class and status, even if this body differs |
+| `400` | `{"error":"title: ..."}` | The body is invalid; the error names the field and never repeats its value |
+| `401` | | Key missing or wrong |
+| `413` | | Body too large |
+| `503` | `{"error":"temporarily unavailable, retry"}` with `Retry-After: 5` | Retry with the same key ([Errors and retries](#11-errors-and-retries)) |
+
+`attentionClass` is `critical`, `standard` or `background`. `decisionStatus` says what the service did:
+
+| `decisionStatus` | Meaning today |
+|---|---|
+| `sent` | Delivered: a critical event is emailed at once to the person's own address (when email is configured and they have one) and is in their in-app feed; a standard event with no email possible is in-app only |
+| `queued` | An email job is waiting for the dispatcher |
+| `delayed` | The person's quiet hours cover now; the email waits for the window to end |
+| `digest` | **Held** for a digest: a background event, a rule or request that allows only `digest`, or an event the person muted. Not interrupted now |
+| `budget_exceeded` | The person's hourly budget of interruptions is used; held |
+| `merged` | Merged into a similar earlier event |
+
+"Held" means the person is not interrupted by email now. Held items are kept and will be visible in the in-app feed ([Digests](#12-digests)).
+
+Which channels deliver to people today: **email** (needs an email provider on the service and an address from [Contacts](#4-contacts)) and the **in-app** flag. `slack` and `webhook` are accepted so a request naming them is not refused, but they are not delivered to app users yet (Slack direct messages are planned in 40d-2). The service never sends an app user's notification to the service's own workspace channels.
+
+## 7. Preferences
+
+A person's own quiet hours and mutes: `PUT`, `GET` or `DELETE /v1/tenants/{tenantId}/users/{userId}/preferences`.
+
+```bash
+curl -s -X PUT "$BASE/v1/tenants/acme/users/u1/preferences" -H "$AUTH" -H "$JSON" -d '{
+  "quietHours":{"start":"22:00","end":"07:00","timezone":"Asia/Kolkata"},
+  "mutedEventTypes":["task.commented","digest.*"]}'
+```
+
+| Field | Rule |
+|---|---|
+| `quietHours` | `start` and `end` as `HH:MM` (24 hour, must differ, may cross midnight) and an IANA `timezone` such as `Asia/Kolkata` or `UTC` (`Local` is refused). `null` turns it off. |
+| `mutedEventTypes` | Up to 50 patterns, each 1 to 100 characters (`task.commented`, `task.*`, `*`), case-sensitive, no repeats |
+
+`PUT` replaces the whole object (a missing or `null` field is cleared; nothing set deletes it) and answers `200` with the stored value; `GET` answers `200` or `404`; `DELETE` is `204` also when there was none. Invalid values are `400` naming the field.
+
+What they do: a **muted** event type is held (`decisionStatus: digest`, class `background`); a `standard` event during quiet hours is `delayed` until the window ends; a `background` event is never delayed. In-app delivery is not affected by quiet hours. **A critical event is never muted or delayed**, even with `mutedEventTypes: ["*"]`. Feedback with signal `muted` does not write a mute: if you want one, call this endpoint.
+
+## 8. Feedback
+
+`POST /v1/feedback` tells the service what a person did with a notification, so it can learn what is worth an interruption. It only records the signal; it never changes routing, and a critical notification is never touched.
+
+```bash
+curl -s -X POST "$BASE/v1/feedback" -H "$AUTH" -H "$JSON" -d '{
+  "tenantId":"acme","userId":"u1","notificationId":"n-9f3e...","signal":"opened",
+  "idempotencyKey":"opened-n-9f3e-u1"}'
+# 202 {"status":"recorded"}
+```
+
+| Field | Rule |
+|---|---|
+| `tenantId`, `userId` | Required |
+| `notificationId` | The `id` from `/v1/notify`. Looked up for this tenant **and this person**; another tenant's or another person's id is `404 {"error":"notification not found"}`, like an unknown id |
+| `taskId` | Your task id (at most 128 printable characters). Needed when you have no `notificationId`: the person's latest notification whose `payload.taskId` equals it is used; with none, the signal is kept unattributed |
+| `signal` | `opened`, `acted`, `dismissed`, `snoozed` or `muted` |
+| `snoozeDuration` | Required for `snoozed` and refused for the others: a number and a unit, `30m`, `2h` or `1d` (1 to 4 digits, not starting with 0) |
+| `reason` | Optional, at most 1000 characters |
+| `idempotencyKey` | Optional but **recommended**: a retry with the same key is `202` and changes nothing; the first body wins |
+
+One of `notificationId` or `taskId` is required. Answers: `202`, `400` (names the field), `401`, `404`, `405`.
+
+## 9. Callbacks
+
+You can register one HTTPS URL per tenant that the service calls back (used by the action links of later phases). Registering is available now; nothing sends a callback yet (that arrives with action links, 40b-3).
+
+```bash
+curl -s -X PUT "$BASE/v1/tenants/acme/callback" -H "$AUTH" -H "$JSON" \
+  -d '{"url":"https://taskify.example.com/api/v1/webhooks/agentpulse"}'
+# 200 {"url":"https://taskify.example.com/api/v1/webhooks/agentpulse","updatedAt":"..."}
+```
+
+- The URL must be `https`, at most 2048 characters, have no user info or fragment, and its **host must be on the service's allow-list** (`ACTIONS_CALLBACK_ALLOWED_HOSTS`, set by whoever runs the service; an empty list refuses every URL). Ask the operator to add your host. A refusal is `400` naming the problem and never repeating the URL.
+- `GET` answers `200 {"url","updatedAt"}` or `404 {"error":"callback not set"}`; `DELETE` is `204` also when there was none.
+- Do not put a credential in the URL path or query; use the signature below.
+
+### Verifying a callback (for when they arrive)
+
+Every callback is a `POST` with a JSON body and these headers: `X-AgentPulse-Timestamp` (Unix seconds) and `X-AgentPulse-Signature: sha256=<hex>`. The signature is HMAC-SHA256, keyed with the shared secret the operator gives you (`ACTIONS_CALLBACK_SECRET`, at least 32 bytes, one per deployment for now), over `<timestamp>.<raw body>`.
+
+1. Read the **raw request body bytes** before parsing JSON.
+2. Compute HMAC-SHA256 over `timestamp + "." + body`, hex-encode, prefix `sha256=`, and compare with the header in **constant time**.
+3. **Reject old timestamps**: refuse a request whose timestamp differs from your clock by more than **5 minutes**.
+4. **Deduplicate on `callbackId`** in the body. Delivery is at-least-once: a failed attempt is retried with the **same body** and a **fresh timestamp and signature**, so a new timestamp does not mean a new callback. Process each `callbackId` once and answer `2xx` for a repeat.
+5. Answer `2xx` quickly. `408`, `429`, `5xx` and network errors are retried (12 attempts over about 5 hours); any other status, including a redirect, is permanent and the callback is dropped.
+
+Test vector, to check your code:
+
+```text
+secret    = 0123456789abcdef0123456789abcdef
+timestamp = 1790000000
+body      = {"callbackId":"cb-0123456789abcdef0123456789abcdef","tenantId":"acme"}
+signature = sha256=26b1234125cf0eb20d65c6555a5dd1fa3056d4f9b966c3b011c1abb53a973736
+```
+
+```bash
+printf '%s' '1790000000.{"callbackId":"cb-0123456789abcdef0123456789abcdef","tenantId":"acme"}' \
+  | openssl dgst -sha256 -hmac 0123456789abcdef0123456789abcdef
+```
+
+## 10. What is guaranteed for critical events
+
+A `critical` event is the one thing the service never holds back. It is critical only because **your rules or the service's locked rules say so**, never because of a `priorityHint`, a channel list or AI.
+
+- It never touches AI, is never merged with a similar event, and is never muted, delayed, held for a digest or counted against the person's budget by preferences, quiet hours, `bypassDigest`, the request's `channels` or a rule's `channels`.
+- It is delivered **inline**, during your `POST /v1/notify`, to that person's own address (and marked for their in-app feed). If the inline send fails the service stores nothing and answers `503` with `Retry-After`, so your retry with the same key delivers it. This is why a `503` must always be retried.
+- A person with no email address, or a service with no email provider, gets it in-app only; it is never sent to the service's own workspace channels.
+- This holds over HTTP and is checked by `docs/contract/21-tenant-notify.json`: a rule-made critical event naming only the `digest` channel is `sent`; `priorityHint: critical` alone stays `standard`; `bypassDigest` never makes anything critical; a person who muted everything still receives the critical event.
+
+## 11. Errors and retries
+
+| Status | Meaning | What your client does |
+|---|---|---|
+| `200`, `201`, `202`, `204` | Success (`200` on notify is a duplicate of an accepted request) | Done |
+| `400` | The request is wrong; the error names the field | **Never retry.** Fix it |
+| `401` | Missing or wrong key, or a session instead of the key | Never retry; fix the key |
+| `404` | Unknown object, or one that belongs to another tenant; `GET` of an unset contact, preferences or callback | Do not retry |
+| `405` | Wrong method for the path | Fix the call |
+| `409` | A rule with that name and different content exists | Do not retry; delete or rename |
+| `413` | Body over the limit (1 MiB by default) | Send less |
+| `429` | Not returned by `/v1` today. Inbound rate limits are planned (milestone 45) | Retry after `Retry-After` seconds when present, with back-off |
+| `500`, `503` | `/v1/notify` answers `503` with `Retry-After: 5` for **every** failure that is not a bad request (it never answers 500 or 429); the other endpoints answer `500` for a store failure | **Retry** with the same `idempotencyKey` and body, with back-off (start at the `Retry-After`, double, cap at a minute, give up after a few minutes and keep the notification in your own outbox) |
+
+Because `idempotencyKey` makes `/v1/notify` safe to repeat, retry freely: a retry that was in fact accepted comes back `200 duplicate:true`. If the first attempt did not finish storing, a retry may briefly answer `503` until it is visible; keep retrying.
+
+Limits: one JSON object per request; `title` 500 characters; `body` 20000; at most 50 muted patterns; `reason` 1000; callback URL 2048. Two service replicas receiving the same key at the same moment can both process it (known, tracked in [implementation-sync.md](implementation-sync.md)); the stored event is unique per key.
+
+Errors are JSON, `{"error":"..."}`. They name the field and never repeat a title, body, address or URL.
+
+## 12. Digests
+
+A notification that is **held** (`decisionStatus` `digest`, or `budget_exceeded`) is not lost and is not sent as an interruption. Today it is stored and kept out of the service's own workspace digest. **How people see held items:**
+
+- **In-app feed (milestone 40d-1, not available yet):** held `digest` items will show in the person's in-app feed, newest first, so they are visible without an email.
+- **Scheduled email and Slack digests are not built.** They are tracked under milestone 47 (identity and console: personal digests and schedules). Until then do not tell people they will receive an emailed digest.
+
+Your app should keep its own notification list as the source of truth for what a person has seen and send `opened` [feedback](#8-feedback) when they read one.
+
+## Coming next
+
+These are planned in milestone 40 ([milestones/milestone-40.md](milestones/milestone-40.md)) and are **not available yet**; do not build against them.
+
+| Phase | What |
+|---|---|
+| 40b-3, 40b-4 | Action links (view, snooze, ...) in messages, a single-use click flow that calls your callback and records feedback; `actionUrls` and `actionLabels` on `/v1/notify` |
+| 40c-1 | `GET /v1/analytics/feedback`: how your notifications performed |
+| 40c-2 | Learning suggestions you submit, an admin approves |
+| 40d-1 | In-app feed API with held items and action links |
+| 40d-2 | Slack direct messages from one bot token |
+
+Java does not serve `/v1` and there is no Java parity scheduled.
