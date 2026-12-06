@@ -54,8 +54,8 @@ func seed(t *testing.T, conn *sql.DB) {
 		`INSERT INTO learning_suggestions (id, status, body, tenant_id) VALUES ('theirs-sg','pending','{"id":"theirs-sg","status":"pending"}','acme')`,
 
 		`INSERT INTO learning_adjustments (id, scope_key, source, event_type, delta, status, version) VALUES ('mine-adj','mine-scope','github','push',-5,'active',2)`,
-		`INSERT INTO learning_adjustments (id, scope_key, source, event_type, delta, status, version, tenant_id)
-		 VALUES ('theirs-adj','t:acme|scope','taskify','task.created',-5,'active',99,'acme')`,
+		`INSERT INTO learning_adjustments (id, scope_key, source, event_type, delta, status, version, tenant_id, origin)
+		 VALUES ('theirs-adj','t:acme|scope','taskify','task.created',-5,'active',99,'acme','app')`,
 	} {
 		if _, err := conn.ExecContext(context.Background(), stmt); err != nil {
 			t.Fatalf("seed: %v\n%s", err, stmt)
@@ -236,6 +236,49 @@ func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
 		}
 		if v := must[int](t)(repo.MaxVersion(ctx)); v != 2 {
 			t.Errorf("MaxVersion = %d, want the workspace's 2", v)
+		}
+
+		// An app row written through the store (milestone 40c-2) is as invisible to the console reads,
+		// and the tenant reads never return the console's rows.
+		appID := learning.TenantAdjustmentID("acme", "github", "push")
+		if err := repo.SaveTenant(ctx, learning.Adjustment{ID: appID, TenantID: "acme", Source: "github", EventType: "push", Delta: 7,
+			Status: learning.AdjustmentActive, Version: 120, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+			t.Fatalf("SaveTenant: %v", err)
+		}
+		only(t, "List after an app row", ids(must[[]learning.Adjustment](t)(repo.List(ctx, "")), id), "mine-adj")
+		if _, err := repo.Get(ctx, appID); !errors.Is(err, learning.ErrAdjustmentNotFound) {
+			t.Errorf("Get(app row) = %v, want ErrAdjustmentNotFound", err)
+		}
+		if v := must[int](t)(repo.MaxVersion(ctx)); v != 2 {
+			t.Errorf("MaxVersion = %d after an app row of version 120, want the workspace's 2", v)
+		}
+		only(t, "ListTenant acme", ids(must[[]learning.Adjustment](t)(repo.ListTenant(ctx, "acme", "")), id), "theirs-adj", appID)
+		for _, tenantID := range []string{"default", "globex"} {
+			if got := must[[]learning.Adjustment](t)(repo.ListTenant(ctx, tenantID, "")); len(got) != 0 {
+				t.Errorf("ListTenant(%s) = %+v", tenantID, got)
+			}
+		}
+		for _, c := range [][2]string{{"default", "mine-adj"}, {"acme", "mine-adj"}, {"globex", appID}} {
+			if _, err := repo.GetTenant(ctx, c[0], c[1]); !errors.Is(err, learning.ErrAdjustmentNotFound) {
+				t.Errorf("GetTenant(%s, %s) = %v, want ErrAdjustmentNotFound", c[0], c[1], err)
+			}
+		}
+		if v := must[int](t)(repo.MaxVersionTenant(ctx, "acme")); v != 120 {
+			t.Errorf("MaxVersionTenant(acme) = %d, want 120", v)
+		}
+		if v := must[int](t)(repo.MaxVersionTenant(ctx, "default")); v != 0 {
+			t.Errorf("MaxVersionTenant(default) = %d, want 0", v)
+		}
+		active := must[[]learning.Adjustment](t)(repo.ListActiveApp(ctx))
+		seen := map[string]bool{}
+		for _, a := range active {
+			if a.TenantID == "" || a.TenantID == "default" || a.Origin != learning.OriginApp {
+				t.Errorf("ListActiveApp returned %+v", a)
+			}
+			seen[a.ID] = true
+		}
+		if !seen["theirs-adj"] || !seen[appID] || seen["mine-adj"] {
+			t.Errorf("ListActiveApp = %v", seen)
 		}
 	})
 }

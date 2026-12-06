@@ -69,6 +69,9 @@ type Tenants struct {
 	// Links, when set, adds action links to the body of a critical event's inline email. Queued
 	// emails get theirs at send time from the dispatcher. Nil means no links.
 	Links TenantLinks
+	// Tuning is the snapshot of approved score adjustments the heuristic reads. Only the adjustments
+	// keyed to the event's own tenant ever apply to a tenant event. Nil means none.
+	Tuning *attention.Tuning
 	// Now is the clock that stamps a tenant event's stored time; nil means time.Now. The stamp is
 	// set before delivery so a link's token and the stored event agree on the time.
 	Now func() time.Time
@@ -78,7 +81,7 @@ type Tenants struct {
 // heuristic only: a model configured with WithClassifier is never given a tenant event.
 func (p *Pipeline) WithTenants(t Tenants) *Pipeline {
 	p.tenants = &t
-	p.tenantClassifier = attention.Guarded(attention.NewHeuristic())
+	p.tenantClassifier = attention.Guarded(attention.NewHeuristic().WithTuning(t.Tuning))
 	return p
 }
 

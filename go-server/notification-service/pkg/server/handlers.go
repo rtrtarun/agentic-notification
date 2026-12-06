@@ -87,6 +87,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(v1RulesPrefix, v1(s.tenantRulesHandler))
 	mux.Handle(v1RulesPrefix+"/", v1(s.tenantRulesHandler))
 	mux.Handle(v1NotifyPath, v1(s.tenantNotifyHandler))
+	mux.Handle(v1SuggestionsPath, v1(s.tenantLearningHandler))
+	mux.Handle(v1SuggestionsPath+"/", v1(s.tenantLearningHandler))
 	// Action links are clicked by people with no API key: the token is the authority. No CORS either.
 	mux.Handle(v1ActionsPrefix, s.loggingMiddleware(s.timeoutMiddleware(http.HandlerFunc(s.actionsHandler))))
 	mux.Handle("/webhooks/github", s.corsMiddleware(s.loggingMiddleware(

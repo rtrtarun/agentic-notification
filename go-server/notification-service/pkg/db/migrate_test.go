@@ -128,7 +128,7 @@ func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-8]
+	last := exec.statements[len(exec.statements)-8-tenantLearningStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
 		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
@@ -153,7 +153,7 @@ func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 4 // the three 40b-1 statements and the 40b-2 table follow, then the 40b-3 table
+	n := len(exec.statements) - 4 - tenantLearningStatements // the three 40b-1 statements and the 40b-2 table follow, then the 40b-3 table and the 40c-2 statements
 	want := []string{
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''",
@@ -175,7 +175,7 @@ func TestMigrateAppendsTenantFeedbackStatementsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 1 // the 40b-2 and 40b-3 tables follow
+	n := len(exec.statements) - 1 - tenantLearningStatements // the 40b-2 and 40b-3 tables and the 40c-2 statements follow
 	want := []string{
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''",
@@ -195,7 +195,7 @@ func TestMigrateAppendsTenantCallbacksSecondToLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-2]
+	last := exec.statements[len(exec.statements)-2-tenantLearningStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_callbacks (",
 		"tenant_id  TEXT PRIMARY KEY",
@@ -214,14 +214,17 @@ func TestMigrateAppendsTenantCallbacksSecondToLast(t *testing.T) {
 	}
 }
 
+// tenantLearningStatements is how many statements milestone 40c-2 appended after action_tokens_used.
+const tenantLearningStatements = 3
+
 // TestMigrateAppendsActionTokensUsedLast guards milestone 40b-3: action_tokens_used is the last
-// statement, keyed by the token's hash, additive and idempotent, and holds no token column.
+// statement before the 40c-2 ones, keyed by the token's hash, additive and idempotent, and holds no token column.
 func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-1]
+	last := exec.statements[len(exec.statements)-1-tenantLearningStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS action_tokens_used (",
 		"token_hash TEXT PRIMARY KEY",
@@ -234,5 +237,29 @@ func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
 	}
 	if strings.Contains(last, "token TEXT") || strings.Count(strings.Join(exec.statements, "\n"), "action_tokens_used (") != 1 {
 		t.Error("the table stores the token's hash only, and is created exactly once")
+	}
+}
+
+// TestMigrateAppendsTenantLearningLast guards milestone 40c-2: two additive columns on
+// learning_adjustments and a partial index for tenant rows are the last statements. The decider
+// reuses resolved_by, so there is no new column for it, and the console's unique keys are untouched.
+func TestMigrateAppendsTenantLearningLast(t *testing.T) {
+	exec := &recordingExecer{}
+	if err := Migrate(context.Background(), exec); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	got := exec.statements[len(exec.statements)-tenantLearningStatements:]
+	want := []string{
+		"ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'learned' CHECK (origin IN ('learned','app'))",
+		"ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS claimed_evidence JSONB NOT NULL DEFAULT '{}'",
+		"CREATE INDEX IF NOT EXISTS learning_adjustments_tenant_idx ON learning_adjustments (tenant_id, status, updated_at DESC) WHERE tenant_id <> 'default'",
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("statement %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if strings.Contains(strings.Join(got, " "), "decided_by") {
+		t.Error("resolved_by already holds who decided; there must be no decided_by column")
 	}
 }
