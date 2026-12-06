@@ -227,8 +227,8 @@ func TestSenderRefusesPrivateAddressesWhenConnecting(t *testing.T) {
 	// time refuses loopback: a host that resolves inside the network is not reachable.
 	s := NewSender(store, Policy{AllowedHosts: []string{"127.0.0.1"}, AllowInsecure: true}, signer, delivery.NewGuardedClient(true, time.Second))
 	err := s.Send(context.Background(), job("cb-1"))
-	if err == nil || !strings.Contains(err.Error(), delivery.ErrBlockedAddress.Error()) {
-		t.Fatalf("Send = %v, want the blocked-address error", err)
+	if !errors.Is(err, delivery.ErrPermanent) {
+		t.Fatalf("Send = %v, want a permanent blocked-address failure", err)
 	}
 	if len(a.requests()) != 0 {
 		t.Fatal("a blocked address must never be contacted")
@@ -321,4 +321,36 @@ type noRecipients struct{}
 
 func (noRecipients) Address(context.Context, string, string, string) (string, error) {
 	return "", errors.New("the callback sender must not look up a contact")
+}
+
+func TestSenderBlockedAddressIsPermanent(t *testing.T) {
+	a := newApp(t, 200) // listens on loopback, which the guarded client refuses
+	signer, err := NewSigner(testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewMemoryStore()
+	if err := store.Put(context.Background(), "acme", a.srv.URL+"/hook"); err != nil {
+		t.Fatal(err)
+	}
+	policy := Policy{AllowedHosts: []string{"127.0.0.1"}, AllowInsecure: true}
+	s := NewSender(store, policy, signer, delivery.NewGuardedClient(true, time.Second))
+	err = s.Send(context.Background(), job("cb-1"))
+	if !errors.Is(err, delivery.ErrPermanent) {
+		t.Fatalf("Send = %v, want a permanent failure", err)
+	}
+	if strings.Contains(err.Error(), a.srv.URL) || len(a.requests()) != 0 {
+		t.Fatalf("the request must not reach the app and the error must not hold the url: %v", err)
+	}
+}
+
+func TestSenderNetworkErrorStaysRetryable(t *testing.T) {
+	a := newApp(t, 200)
+	now := testNow
+	s, _, _ := newTestSender(t, a, &now)
+	a.srv.Close() // connection refused: a genuine transient error
+	err := s.Send(context.Background(), job("cb-1"))
+	if err == nil || errors.Is(err, delivery.ErrPermanent) {
+		t.Fatalf("Send = %v, want a retryable error", err)
+	}
 }

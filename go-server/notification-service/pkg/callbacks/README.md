@@ -14,11 +14,14 @@ Where an app integration (such as Taskify) is called back, and the sender that c
 | 408, 429, 5xx, network error, no URL set | retried (12 attempts, about 5 hours: 30 seconds, doubling, one hour cap) |
 | any other status (including 3xx: redirects are never followed) | permanent: the job is dead |
 
-Calls use `delivery.NewGuardedClient`: no redirects, no proxy, a 10 second timeout, and (unless `AllowInsecure`) a connect-time refusal of loopback, private and link-local addresses. Errors drop the transport's URL; logs and `last_error` never hold the URL, path, body, signature or secret. A dead callback is logged by the server (`tenant_id`, `callback_id`, attempts) and counted in `callbacks_dead_total`.
+Calls use `delivery.NewGuardedClient`: no redirects, no proxy, a 10 second timeout, and (unless `AllowInsecure`) a connect-time refusal of loopback, private and link-local addresses (a refusal is permanent: the job is dead at once). Errors drop the transport's URL; logs and `last_error` never hold the URL, path, body, signature or secret. A dead callback is logged by the server (`tenant_id`, `callback_id`, attempts) and counted in `callbacks_dead_total`.
 
 ## Checking a signature (for app developers)
 
-Read the raw request body bytes, take `X-AgentPulse-Timestamp`, compute HMAC-SHA256 with the shared secret over `<timestamp>.<raw body>`, hex-encode, prefix `sha256=`, and compare in constant time. Reject timestamps that are too old for you (retries are signed again, so a fresh timestamp does not mean a new callback; deduplicate on `callbackId` in the body).
+Read the raw request body bytes, take `X-AgentPulse-Timestamp`, compute HMAC-SHA256 with the shared secret over `<timestamp>.<raw body>`, hex-encode, prefix `sha256=`, and compare in constant time. Delivery is at-least-once: the same body is re-sent on a retry, each time with a fresh timestamp and signature, so a fresh timestamp does not mean a new callback.
+
+- **Deduplicate on the `callbackId`** in the signed body: process each id once and answer 2xx for a repeat.
+- **Reject old timestamps:** refuse a request whose timestamp differs from your clock by more than a maximum skew (5 minutes recommended).
 
 Test vector:
 

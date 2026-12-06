@@ -171,3 +171,27 @@ func TestGuardedClientRefusesRedirectsAndPrivateAddresses(t *testing.T) {
 		t.Fatal("redirects must not be followed")
 	}
 }
+
+func TestJobSenderDoesNotAffectDefaultTenantWorkspaceJob(t *testing.T) {
+	js := &fakeJobSender{}
+	p := &scriptedProvider{}
+	d, out, store, _ := tenantSetup(p, nil)
+	d.WithJobSender(ChannelCallback, js)
+	msg := tenantMsg("n-1", ChannelEmail)
+	msg.TenantID, msg.RecipientID = "", ""
+	if n, err := out.Enqueue(context.Background(), msg); err != nil || n != 1 {
+		t.Fatalf("enqueue = %d, %v", n, err)
+	}
+	if n, err := d.RunOnce(context.Background()); err != nil || n != 1 {
+		t.Fatalf("RunOnce = %d, %v", n, err)
+	}
+	if len(p.reqs) != 1 {
+		t.Fatalf("workspace provider called %d times, want 1", len(p.reqs))
+	}
+	if len(js.jobs) != 0 {
+		t.Fatalf("job sender got %d jobs, want 0", len(js.jobs))
+	}
+	if j := onlyTenantJob(t, store); j.Status != StatusSent {
+		t.Fatalf("job = %+v", j)
+	}
+}

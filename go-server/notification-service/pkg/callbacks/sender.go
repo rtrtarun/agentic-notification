@@ -49,8 +49,8 @@ func (s *Sender) WithClock(now func() time.Time) *Sender {
 }
 
 // Send posts the job's message (the JSON body) to the tenant's callback URL. 2xx is success;
-// 408, 429, 5xx, network errors and "no callback URL set" are retried; any other answer, and a
-// URL the policy no longer allows, is permanent. Errors never carry the URL, body or signature.
+// 408, 429, 5xx, network errors and "no callback URL set" are retried; any other answer, a
+// URL the policy no longer allows and a private address are permanent. Errors never carry the URL, body or signature.
 func (s *Sender) Send(ctx context.Context, j delivery.Job) error {
 	if j.IsDefaultTenant() {
 		return fmt.Errorf("%w: a callback needs a tenant", delivery.ErrPermanent)
@@ -77,6 +77,10 @@ func (s *Sender) Send(ctx context.Context, j delivery.Job) error {
 
 	resp, err := s.client.Do(req)
 	if err != nil {
+		if errors.Is(err, delivery.ErrBlockedAddress) {
+			// The URL resolves to a private address; retrying for hours cannot change that.
+			return fmt.Errorf("%w: the callback url resolves to a blocked address", delivery.ErrPermanent)
+		}
 		return fmt.Errorf("post callback: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
