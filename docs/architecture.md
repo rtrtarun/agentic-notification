@@ -599,6 +599,32 @@ sequenceDiagram
     C-->>O: "Dismissed." with Undo (sends action undo)
 ```
 
+### 10.7 App notification (`POST /v1/notify`, milestone 40a-4c, Go only)
+
+An app backend (Taskify) sends one notification for one person. It is decided by the same four-layer pipeline, with a tenant branch (`pipeline.handleTenant`) that never touches the console workspace's preferences, overrides, tuning, targets or digest.
+
+```mermaid
+flowchart TD
+    A[POST /v1/notify<br/>API key only] --> B{valid? tenant not default}
+    B -- no --> E400[400 names the field]
+    B -- yes --> C[keyed lock on the event id<br/>id = n- + SHA-256 tenant, key]
+    C --> D{event id already stored?}
+    D -- yes --> E200[200 duplicate<br/>stored class and status]
+    D -- no --> F[locked workspace critical rules,<br/>then the tenant's rules, else standard]
+    F --> G[dedup with tenant keys<br/>critical is tagged, never merged]
+    G --> H{critical?}
+    H -- yes --> I[read the person's email<br/>send inline to that one address<br/>in-app, status sent]
+    I -- send fails --> E503[forget dedup, store nothing<br/>503 Retry-After 5]
+    H -- no --> J[heuristic only, never a model<br/>mute, quiet hours, per-person budget,<br/>channels narrowed by the rule]
+    J --> K[queued or delayed email job,<br/>in-app only, or held: digest / budget_exceeded]
+    I --> L[save the event]
+    K --> L
+    L --> E202[202 id, attentionClass, decisionStatus]
+```
+
+Critical events skip every box between the rules and the save except the inline send: no classifier, preferences, budget, request or rule channels, async worker or workspace channels. A person with no address (or an instance with no email provider) gets in-app only. Everything that is not a bad request answers 503 with `Retry-After: 5`, which Taskify retries. Held events carry the tenant and recipient, so the workspace list and digest never show them.
+
+
 ---
 
 ## 11. The Data Contracts
@@ -1051,7 +1077,8 @@ Auth: **key** means the API key or a signed-in session; **admin** means an admin
 |---|---|---|
 | `GET /health`, `GET /healthz` | none | Liveness and readiness (`/healthz` is the same answer, for app integrations that probe it) |
 | `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/contact` | API key only (`X-API-Key` or `Authorization: Bearer`; a session is refused) | Milestone 40a-1, Go only: how an app integration's person can be reached. PUT replaces the whole contact. Tenant `default` is refused on every `/v1/` route |
-| `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Not evaluated by any endpoint until 40a-3 |
+| `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Evaluated by `POST /v1/notify` (40a-4c) |
+| `POST /v1/notify` | API key only | Milestone 40a-4c, Go only: one notification for one person of an app tenant, through the attention pipeline (section 10.7). 202 `{id, duplicate:false, attentionClass, decisionStatus}`, 200 `duplicate:true` with the stored values, 400 names the field, 503 + `Retry-After: 5` for every other failure. Route label `/v1/notify` |
 | `GET /metrics` | key | Prometheus metrics |
 | `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event; 202 with the decision, 200 `duplicate` on redelivery |
 | `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata); same pipeline as a webhook |

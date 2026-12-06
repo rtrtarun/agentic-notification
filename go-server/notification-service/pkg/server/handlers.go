@@ -85,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(v1TenantsPrefix+"/", v1(s.tenantsHandler))
 	mux.Handle(v1RulesPrefix, v1(s.tenantRulesHandler))
 	mux.Handle(v1RulesPrefix+"/", v1(s.tenantRulesHandler))
+	mux.Handle(v1NotifyPath, v1(s.tenantNotifyHandler))
 	mux.Handle("/webhooks/github", s.corsMiddleware(s.loggingMiddleware(
 		s.webhookAuthMiddleware(s.timeoutMiddleware(http.HandlerFunc(s.githubWebhookHandler))))))
 	return requestIDMiddleware(s.tracer.Middleware(traceRoute, mux))

@@ -18,6 +18,14 @@ import (
 // It skips the test when no database is configured; the role needs CREATEDB.
 func OpenIsolated(t testing.TB) *sql.DB {
 	t.Helper()
+	conn, _ := OpenIsolatedURL(t)
+	return conn
+}
+
+// OpenIsolatedURL is OpenIsolated that also returns the address of the new database, for a test
+// that starts a whole service against it.
+func OpenIsolatedURL(t testing.TB) (*sql.DB, string) {
+	t.Helper()
 	admin := Open(t)
 	var b [6]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -50,5 +58,5 @@ func OpenIsolated(t testing.TB) *sql.DB {
 	if err := db.MigrateLocked(ctx, conn); err != nil {
 		t.Fatalf("migrate test database: %v", err)
 	}
-	return conn
+	return conn, address.String()
 }

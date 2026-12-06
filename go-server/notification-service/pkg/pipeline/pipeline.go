@@ -78,8 +78,11 @@ type Pipeline struct {
 	deduper      dedup.Deduper
 	budget       budget.Budget
 	async        bool
-	tracer       *telemetry.Tracer
-	logger       *slog.Logger
+	tenants      *Tenants
+	// tenantClassifier is the built-in heuristic, the only classifier a tenant event ever meets.
+	tenantClassifier attention.Classifier
+	tracer           *telemetry.Tracer
+	logger           *slog.Logger
 }
 
 func New(
@@ -167,6 +170,9 @@ func (p *Pipeline) Handle(ctx context.Context, evt event.Event) (event.Event, er
 }
 
 func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, error) {
+	if !evt.IsDefaultTenant() {
+		return p.handleTenant(ctx, evt)
+	}
 	exists, err := p.eventRepo.Exists(ctx, evt.ID)
 	if err != nil {
 		return evt, fmt.Errorf("check duplicate delivery: %w", err)
@@ -233,10 +239,15 @@ func (p *Pipeline) enqueueDelivery(ctx context.Context, evt event.Event) {
 
 // logDirect records a critical delivery next to the queued ones.
 func (p *Pipeline) logDirect(ctx context.Context, evt event.Event, sendErr error) {
+	p.logDirectMessage(ctx, &evt, deliveryMessage(evt), sendErr)
+}
+
+// logDirectMessage records an inline delivery of m. Its failure is only logged.
+func (p *Pipeline) logDirectMessage(ctx context.Context, evt *event.Event, m delivery.Message, sendErr error) {
 	if p.outbox == nil {
 		return
 	}
-	if err := p.outbox.RecordDirect(ctx, deliveryMessage(evt), p.deliverySvc.ProviderName(), sendErr); err != nil {
+	if err := p.outbox.RecordDirect(ctx, m, p.deliverySvc.ProviderName(), sendErr); err != nil {
 		p.logger.Warn("log critical delivery failed", "event_id", evt.ID, "error", delivery.RedactError(err))
 	}
 }
@@ -462,6 +473,9 @@ func (p *Pipeline) applyBudget(ctx context.Context, evt *event.Event, overridden
 // The returned event carries the decision to store; delivery is queued here when
 // the event will interrupt.
 func (p *Pipeline) ProcessPending(ctx context.Context, evt event.Event) (event.Event, error) {
+	if !evt.IsDefaultTenant() {
+		return evt, ErrTenantEvent
+	}
 	if evt.AttentionClass == event.AttentionCritical {
 		return evt, attention.ErrCritical
 	}
@@ -485,6 +499,9 @@ func (p *Pipeline) ProcessPending(ctx context.Context, evt event.Event) (event.E
 // ended. It reports whether the event changed and needs its decision stored; a
 // critical event is refused and never changes.
 func (p *Pipeline) ReleaseDelayed(ctx context.Context, evt event.Event) (event.Event, bool, error) {
+	if !evt.IsDefaultTenant() {
+		return evt, false, ErrTenantEvent
+	}
 	if evt.AttentionClass == event.AttentionCritical {
 		return evt, false, attention.ErrCritical
 	}

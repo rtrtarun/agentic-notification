@@ -12,6 +12,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/attention"
 	"github.com/agentpulse/notification-service/pkg/attention/llm"
 	"github.com/agentpulse/notification-service/pkg/auth"
@@ -82,10 +83,12 @@ type Server struct {
 	channelTester   *channels.Tester
 	preferences     *preferences.Service
 	contacts        *contacts.Service
-	// tenantPreferences are app integration people's preferences; nothing evaluates them yet.
+	// tenantPreferences are app integration people's preferences, applied to their non-critical events.
 	tenantPreferences *preferences.TenantService
 	tenantRules       *rules.TenantService
-	broker            *stream.Broker
+	// appNotify serves POST /v1/notify.
+	appNotify *appnotify.Service
+	broker    *stream.Broker
 	// shutdown is closed when the server stops, so live streams end instead of delaying shutdown.
 	shutdown        chan struct{}
 	shutdownOnce    sync.Once
@@ -251,6 +254,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	if attentionBudget != nil {
 		s.eventPipeline.WithBudget(attentionBudget)
 	}
+	s.initTenantNotify(eventRepo, cfg)
 	if queue, ok := eventRepo.(event.WorkQueue); ok {
 		s.attentionWorker = attention.NewWorker(queue, s.eventPipeline, logger).WithInterval(cfg.AttentionWorkerInterval)
 		if cfg.AttentionAsync {
@@ -490,4 +494,18 @@ func (s *Server) initPersonalPreferencesStore() preferences.PersonalStore {
 		return preferences.NewMemoryPersonalStore()
 	}
 	return preferences.NewPostgresPersonalStore(s.sqlDB)
+}
+
+// initTenantNotify turns on tenant events in the pipeline and builds the service behind
+// POST /v1/notify. Email is available to app users when an email provider is configured; the
+// provider list is the same one the dispatcher sends tenant jobs with.
+func (s *Server) initTenantNotify(repo event.Repository, cfg *config.Config) {
+	s.eventPipeline.WithTenants(pipeline.Tenants{
+		Rules:           s.tenantRules,
+		Preferences:     s.tenantPreferences,
+		Contacts:        s.contacts,
+		EmailConfigured: emailProvider(cfg) != nil,
+	})
+	reader, _ := repo.(event.TenantDecisionReader)
+	s.appNotify = appnotify.NewService(s.eventPipeline, reader)
 }

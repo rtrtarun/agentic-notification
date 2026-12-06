@@ -123,6 +123,17 @@ Open the event: its decision reason names the override ("never notify override f
 ### Digests are empty, or something was held that should not be
 A digest covers events whose outcome is `digest` or `delayed` since the last one. If it is empty, nothing was held: check Activity for outcomes. If something was held that should not be, open it and press "Explain in words": it names the rule, any override and whether Attention Intelligence took part. To stop Attention refining a rule, edit the rule and turn off "Let Attention refine this"; to stop it everywhere set `ATTENTION_CLASSIFY=false`. A digest is only delivered when `NOTIFY_DIGEST_CHANNELS` names a configured channel; otherwise it is stored and visible under Digests. Digests are made every `ATTENTION_DIGEST_EVERY` after start (`24h` is typical) or by an admin on request.
 
+### An app user was not emailed (`POST /v1/notify`)
+Read the `decisionStatus` and reason of the event first (the 202 answer carries the status; the reason is stored with the event). Then, in this order:
+- `sent` with "in-app only: no email provider is configured": configure SMTP or Novu (see deployment.md). Nothing was queued.
+- `sent` with "in-app only: no email address on file", or a critical event that reached nobody: the person has no contact. `PUT /v1/tenants/{tenantId}/users/{userId}/contact` with their email. A tenant event is never sent to the workspace's channels instead.
+- `digest` (or `held`): a mute in the person's preferences (a mute holds even an event sent with `bypassDigest`; only a critical event overrides it), a background rule or a digest-only `channels` list, or the request or rule allowed only Slack or webhook, which are not delivered to app users yet. `GET /v1/tenants/{tenantId}/users/{userId}/preferences` and `GET /v1/rules?tenantId=` show the settings.
+- `budget_exceeded`: the person used their hour's interruptions (`ATTENTION_BUDGET_PER_HOUR`, counted per person). In-app is unaffected.
+- `delayed`: the person is in quiet hours; the email job is due when the window ends.
+- `queued` but nothing arrived: no Go dispatcher is running (`DISPATCHER_ENABLED=false` everywhere), or the job is dead. `GET /api/deliveries` does not list tenant jobs; look in `delivery_jobs` where `tenant_id <> 'default'` (`status`, `last_error`, addresses are masked as `<email>`). "recipient has no email contact" means the contact was removed after queueing.
+- Taskify reports 503 for a critical event: the inline email failed (the log says `tenant notify failed` with the masked reason). Nothing was stored; Taskify's retry sends it again once the mail server answers.
+- Logs and spans never carry a tenant id, user id, title, body or address; use the `event_id` (the answer's `id`).
+
 ## Deploying
 
 0. Pick the release: images are tagged with the version from the `VERSION` file (for example `0.40.0`, `0.40`, `latest`, `sha-<commit>`); deploy a version tag, not `latest`. After the rollout `GET /health` must return that `version`. See [deployment.md](deployment.md#releases-and-images).

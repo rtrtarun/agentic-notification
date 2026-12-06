@@ -263,3 +263,24 @@ func (r *PostgresRepository) DeleteOlderThan(ctx context.Context, cutoff time.Ti
 func nullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
 }
+
+// TenantDecision implements TenantDecisionReader. The tenant is part of the WHERE clause.
+func (r *PostgresRepository) TenantDecision(ctx context.Context, tenantID, id string) (TenantDecision, bool, error) {
+	rows, err := r.queryer.QueryContext(ctx,
+		`SELECT attention_class, COALESCE(decision_status, '') FROM events WHERE id = $1 AND tenant_id = $2`, id, tenantID)
+	if err != nil {
+		return TenantDecision{}, false, fmt.Errorf("read tenant event decision: %w", err)
+	}
+	defer rows.Close()
+	var d TenantDecision
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return TenantDecision{}, false, fmt.Errorf("read tenant event decision: %w", err)
+		}
+		return TenantDecision{}, false, nil
+	}
+	if err := rows.Scan(&d.AttentionClass, &d.Status); err != nil {
+		return TenantDecision{}, false, fmt.Errorf("scan tenant event decision: %w", err)
+	}
+	return d, true, nil
+}
