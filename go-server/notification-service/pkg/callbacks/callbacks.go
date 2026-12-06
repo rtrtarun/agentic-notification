@@ -69,7 +69,7 @@ func (p Policy) Validate(rawURL string) error {
 	if err != nil || u.Hostname() == "" {
 		return &ValidationError{"url", "must be an absolute https url"}
 	}
-	if u.Scheme != "https" && !(p.AllowInsecure && u.Scheme == "http") {
+	if u.Scheme != "https" && (!p.AllowInsecure || u.Scheme != "http") {
 		return &ValidationError{"url", "must use https"}
 	}
 	if u.User != nil {

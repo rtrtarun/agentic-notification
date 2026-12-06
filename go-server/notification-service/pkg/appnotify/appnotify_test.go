@@ -164,7 +164,7 @@ func TestSubmitBuildsTheEvent(t *testing.T) {
 	if _, has := fp.events[1].Payload["priorityHint"]; has {
 		t.Error("an empty priorityHint must not be copied")
 	}
-	if fp.events[1].RequestedChannels != nil && len(fp.events[1].RequestedChannels) != 0 {
+	if len(fp.events[1].RequestedChannels) != 0 {
 		t.Errorf("channels = %v", fp.events[1].RequestedChannels)
 	}
 }
