@@ -67,6 +67,13 @@ The database connection goes through a pooler (for Neon, a host with `-pooler`),
   `UPDATE delivery_jobs SET status = 'pending', attempts = 0, next_attempt_at = NOW(), last_error = '' WHERE channel = 'callback' AND status = 'dead' AND event_id = '<callback id>';`
 - **The app rejects the signature:** it must hash `<X-AgentPulse-Timestamp>.<raw body bytes>` with the shared secret (test vector in `pkg/callbacks/README.md`) and compare with `X-AgentPulse-Signature` in constant time; each retry has a new timestamp and signature but the same body.
 
+### Action links say "This link isn't valid" (tenant apps, milestone 40b-3)
+- **Every link:** `ACTIONS_SIGNING_SECRET` is unset on this instance, or was rotated after the links were sent (rotating voids every open link), or two instances have different secrets.
+- **One link:** the notification was purged (`EVENT_RETENTION` under 7 days), the link was altered or truncated by a mail client, or it belongs to another person. "This link has expired" is a separate page: links last 7 days from the notification.
+- **"This can't be done right now" (503):** `ACTIONS_CALLBACK_SECRET` is unset, or the tenant has no callback URL (`PUT /v1/tenants/{tenantId}/callback`). The link is not used up; it works once that is fixed.
+- **"Something went wrong" (500):** a store failure; the link is not used up. The log line `action request failed` has the error text, never the token.
+- **The proxy answers 401 or 403:** it must let `/v1/actions/` through without an API key. Do not log the request path there: it holds the token.
+
 ### Webhooks return 401
 Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitHub webhook settings. Logs show `rejected webhook with invalid signature`.
 

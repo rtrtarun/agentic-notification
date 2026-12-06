@@ -33,3 +33,5 @@ Tests: provider behaviour, the store contract (memory; PostgreSQL under `-tags i
 - `Dispatcher.WithMaxAttempts(channel, n)` sets one channel's attempt limit; every other channel keeps the global one. `WithDeadLetterHook(fn)` is called after a job dies.
 - `ChannelCallback` (`"callback"`) marks an app callback job (`event_id` is the callback id, so `UNIQUE (event_id, channel)` makes the enqueue idempotent). It is not a routing channel: `ParseChannels` refuses it and the outbox never routes to it. The sender is `pkg/callbacks`.
 - `NewGuardedClient(blockPrivate, timeout)` is the HTTP client for URLs a person configured: no redirects, no proxy, and with `blockPrivate` a connect-time refusal of loopback, private and link-local addresses. `WebhookProvider` and the callback sender both use it.
+
+**`PostgresStore.EnqueueTx` (40b-3)** is `Enqueue` on the caller's transaction (`Execer`), so `pkg/actions` can queue a callback job in the same transaction that marks an action link used. The SQL stays here.

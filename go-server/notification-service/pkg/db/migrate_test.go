@@ -121,14 +121,14 @@ func TestMigrateTwiceChangesNothing(t *testing.T) {
 }
 
 // TestMigrateAppendsTenantPreferencesLast guards milestone 40a-4a: the tenant_preferences
-// table is appended after every earlier statement but the 40a-4b columns, the 40b-1 statements and the 40b-2 table, keyed by tenant and person, with the
+// table is appended after every earlier statement but the 40a-4b columns, the 40b-1 statements, the 40b-2 table and the 40b-3 table, keyed by tenant and person, with the
 // constraints that keep quiet hours all-or-nothing and the mutes an array.
 func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-7]
+	last := exec.statements[len(exec.statements)-8]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
 		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
@@ -153,7 +153,7 @@ func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 3 // the three 40b-1 statements follow
+	n := len(exec.statements) - 4 // the three 40b-1 statements and the 40b-2 table follow, then the 40b-3 table
 	want := []string{
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''",
@@ -175,7 +175,7 @@ func TestMigrateAppendsTenantFeedbackStatementsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements)
+	n := len(exec.statements) - 1 // the 40b-2 and 40b-3 tables follow
 	want := []string{
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''",
@@ -188,14 +188,14 @@ func TestMigrateAppendsTenantFeedbackStatementsLast(t *testing.T) {
 	}
 }
 
-// TestMigrateAppendsTenantCallbacksLast guards milestone 40b-2: tenant_callbacks is the last
-// statement, one row per tenant, additive and idempotent, and holds no secret column.
-func TestMigrateAppendsTenantCallbacksLast(t *testing.T) {
+// TestMigrateAppendsTenantCallbacksSecondToLast guards milestone 40b-2: tenant_callbacks is the
+// statement before action_tokens_used (milestone 40b-3), one row per tenant, additive and idempotent, and holds no secret column.
+func TestMigrateAppendsTenantCallbacksSecondToLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-1]
+	last := exec.statements[len(exec.statements)-2]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_callbacks (",
 		"tenant_id  TEXT PRIMARY KEY",
@@ -211,5 +211,28 @@ func TestMigrateAppendsTenantCallbacksLast(t *testing.T) {
 	}
 	if strings.Count(strings.Join(exec.statements, "\n"), "tenant_callbacks (") != 1 {
 		t.Error("tenant_callbacks must be created exactly once")
+	}
+}
+
+// TestMigrateAppendsActionTokensUsedLast guards milestone 40b-3: action_tokens_used is the last
+// statement, keyed by the token's hash, additive and idempotent, and holds no token column.
+func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
+	exec := &recordingExecer{}
+	if err := Migrate(context.Background(), exec); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	last := exec.statements[len(exec.statements)-1]
+	for _, want := range []string{
+		"CREATE TABLE IF NOT EXISTS action_tokens_used (",
+		"token_hash TEXT PRIMARY KEY",
+		"tenant_id  TEXT NOT NULL",
+		"used_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+	} {
+		if !strings.Contains(last, want) {
+			t.Errorf("the action_tokens_used statement lacks %q:\n%s", want, last)
+		}
+	}
+	if strings.Contains(last, "token TEXT") || strings.Count(strings.Join(exec.statements, "\n"), "action_tokens_used (") != 1 {
+		t.Error("the table stores the token's hash only, and is created exactly once")
 	}
 }

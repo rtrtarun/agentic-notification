@@ -17,3 +17,5 @@ Tests cover signals with context, scope mapping, critical refusal, signal-only c
 - `idempotencyKey` (optional, recommended): the row id is `f-` plus 32 hex characters of SHA-256(tenant, NUL, key) and the insert is `ON CONFLICT (id) DO NOTHING`, so a retry is a no-op and the first body wins.
 - `TenantStore` (`AddTenant`, `ListTenant`) is implemented by `MemoryStore` and `PostgresStore`; the tenant is always an argument. The console `Store` (`Add`, `List`) reads and writes tenant `default` only, so tenant rows never reach learning, tuning or the console.
 - Table `feedback` gains `snooze_duration` and `task_id` (`NOT NULL DEFAULT ''`); tenant rows reuse `tenant_id`, `user_id` and `action`. `tenantStoreContract` runs on memory and, under `-tags integration`, on PostgreSQL.
+
+**`PostgresStore.AddTenantTx` (40b-3)** is `AddTenant` on the caller's transaction (`Execer`): `pkg/actions` records a click's signal in the transaction that marks the link used. The memory store's `AddTenant` is used the same way.

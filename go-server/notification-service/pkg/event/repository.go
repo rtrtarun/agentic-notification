@@ -45,9 +45,7 @@ func (r *InMemoryRepository) Save(ctx context.Context, evt Event) error {
 			return nil
 		}
 	}
-	if evt.CreatedAt.IsZero() {
-		evt.CreatedAt = time.Now().UTC()
-	}
+	evt.CreatedAt = storedTime(evt.CreatedAt)
 	r.events = append(r.events, evt)
 	if evt.AttentionPending {
 		r.markPending(evt.ID)
@@ -129,4 +127,15 @@ func (r *InMemoryRepository) TenantDecision(ctx context.Context, tenantID, id st
 		}
 	}
 	return TenantDecision{}, false, nil
+}
+
+// storedTime is the creation time as every store keeps it: UTC, truncated to microseconds (the
+// precision of PostgreSQL's timestamptz), and the current time when t is zero. The same value
+// in both stores keeps anything derived from it, such as an action token's expiry, identical
+// across stores and across a round trip.
+func storedTime(t time.Time) time.Time {
+	if t.IsZero() {
+		t = time.Now()
+	}
+	return t.UTC().Truncate(time.Microsecond)
 }
