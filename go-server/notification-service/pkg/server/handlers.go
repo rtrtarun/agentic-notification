@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	v1 := func(h http.HandlerFunc) http.Handler { return protected(s.serviceOnly(h)) }
 	mux.Handle(v1TenantsPrefix+"/", v1(s.tenantsHandler))
 	mux.Handle(v1FeedbackPath, v1(s.tenantFeedbackHandler))
+	mux.Handle(v1AnalyticsFeedbackPath, v1(s.tenantFeedbackAnalyticsHandler))
 	mux.Handle(v1RulesPrefix, v1(s.tenantRulesHandler))
 	mux.Handle(v1RulesPrefix+"/", v1(s.tenantRulesHandler))
 	mux.Handle(v1NotifyPath, v1(s.tenantNotifyHandler))

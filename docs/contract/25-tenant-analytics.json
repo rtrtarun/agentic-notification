@@ -1,0 +1,133 @@
+{
+  "name": "GET /v1/analytics/feedback: counts by event type and label (several labels, none, a malformed value), repeats counted once, unattributed feedback ignored, a critical notification counted and still sent, another tenant not mixed in, every refusal",
+  "goOnly": true,
+  "steps": [
+    {
+      "name": "the report needs the key",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback?tenantId=tenant_dev" },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a rule makes escalations critical",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "esc", "attentionClass": "critical", "matchAny": [ { "eventTypes": [ "task.escalated" ] } ] } },
+      "expect": { "status": 201, "present": [ "id" ] }
+    },
+    {
+      "name": "a standard notification with two labels",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "an-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you an-1", "body": "Fix the login page (an-1)", "payload": { "taskId": "t-1", "labels": [ "backend", "ui", 7 ] } } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard" }, "present": [ "id" ] },
+      "save": { "stdId": "id" }
+    },
+    {
+      "name": "a critical notification with one label",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "an-2", "source": "taskify", "eventType": "task.escalated", "title": "Asha assigned you an-2", "body": "Fix the login page (an-2)", "payload": { "taskId": "t-2", "labels": [ "backend" ] } } },
+      "expect": { "status": 202, "json": { "attentionClass": "critical", "decisionStatus": "sent" }, "present": [ "id" ] },
+      "save": { "critId": "id" }
+    },
+    {
+      "name": "a notification whose labels is not a list counts under the null label",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u2", "idempotencyKey": "an-3", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you an-3", "body": "Fix the login page (an-3)", "payload": { "taskId": "t-3", "labels": "backend" } } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard" }, "present": [ "id" ] },
+      "save": { "oddId": "id" }
+    },
+    {
+      "name": "another tenant's notification with the same type and label",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_other", "userId": "u1", "idempotencyKey": "an-o", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you an-o", "body": "Fix the login page (an-o)", "payload": { "taskId": "t-1", "labels": [ "backend" ] } } },
+      "expect": { "status": 202, "present": [ "id" ] },
+      "save": { "otherId": "id" }
+    },
+    {
+      "name": "acted, twice (a repeat counts once)",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "acted", "notificationId": "{{stdId}}" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "acted again",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "acted", "notificationId": "{{stdId}}" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "muted on the critical notification",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "muted", "notificationId": "{{critId}}" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "dismissed on the odd one",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u2", "signal": "dismissed", "notificationId": "{{oddId}}" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "opened is recorded but not one of the counts",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u2", "signal": "opened", "notificationId": "{{oddId}}" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "unattributed feedback is ignored",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "acted", "taskId": "t-unknown" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "the report counts every row by hand",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback?tenantId=tenant_dev", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": {
+        "status": 200,
+        "json": {
+          "tenantId": "tenant_dev",
+          "truncated": false,
+          "groups": [
+            { "eventType": "task.assigned", "label": null, "delivered": 1, "acted": 0, "dismissed": 1, "muted": 0, "snoozed": 0, "users": 1 },
+            { "eventType": "task.assigned", "label": "backend", "delivered": 1, "acted": 1, "dismissed": 0, "muted": 0, "snoozed": 0, "users": 1 },
+            { "eventType": "task.assigned", "label": "ui", "delivered": 1, "acted": 1, "dismissed": 0, "muted": 0, "snoozed": 0, "users": 1 },
+            { "eventType": "task.escalated", "label": "backend", "delivered": 1, "acted": 0, "dismissed": 0, "muted": 1, "snoozed": 0, "users": 1 }
+          ]
+        },
+        "present": [ "since" ]
+      }
+    },
+    {
+      "name": "another tenant sees only its own notification",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback?tenantId=tenant_other", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "tenantId": "tenant_other", "groups": [ { "eventType": "task.assigned", "label": "backend", "delivered": 1, "acted": 0, "dismissed": 0, "muted": 0, "snoozed": 0, "users": 1 } ] } }
+    },
+    {
+      "name": "a tenant with nothing has no groups",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback?tenantId=tenant_none", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "tenantId": "tenant_none", "groups": [], "truncated": false } }
+    },
+    {
+      "name": "the critical notification is still critical and sent after the report",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "an-2", "source": "taskify", "eventType": "task.escalated", "title": "Asha assigned you an-2", "body": "Fix the login page (an-2)", "payload": { "taskId": "t-2", "labels": [ "backend" ] } } },
+      "expect": { "status": 200, "json": { "attentionClass": "critical", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "a since in the future is refused",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback?tenantId=tenant_dev&since=2999-01-01T00:00:00Z", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a since more than 366 days back is refused",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback?tenantId=tenant_dev&since=2000-01-01T00:00:00Z", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a malformed since is refused",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback?tenantId=tenant_dev&since=yesterday", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing tenantId is refused",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "the default tenant is refused in any letter case",
+      "request": { "method": "GET", "path": "/v1/analytics/feedback?tenantId=DeFaulT", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "only GET is allowed",
+      "request": { "method": "POST", "path": "/v1/analytics/feedback?tenantId=tenant_dev", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 405 }
+    }
+  ]
+}

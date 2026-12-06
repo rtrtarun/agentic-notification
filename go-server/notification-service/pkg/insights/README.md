@@ -9,3 +9,11 @@ Read-only analytics and the activity timeline, computed from the notification hi
 It reads through the `Source` interface, which `inbox.Service` satisfies. Nothing here changes an event or a decision.
 
 Limits: it works over the newest 1000 events (the event store list limit) and the newest actions; it is not a data warehouse.
+
+## Tenant feedback report (milestone 40c-1)
+
+`TenantFeedback.Report(ctx, tenantID, since)` serves `GET /v1/analytics/feedback`: for one app tenant, by event type and each string in `payload.labels` (or `null`), the distinct notifications `delivered` (decision `sent` or `queued`), `acted`, `dismissed`, `muted` and `snoozed` (at least one attributed signal each, so repeats count once) and the distinct `users` (recipients). The population is the tenant's notifications stored at or after `since` (default 30 days ago; not in the future, at most 366 days back). At most 1000 rows, then `Truncated`. The definitions are in [docs/app-integration.md](../../../../docs/app-integration.md#feedback-analytics).
+
+- `TenantFeedbackStore` is the interface; `MemoryTenantFeedbackStore` loops over `event.InMemoryRepository.ListTenantSince` and `feedback.TenantStore.ListTenant`; `PostgresTenantFeedbackStore` is one SQL statement over `events` and `feedback` (a lateral expansion of `payload.labels` guarded by `jsonb_typeof`, `COUNT(DISTINCT ...) FILTER`). It reads only; no table or index is added.
+- One contract (`tenantFeedbackContract`, a hand-counted fixture) runs on memory in `go test` and on PostgreSQL under `-tags integration` (`dbtest.OpenIsolated`).
+- The tenant is always an argument and every read filters `tenant_id` (never `default`), so another tenant's and the console's rows are never counted. Nothing here changes an event or a decision; a critical notification is counted like any other.
