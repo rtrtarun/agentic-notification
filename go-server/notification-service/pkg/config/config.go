@@ -439,7 +439,7 @@ func validActionsBaseURL(raw string) (string, error) {
 		return "", errors.New("ACTIONS_PUBLIC_BASE_URL must be an absolute url")
 	}
 	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
-	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
 		return "", errors.New("ACTIONS_PUBLIC_BASE_URL must use https (http only for localhost or 127.0.0.1)")
 	}
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") {
