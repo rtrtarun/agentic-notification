@@ -1,0 +1,188 @@
+{
+  "name": "POST /v1/feedback: by notification id, by task id and unattributed; a keyed repeat; every refusal; another tenant's or person's notification is 404; muted feedback never changes routing and never touches a critical event",
+  "goOnly": true,
+  "steps": [
+    {
+      "name": "feedback needs the key",
+      "request": { "method": "POST", "path": "/v1/feedback", "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "taskId": "t-1" } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a rule makes escalations critical",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "esc", "attentionClass": "critical", "matchAny": [ { "eventTypes": [ "task.escalated" ] } ] } },
+      "expect": { "status": 201, "present": [ "id" ] }
+    },
+    {
+      "name": "a standard notification about task t-1",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "fb-std", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you fb-std", "body": "Fix the login page (fb-std)", "payload": { "taskId": "t-1" } } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard" }, "present": [ "id" ] },
+      "save": { "stdId": "id" }
+    },
+    {
+      "name": "a critical notification about task t-2",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "fb-crit", "source": "taskify", "eventType": "task.escalated", "title": "Asha assigned you fb-crit", "body": "Fix the login page (fb-crit)", "payload": { "taskId": "t-2" } } },
+      "expect": { "status": 202, "json": { "attentionClass": "critical", "decisionStatus": "sent" }, "present": [ "id" ] },
+      "save": { "critId": "id" }
+    },
+    {
+      "name": "feedback by notification id is recorded",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "notificationId": "{{stdId}}", "idempotencyKey": "f-1" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "the same idempotency key again is 202 too (a no-op)",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "notificationId": "{{stdId}}", "idempotencyKey": "f-1" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "feedback by task id attaches to the latest notification of the task",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "acted", "taskId": "t-1" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "feedback for a task with no notification is kept unattributed",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "dismissed", "taskId": "t-unknown" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "snoozed carries a duration",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "snoozed", "notificationId": "{{stdId}}", "snoozeDuration": "2h", "reason": "later" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "notification id and task id together are fine",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "notificationId": "{{stdId}}", "taskId": "t-1" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "signal opened is accepted",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "taskId": "t-1" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "signal acted is accepted",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "acted", "taskId": "t-1" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "signal dismissed is accepted",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "dismissed", "taskId": "t-1" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "signal muted is accepted",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "muted", "taskId": "t-1" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "muted feedback on a critical notification is recorded",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "muted", "notificationId": "{{critId}}" } },
+      "expect": { "status": 202, "json": { "status": "recorded" } }
+    },
+    {
+      "name": "a critical notification afterwards is still critical and sent",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "fb-crit-2", "source": "taskify", "eventType": "task.escalated", "title": "Asha assigned you fb-crit-2", "body": "Fix the login page (fb-crit-2)" } },
+      "expect": { "status": 202, "json": { "attentionClass": "critical", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "muted feedback writes no mute: a standard notification is still delivered",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "fb-std-2", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you fb-std-2", "body": "Fix the login page (fb-std-2)" } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "neither notificationId nor taskId is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown signal is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "love", "taskId": "t-1" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "snoozed without snoozeDuration is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "snoozed", "taskId": "t-1" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "snoozeDuration on another signal is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "taskId": "t-1", "snoozeDuration": "2h" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a snoozeDuration without a unit is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "snoozed", "taskId": "t-1", "snoozeDuration": "2" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a snoozeDuration of 0h is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "snoozed", "taskId": "t-1", "snoozeDuration": "0h" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a reason over 1000 characters is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "taskId": "t-1", "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown field is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "taskId": "t-1", "note": "x" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing userId is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "taskId": "t-1", "signal": "opened" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing tenantId is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "userId": "u1", "taskId": "t-1", "signal": "opened" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a signal of the wrong type is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": 5, "taskId": "t-1" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "default", "userId": "u1", "signal": "opened", "taskId": "t-1" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "Default", "userId": "u1", "signal": "opened", "taskId": "t-1" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "DEFAULT", "userId": "u1", "signal": "opened", "taskId": "t-1" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "not JSON is 400",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "rawBody": "not json" },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "another tenant's notification is 404",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_other", "userId": "u1", "signal": "opened", "notificationId": "{{stdId}}" } },
+      "expect": { "status": 404, "json": { "error": "notification not found" } }
+    },
+    {
+      "name": "another person's notification is 404",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u2", "signal": "opened", "notificationId": "{{stdId}}" } },
+      "expect": { "status": 404, "json": { "error": "notification not found" } }
+    },
+    {
+      "name": "an unknown notification is 404, the same answer",
+      "request": { "method": "POST", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "signal": "opened", "notificationId": "tn-nope" } },
+      "expect": { "status": 404, "json": { "error": "notification not found" } }
+    },
+    {
+      "name": "GET /v1/feedback is 405",
+      "request": { "method": "GET", "path": "/v1/feedback", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 405, "json": { "error": "method not allowed" } }
+    }
+  ]
+}

@@ -33,8 +33,13 @@ const (
 )
 
 type contractFile struct {
-	Name  string         `json:"name"`
-	Steps []contractStep `json:"steps"`
+	Name string `json:"name"`
+	// GoOnly marks a file only this service passes yet. This runner replays every file; the Java
+	// runner skips the marked ones.
+	GoOnly bool `json:"goOnly"`
+	// Env is extra settings for this file's fresh service, applied on top of the shared environment.
+	Env   map[string]string `json:"env"`
+	Steps []contractStep    `json:"steps"`
 }
 
 type contractStep struct {
@@ -90,7 +95,7 @@ func TestContract(t *testing.T) {
 	}
 }
 
-func newContractServer(t *testing.T) http.Handler {
+func newContractServer(t *testing.T, env map[string]string) http.Handler {
 	t.Helper()
 	t.Setenv("API_KEY", contractKey)
 	t.Setenv("GITHUB_WEBHOOK_SECRET", contractSecret)
@@ -103,6 +108,9 @@ func newContractServer(t *testing.T) http.Handler {
 	t.Setenv("AUTH_BOOTSTRAP_EMAIL", "admin@contract.test")
 	t.Setenv("AUTH_BOOTSTRAP_PASSWORD", "a long contract admin password")
 	t.Setenv("AUTH_SIGNUP", "approval")
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +124,7 @@ func newContractServer(t *testing.T) http.Handler {
 }
 
 func runContractFile(t *testing.T, file contractFile) {
-	handler := newContractServer(t)
+	handler := newContractServer(t, file.Env)
 	vars := map[string]string{}
 	lastStep := time.Now().UTC()
 	for _, step := range file.Steps {

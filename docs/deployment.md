@@ -221,6 +221,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 The budget, the worker, agent traces and the Novu provider are implemented. Their PostgreSQL, Redis and real-service parts have only run in CI or against local fakes; try Novu with one test recipient before relying on it. 
 
 ### App notifications (`POST /v1/notify`, milestone 40a-4c)
+- App developers: the integration guide is [app-integration.md](app-integration.md).
 - The endpoint is Go only and needs the API key (`X-API-Key` or `Authorization: Bearer`). Java needs no change and does not serve it. Run one implementation per database (the dispatcher landmine in `agents.md` section 4).
 - **Email to app users needs two things.** An email provider (SMTP with `SMTP_HOST` and `SMTP_SENDER`, or Novu with `NOVU_API_KEY`); without one, nothing is queued or sent and every app user is told "in-app only" in the decision reason. And, for any email that is not critical, a Go dispatcher with `DISPATCHER_ENABLED=true` (the default) on at least one replica: a standard event is queued and the dispatcher sends it, to the address the person has at that moment, read from their contact. A **critical** event is emailed inline in the request and does not need the dispatcher.
 - A person with no contact gets in-app only (critical included): a tenant event is never sent to the workspace's Slack, Teams, SMS or default email recipients.

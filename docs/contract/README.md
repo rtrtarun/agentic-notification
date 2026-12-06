@@ -2,7 +2,9 @@
 
 The files in this folder are the shared contract for the Go service and the Java service. Each service has a test that reads these files, starts itself, replays the requests and checks the answers. If a service disagrees with a file, that service's build fails, so "the two services behave the same" is checked by tests rather than by reading code.
 
-The contract covers milestones 34 to 39 (18 files): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
+The contract covers milestones 34 to 39 (18 files that both services pass) and milestone 40 (files 19 to 23, Go only): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
+
+Files 19 to 23 (milestone 40, the `/v1` tenant API for app integrations) are **Go only**: they carry `"goOnly": true`, Go replays them and Java's `ContractTest` reports them as skipped (see [Go-only files](#go-only-files)). `19-tenant-basics.json`: `/healthz` without a key, `X-API-Key` and `Authorization: Bearer`, per-person contacts, tenant `default` refused in four letter cases on every verb. `20-tenant-rules.json`: `/v1/rules` (Taskify's three default rules, repeat, conflict, refusals, another tenant's rule is 404). `21-tenant-notify.json`: `POST /v1/notify` (202, 200 duplicate, every 400), per-person preferences, and the critical invariant over HTTP (a rule-made critical event is `sent` whatever the request channels, hint, mute or digest rule say). `22-tenant-feedback.json`: `POST /v1/feedback`. `23-tenant-actions.json`: the callback API `/v1/tenants/{tenantId}/callback`. Later phases of milestone 40 add 24 to 26.
 
 ## Environment both services run with
 
@@ -19,13 +21,15 @@ The contract covers milestones 34 to 39 (18 files): `/health`, `/webhooks/github
 | Database | none: events are kept in memory |
 | Channels | none: critical events are delivered to a logging provider |
 
-Every file starts a fresh service, so files do not depend on each other. Steps inside a file run in order and share state (dedup, stored events).
+A file may add settings of its own with a top-level `env` object (see below). Every file starts a fresh service, so files do not depend on each other. Steps inside a file run in order and share state (dedup, stored events).
 
 ## File format
 
 ```json
 {
   "name": "what this file proves",
+  "goOnly": true,
+  "env": { "SETTING": "value" },
   "steps": [
     {
       "name": "what this step proves",
@@ -53,6 +57,8 @@ Every file starts a fresh service, so files do not depend on each other. Steps i
 }
 ```
 
+- `goOnly: true` (top level, optional) marks a file that only the Go service passes yet. See [Go-only files](#go-only-files).
+- `env` (top level, optional) is a map of settings applied to that file's fresh service on top of the table above. Go's runner applies it today (`23-tenant-actions.json` sets `ACTIONS_CALLBACK_ALLOWED_HOSTS=callbacks.contract.test` and an `ACTIONS_CALLBACK_SECRET` of at least 32 bytes). Java ignores it; it only matters for files Java replays, and milestone 41a adds `env` support to both runners.
 - `sign: true` adds `X-Hub-Signature-256`, the HMAC-SHA256 of the exact body bytes with `contract-secret`.
 - `json` is a **subset** match: every key written must be present and equal; extra keys in the answer are fine. Arrays must have the same length, and each element is a subset match of the same position.
 - `bodyEmpty: true` requires an answer with no body at all (a JSON-RPC notification's 202).
@@ -60,6 +66,15 @@ Every file starts a fresh service, so files do not depend on each other. Steps i
 - `traceparent` checks the response's W3C header: `present` (false means no header at all), and when present a valid header with `traceId`, not `notTraceId`, a span other than `notSpanId`, and `sampled`.
 - `save` keeps a value of the answer by dotted path (`"rules.0.id"`; a number selects an array element); later `path` values and request bodies may use `{{variable}}`.
 - Fields that vary between runs (`createdAt`, generated ids) are never compared.
+
+## Go-only files
+
+Milestone 40 is Go only by the owner's decision, so its contract files cannot pass Java's build. A file with `"goOnly": true` is read by both runners, but:
+
+- Go's `TestContract` ignores the key and replays the file.
+- Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (`ContractTest`: 23 tests run, 5 skipped), never as passed and never silently absent.
+
+Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`. They are the ready-made target if Java parity for `/v1` is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove the key from a file when Java passes it.
 
 ## Running
 

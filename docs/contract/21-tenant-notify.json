@@ -1,0 +1,387 @@
+{
+  "name": "POST /v1/notify (accepted, duplicate, every refusal) and per-person preferences; critical events are sent whatever the request channels, hint, mute or digest rule say",
+  "goOnly": true,
+  "steps": [
+    {
+      "name": "a rule makes p1 events critical, and names only the digest channel",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "crit-p1", "attentionClass": "critical", "matchAny": [ { "payloadMatch": { "priority": "p1_critical" } } ], "channels": [ "digest" ] } },
+      "expect": { "status": 201, "present": [ "id" ] }
+    },
+    {
+      "name": "a rule holds low-priority events for the digest",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "low-digest", "matchAny": [ { "eventTypes": [ "task.low" ] } ], "channels": [ "digest" ] } },
+      "expect": { "status": 201, "present": [ "id" ] }
+    },
+    {
+      "name": "a rule makes FYI events background",
+      "request": { "method": "POST", "path": "/v1/rules", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "name": "fyi-background", "attentionClass": "background", "matchAny": [ { "eventTypes": [ "task.fyi" ] } ] } },
+      "expect": { "status": 201, "present": [ "id" ] }
+    },
+    {
+      "name": "notify needs the key",
+      "request": { "method": "POST", "path": "/v1/notify", "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a wrong key is 401",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "X-API-Key": "wrong" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a standard notification is accepted (202) and delivered in-app only (no email provider here)",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 202, "json": { "duplicate": false, "attentionClass": "standard", "decisionStatus": "sent" }, "present": [ "id" ] },
+      "save": { "firstId": "id" }
+    },
+    {
+      "name": "the same key again is 200 with the first answer",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "a different title", "body": "a different body" } },
+      "expect": { "status": 200, "json": { "duplicate": true, "attentionClass": "standard", "decisionStatus": "sent" }, "present": [ "id" ] }
+    },
+    {
+      "name": "a key belongs to the tenant, not the person: the same key for another person is a duplicate",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "X-API-Key": "contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u2", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 200, "json": { "duplicate": true, "attentionClass": "standard", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "the same key in another tenant is a new notification",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "X-API-Key": "contract-key" }, "body": { "tenantId": "tenant_other", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 202, "json": { "duplicate": false, "attentionClass": "standard", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "the same key in that tenant again is its own duplicate",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "X-API-Key": "contract-key" }, "body": { "tenantId": "tenant_other", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 200, "json": { "duplicate": true } }
+    },
+    {
+      "name": "an empty priorityHint is accepted",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-hint-empty", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-hint-empty", "body": "Fix the login page (k-hint-empty)", "priorityHint": "" } },
+      "expect": { "status": 202, "json": { "duplicate": false, "attentionClass": "standard" } }
+    },
+    {
+      "name": "a missing tenantId is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "default", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "Default", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "DEFAULT", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a tenant id with a space is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "bad tenant", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing userId is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing idempotencyKey is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an idempotencyKey that is not printable ASCII is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "café", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you café", "body": "Fix the login page (café)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing eventType is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an eventType with a space is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an upper-case source is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "Taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing title is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a title with a line break is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "one\ntwo", "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing body is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown channel is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)", "channels": [ "pager" ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an empty channels list is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)", "channels": [] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a repeated channel is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)", "channels": [ "email", "email" ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown priorityHint is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)", "priorityHint": "urgent" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a bypassDigest that is not a boolean is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)", "payload": { "bypassDigest": "yes" } } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a payload that is not an object is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)", "payload": "x" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown field is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-1", "body": "Fix the login page (k-1)", "recipient": "u1" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a title of the wrong type is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-1", "source": "taskify", "eventType": "task.assigned", "title": 5, "body": "Fix the login page (k-1)" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "not JSON is 400",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "rawBody": "not json" },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "GET /v1/notify is 405",
+      "request": { "method": "GET", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 405, "json": { "error": "method not allowed" } }
+    },
+    {
+      "name": "a rule-made critical event is sent, although the request and the rule name only the digest channel",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-crit", "source": "taskify", "eventType": "task.escalated", "title": "Asha assigned you k-crit", "body": "Fix the login page (k-crit)", "channels": [ "digest" ], "payload": { "priority": "p1_critical" } } },
+      "expect": { "status": 202, "json": { "duplicate": false, "attentionClass": "critical", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "priorityHint critical alone never makes an event critical",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-hint", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-hint", "body": "Fix the login page (k-hint)", "priorityHint": "critical" } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "a rule that names only the digest channel holds a standard event",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-low", "source": "taskify", "eventType": "task.low", "title": "Asha assigned you k-low", "body": "Fix the login page (k-low)" } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard", "decisionStatus": "digest" } }
+    },
+    {
+      "name": "a background rule holds the event for the digest",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-fyi", "source": "taskify", "eventType": "task.fyi", "title": "Asha assigned you k-fyi", "body": "Fix the login page (k-fyi)" } },
+      "expect": { "status": 202, "json": { "attentionClass": "background", "decisionStatus": "digest" } }
+    },
+    {
+      "name": "bypassDigest lifts a background event to standard, never to critical",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-bypass", "source": "taskify", "eventType": "task.fyi", "title": "Asha assigned you k-bypass", "body": "Fix the login page (k-bypass)", "payload": { "bypassDigest": true } } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "preferences need the key",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/preferences" },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a person with none has 404",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "present": [ "error" ] }
+    },
+    {
+      "name": "PUT stores quiet hours and muted event types",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "quietHours": { "start": "22:00", "end": "07:00", "timezone": "Asia/Kolkata" }, "mutedEventTypes": [ "task.commented", "digest.*" ] } },
+      "expect": { "status": 200, "json": { "quietHours": { "start": "22:00", "end": "07:00", "timezone": "Asia/Kolkata" }, "mutedEventTypes": [ "task.commented", "digest.*" ] } }
+    },
+    {
+      "name": "an identical repeat is 200",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "X-API-Key": "contract-key" }, "body": { "quietHours": { "start": "22:00", "end": "07:00", "timezone": "Asia/Kolkata" }, "mutedEventTypes": [ "task.commented", "digest.*" ] } },
+      "expect": { "status": 200, "json": { "quietHours": { "start": "22:00", "end": "07:00", "timezone": "Asia/Kolkata" }, "mutedEventTypes": [ "task.commented", "digest.*" ] } }
+    },
+    {
+      "name": "GET reads them back",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "quietHours": { "start": "22:00", "end": "07:00", "timezone": "Asia/Kolkata" }, "mutedEventTypes": [ "task.commented", "digest.*" ] } }
+    },
+    {
+      "name": "PUT replaces: a missing quietHours is cleared",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "mutedEventTypes": [ "task.commented" ] } },
+      "expect": { "status": 200, "json": { "quietHours": null, "mutedEventTypes": [ "task.commented" ] } }
+    },
+    {
+      "name": "PUT with nothing set deletes the object",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "quietHours": null, "mutedEventTypes": [] } },
+      "expect": { "status": 200, "json": { "quietHours": null, "mutedEventTypes": [] } }
+    },
+    {
+      "name": "after that GET is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404 }
+    },
+    {
+      "name": "quiet hours with the same start and end is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "quietHours": { "start": "07:00", "end": "07:00", "timezone": "UTC" } } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a start that is not HH:MM is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "quietHours": { "start": "7pm", "end": "07:00", "timezone": "UTC" } } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an hour of 24 is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "quietHours": { "start": "24:00", "end": "07:00", "timezone": "UTC" } } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown timezone is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "quietHours": { "start": "22:00", "end": "07:00", "timezone": "Mars/Base" } } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "the timezone Local is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "quietHours": { "start": "22:00", "end": "07:00", "timezone": "Local" } } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a missing timezone is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "quietHours": { "start": "22:00", "end": "07:00" } } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a muted pattern that is not valid is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "mutedEventTypes": [ "task.[x" ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a repeated muted pattern is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "mutedEventTypes": [ "task.*", "task.*" ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "an unknown field is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "mutedSources": [ "github" ] } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "not JSON is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "rawBody": "not json" },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a refused PUT saved nothing",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404 }
+    },
+    {
+      "name": "tenant default is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/default/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/default/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/default/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/Default/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/Default/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/Default/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/DEFAULT/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/DEFAULT/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/DEFAULT/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "POST on preferences is 405",
+      "request": { "method": "POST", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 405, "json": { "error": "method not allowed" } }
+    },
+    {
+      "name": "mute every event type for this person",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" }, "body": { "mutedEventTypes": [ "*" ] } },
+      "expect": { "status": 200, "json": { "mutedEventTypes": [ "*" ] } }
+    },
+    {
+      "name": "a standard event is now held (muted)",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-muted", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-muted", "body": "Fix the login page (k-muted)" } },
+      "expect": { "status": 202, "json": { "attentionClass": "background", "decisionStatus": "digest" } }
+    },
+    {
+      "name": "a muted person still gets a critical event, sent",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-muted-crit", "source": "taskify", "eventType": "task.escalated", "title": "Asha assigned you k-muted-crit", "body": "Fix the login page (k-muted-crit)", "payload": { "priority": "p1_critical" } } },
+      "expect": { "status": 202, "json": { "attentionClass": "critical", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "another person's standard event is not muted",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u3", "idempotencyKey": "k-other-user", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-other-user", "body": "Fix the login page (k-other-user)" } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard", "decisionStatus": "sent" } }
+    },
+    {
+      "name": "DELETE is 204 with no body",
+      "request": { "method": "DELETE", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "deleting again is 204",
+      "request": { "method": "DELETE", "path": "/v1/tenants/tenant_dev/users/u1/preferences", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "after deleting the mute a standard event is delivered again",
+      "request": { "method": "POST", "path": "/v1/notify", "headers": { "Authorization": "Bearer contract-key" }, "body": { "tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-unmuted", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-unmuted", "body": "Fix the login page (k-unmuted)" } },
+      "expect": { "status": 202, "json": { "attentionClass": "standard", "decisionStatus": "sent" } }
+    }
+  ]
+}

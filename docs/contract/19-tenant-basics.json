@@ -1,0 +1,251 @@
+{
+  "name": "the /v1 API: /healthz without a key, X-API-Key and Bearer auth, per-person contacts (replace, clear, delete, refusals), tenant default refused in every letter case on every verb, tenants kept apart",
+  "goOnly": true,
+  "steps": [
+    {
+      "name": "GET /healthz needs no key and answers like /health",
+      "request": { "method": "GET", "path": "/healthz" },
+      "expect": { "status": 200, "json": { "status": "ok", "service": "attention-orchestration" } }
+    },
+    {
+      "name": "X-API-Key authenticates (no contact yet)",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 404, "json": { "error": "contact not found" } }
+    },
+    {
+      "name": "Authorization: Bearer authenticates the same key",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "contact not found" } }
+    },
+    {
+      "name": "a wrong bearer key is 401",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer wrong" } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "no key is 401",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact" },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a Basic scheme carrying the right key is 401",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Basic contract-key" } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a wrong X-API-Key is 401",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "X-API-Key": "wrong" }, "body": { "email": "asha@example.com", "slackUserId": "U0123ABCD", "phone": "+919876543210" } },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "PUT stores the whole contact",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "asha@example.com", "slackUserId": "U0123ABCD", "phone": "+919876543210" } },
+      "expect": { "status": 200, "json": { "email": "asha@example.com", "slackUserId": "U0123ABCD", "phone": "+919876543210" } }
+    },
+    {
+      "name": "an identical repeat is 200",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "asha@example.com", "slackUserId": "U0123ABCD", "phone": "+919876543210" } },
+      "expect": { "status": 200, "json": { "email": "asha@example.com", "slackUserId": "U0123ABCD", "phone": "+919876543210" } }
+    },
+    {
+      "name": "GET reads it back",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 200, "json": { "email": "asha@example.com", "slackUserId": "U0123ABCD", "phone": "+919876543210" } }
+    },
+    {
+      "name": "PUT replaces: null clears a field, a missing field clears too",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "new@example.com", "slackUserId": null } },
+      "expect": { "status": 200, "json": { "email": "new@example.com", "slackUserId": null, "phone": null } }
+    },
+    {
+      "name": "the cleared fields are null on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "email": "new@example.com", "slackUserId": null, "phone": null } }
+    },
+    {
+      "name": "an all-empty PUT deletes the contact",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": null, "slackUserId": null, "phone": null } },
+      "expect": { "status": 200, "json": { "email": null, "slackUserId": null, "phone": null } }
+    },
+    {
+      "name": "after that GET is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "contact not found" } }
+    },
+    {
+      "name": "PUT again",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "asha@example.com", "slackUserId": "U0123ABCD", "phone": "+919876543210" } },
+      "expect": { "status": 200, "json": { "email": "asha@example.com", "slackUserId": "U0123ABCD", "phone": "+919876543210" } }
+    },
+    {
+      "name": "DELETE is 204 with no body",
+      "request": { "method": "DELETE", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "deleting again is 204",
+      "request": { "method": "DELETE", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 204, "bodyEmpty": true }
+    },
+    {
+      "name": "GET after DELETE is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404 }
+    },
+    {
+      "name": "an email with a display name is refused with 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "Asha <asha@example.com>" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a lower-case Slack user id is refused with 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "slackUserId": "u0123abcd" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a phone without + is refused with 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "phone": "919876543210" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a good email next to a bad phone is refused with 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "ok@example.com", "phone": "x" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "not JSON is 400",
+      "request": { "method": "PUT", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "rawBody": "not json" },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a refused PUT saved nothing",
+      "request": { "method": "GET", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404 }
+    },
+    {
+      "name": "tenant default is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/default/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "a@example.com" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/default/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant default is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/default/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/Default/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "a@example.com" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/Default/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant Default is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/Default/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/DEFAULT/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "a@example.com" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/DEFAULT/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant DEFAULT is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/DEFAULT/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant dEfAuLt is refused on PUT",
+      "request": { "method": "PUT", "path": "/v1/tenants/dEfAuLt/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "a@example.com" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant dEfAuLt is refused on GET",
+      "request": { "method": "GET", "path": "/v1/tenants/dEfAuLt/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "tenant dEfAuLt is refused on DELETE",
+      "request": { "method": "DELETE", "path": "/v1/tenants/dEfAuLt/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a tenant id with a space is refused",
+      "request": { "method": "GET", "path": "/v1/tenants/bad%20tenant/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a user id with a space is refused",
+      "request": { "method": "PUT", "path": "/v1/tenants/t1/users/a%20b/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "a tenant id starting with a space is refused",
+      "request": { "method": "DELETE", "path": "/v1/tenants/%20acme/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 400, "present": [ "error" ] }
+    },
+    {
+      "name": "two tenants keep separate contacts (one)",
+      "request": { "method": "PUT", "path": "/v1/tenants/t1/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "one@example.com" } },
+      "expect": { "status": 200, "json": { "email": "one@example.com" } }
+    },
+    {
+      "name": "two tenants keep separate contacts (two)",
+      "request": { "method": "PUT", "path": "/v1/tenants/t2/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": { "email": "two@example.com" } },
+      "expect": { "status": 200, "json": { "email": "two@example.com" } }
+    },
+    {
+      "name": "tenant one still reads its own",
+      "request": { "method": "GET", "path": "/v1/tenants/t1/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "email": "one@example.com" } }
+    },
+    {
+      "name": "tenant two reads its own",
+      "request": { "method": "GET", "path": "/v1/tenants/t2/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 200, "json": { "email": "two@example.com" } }
+    },
+    {
+      "name": "POST on a contact is 405",
+      "request": { "method": "POST", "path": "/v1/tenants/tenant_dev/users/u1/contact", "headers": { "Authorization": "Bearer contract-key" }, "body": {} },
+      "expect": { "status": 405, "json": { "error": "method not allowed" } }
+    },
+    {
+      "name": "/v1/tenants/t1 is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/t1", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "/v1/tenants/t1/users/u1 is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/t1/users/u1", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "/v1/tenants/t1/users/u1/contact/x is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/t1/users/u1/contact/x", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "/v1/tenants/t1/other/u1/contact is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/t1/other/u1/contact", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "/v1/tenants/t1/users/u1/unknown is 404",
+      "request": { "method": "GET", "path": "/v1/tenants/t1/users/u1/unknown", "headers": { "Authorization": "Bearer contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    }
+  ]
+}
