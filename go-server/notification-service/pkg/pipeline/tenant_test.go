@@ -76,6 +76,7 @@ func (f *fakeTenantPrefs) callCount() int {
 type fakeContacts struct {
 	mu    sync.Mutex
 	addr  map[string]string
+	slack map[string]string // user -> Slack user id
 	err   error
 	calls int
 }
@@ -86,6 +87,9 @@ func (f *fakeContacts) Address(_ context.Context, _, userID, channel string) (st
 	f.calls++
 	if f.err != nil {
 		return "", f.err
+	}
+	if channel == "slack" {
+		return f.slack[userID], nil
 	}
 	if channel != "email" {
 		return "", nil
@@ -452,7 +456,7 @@ func TestRouteTenantSlackOrWebhookOnlyIsHeld(t *testing.T) {
 	if out.DecisionState.Status != event.DecisionDigest || out.InApp || len(r.tenantJobs(t)) != 0 {
 		t.Fatalf("decision = %s inApp=%v", out.DecisionState.Status, out.InApp)
 	}
-	if !strings.Contains(out.DecisionState.Reason, "slack and webhook") {
+	if !strings.Contains(out.DecisionState.Reason, "webhook is not delivered") {
 		t.Errorf("the reason must say why: %q", out.DecisionState.Reason)
 	}
 }

@@ -201,7 +201,16 @@ Tenant rules never appear in the console and never change how the service's own 
 
 "Held" means the person is not interrupted by email now. Held items are kept and will be visible in the in-app feed ([Digests](#12-digests)).
 
-Which channels deliver to people today: **email** (needs an email provider on the service and an address from [Contacts](#4-contacts)) and the **in-app** flag. `slack` and `webhook` are accepted so a request naming them is not refused, but they are not delivered to app users yet (Slack direct messages are planned in 40d-2). The service never sends an app user's notification to the service's own workspace channels.
+Which channels deliver to people today: **email** (needs an email provider on the service and an address from [Contacts](#4-contacts)), **slack** (a direct message from the service's one Slack bot; see [Slack direct messages](#slack-direct-messages)) and the **in-app** flag. `webhook` is accepted so a request naming it is not refused, but it is not delivered to app users. The service never sends an app user's notification to the service's own workspace channels.
+
+### Slack direct messages
+
+A person gets a Slack direct message when all of these hold: the operator set `SLACK_BOT_TOKEN` (a bot token with the `chat:write` scope; without it Slack DMs are off and nothing else changes), the person's [contact](#4-contacts) has a `slackUserId`, and `slack` is allowed for the notification (it is when you name no `channels` and no rule narrows them; `channels: ["email"]` or a rule with `channels: ["in_app","email"]` leaves it out).
+
+- **The user id.** `slackUserId` is the person's Slack member id (`U0123ABCD`, from their profile, "Copy member ID"). It must belong to the one Slack workspace the bot is installed in; an id from another workspace fails with `channel_not_found` and is not retried. The service does not look people up by email (planned in milestone 47). The id is read when the message is sent, never stored in a queued job.
+- **What arrives.** The title in bold, then the body, from the service's bot. Each action in `payload.actionUrls` is a button: the same link (and token) as in the email, `view` being your own https URL. A button opens the confirmation page; pressing the button there is the click. Link previews are off.
+- **Timing.** A standard notification is queued for email and Slack together (one budget count, the same quiet hours) and retried: a Slack rate limit or outage is retried with backoff, a permanent error (`invalid_auth`, `account_inactive`, `token_revoked`, `user_not_found`, ...) kills only the Slack job. A **critical** notification is emailed at once as before, and the Slack message follows in the background; if Slack is slow or down your request is not delayed or failed and the message is not retried. Held, muted and digest items send no Slack message.
+- **Not in the console.** Tenant Slack messages do not appear in `/api/channels` or `/api/deliveries`.
 
 ### Action links in email
 
@@ -236,7 +245,7 @@ How it behaves:
 
 - **The values of `complete`, `snooze_2h`, `approve`, `reject` and `unblock` are ignored.** The service replaces them with its own signed link. Send any string. Only `view` is your URL, and it must be `https`, at most 2048 characters, with no spaces or line breaks.
 - **Refused with `400` (the error names the field, never the value), so a typo is found at once:** a key that is not in the table (`actionUrls.acknowledge: is not a known action`; there is no fail-quiet mode, so fix the client), a missing id (`payload.taskId: is required for actionUrls.complete`), an id that is not a string of 1 to 128 characters, a `view` that breaks the rule above, and an `actionLabels` key that is not in the table or a label that is not 1 to 40 printable characters on one line. A line break or other control character in `view` or a label is refused so that no one can split or add a line of the plain-text email. The check runs before any rule, like every other field check, so a refused notification is never stored and the same key can be sent again once fixed.
-- **Email only, plain text.** The links are lines of the text body. Slack buttons and feed actions come later (40d). Novu gets the same text body and no structured actions. A link whose line would pass 998 characters (a very long `view`) is left out of the email.
+- **Email is plain text.** The links are lines of the text body; Slack gets buttons ([Slack direct messages](#slack-direct-messages)); feed actions come later (40d-1). Novu gets the same text body and no structured actions. A link whose line would pass 998 characters (a very long `view`) is left out of the email.
 - **Delivered notifications only.** A notification held for a digest, muted or merged has no message, so no links.
 - **One token per action per notification**, the same in every message, valid for 7 days from the notification's stored time and **single use**: after a click the link answers "already done". The link opens a confirmation page (`GET` changes nothing, so mail scanners cannot act); the person presses a button (`POST`), and then one signed [callback](#9-callbacks) reaches you and one feedback signal is recorded.
 - **Needs the operator's settings.** Links appear only when the service has `ACTIONS_PUBLIC_BASE_URL` and `ACTIONS_SIGNING_SECRET`. Without them the email goes out exactly as before, with no links. A click needs `ACTIONS_CALLBACK_SECRET` and your tenant's callback URL; without them the page says the action is not ready and the link still works later.
@@ -370,6 +379,5 @@ These are planned in milestone 40 ([milestones/milestone-40.md](milestones/miles
 | 40c-1 | `GET /v1/analytics/feedback`: how your notifications performed |
 | 40c-2 | Learning suggestions you submit, an admin approves |
 | 40d-1 | In-app feed API with held items and action links |
-| 40d-2 | Slack direct messages from one bot token |
 
 Java does not serve `/v1` and there is no Java parity scheduled.

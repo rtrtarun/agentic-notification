@@ -95,6 +95,8 @@ type Server struct {
 	callbacks *callbacks.Service
 	// actionLinker makes the action links of tenant emails; nil without ACTIONS_PUBLIC_BASE_URL.
 	actionLinker *actions.Linker
+	// slackBot sends Slack direct messages to app users; nil without SLACK_BOT_TOKEN.
+	slackBot delivery.Provider
 	// actions serves GET and POST /v1/actions/{token}; nil without ACTIONS_SIGNING_SECRET.
 	actions     *actions.Service
 	actionPages *actions.Pages
@@ -222,6 +224,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	if err := s.initActions(); err != nil {
 		s.releaseOnStartupFailure()
 		return nil, fmt.Errorf("init actions: %w", err)
+	}
+	if err := s.initSlackBot(); err != nil {
+		s.releaseOnStartupFailure()
+		return nil, err
 	}
 	s.initLearning()
 	s.initTuning(ctx)
@@ -528,6 +534,10 @@ func (s *Server) initTenantNotify(repo event.Repository, cfg *config.Config) {
 	}
 	if s.actionLinker != nil {
 		tenants.Links = s.actionLinker
+		tenants.SlackLinks = s.actionLinker
+	}
+	if s.slackBot != nil {
+		tenants.Slack = s.slackBot
 	}
 	s.eventPipeline.WithTenants(tenants)
 	reader, _ := repo.(event.TenantDecisionReader)
