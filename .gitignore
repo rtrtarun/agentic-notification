@@ -11,6 +11,8 @@ node_modules/
 # Environment files
 .env
 .env.*
+# Local secrets file; also excluded in .git/info/exclude on the owner's machine, which a fresh clone does not have.
+env.txt
 
 # Logs
 *.log
