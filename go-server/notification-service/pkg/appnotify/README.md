@@ -24,7 +24,8 @@ Nothing is trimmed or rewritten: a value is accepted as sent or refused, and the
 | `body` | required, at most 20000 characters |
 | `channels` | optional; if present a non-empty set of `slack`, `email`, `in_app`, `webhook`, `digest`, no repeats. Only narrows non-critical delivery; a critical event ignores it |
 | `priorityHint` | optional (an empty string is accepted, as Taskify always sends the field): `critical`, `high`, `medium`, `low`. Copied into the payload as an input rules may match, **never a verdict** |
-| `payload` | optional object (or `null`); `bypassDigest`, if present, must be a boolean |
+| `payload` | optional object (or `null`); `bypassDigest`, if present, must be a boolean; `actionUrls` and `actionLabels` are checked by `actions.ValidatePayload` (milestone 40b-4): known action keys only, the id each action needs, an https `view` and one-line labels, with no `` or `
+` in `view` or a label |
 
 ## Idempotency
 

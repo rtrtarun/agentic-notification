@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/agentpulse/notification-service/pkg/actions"
 	"github.com/agentpulse/notification-service/pkg/tenant"
 )
 
@@ -88,6 +89,9 @@ func normalise(r Request) (Request, error) {
 		if _, ok := v.(bool); !ok {
 			return r, invalid("payload.bypassDigest", "must be true or false")
 		}
+	}
+	if err := actions.ValidatePayload(r.Payload); err != nil {
+		return r, invalid(err.Field, "%s", err.Message)
 	}
 	return r, nil
 }

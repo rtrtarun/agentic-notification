@@ -40,6 +40,15 @@ func TestSubmitRefusesBadFieldsAndNamesThem(t *testing.T) {
 		{"repeated channel", func(r *Request) { r.Channels = []string{"email", "email"} }, "channels"},
 		{"unknown hint", func(r *Request) { r.PriorityHint = "urgent" }, "priorityHint"},
 		{"bypassDigest string", func(r *Request) { r.Payload["bypassDigest"] = "true" }, "payload.bypassDigest"},
+		{"unknown action key", func(r *Request) { r.Payload["actionUrls"] = map[string]any{"acknowledge": "x"} }, "actionUrls.acknowledge"},
+		{"actionUrls not an object", func(r *Request) { r.Payload["actionUrls"] = []any{"x"} }, "payload.actionUrls"},
+		{"approve without a job id", func(r *Request) { r.Payload["actionUrls"] = map[string]any{"approve": "x"} }, "payload.jobId"},
+		{"task id is a number", func(r *Request) { r.Payload["taskId"] = 7.0 }, "payload.taskId"},
+		{"view with a line break", func(r *Request) {
+			r.Payload["actionUrls"] = map[string]any{"view": "https://taskify.example/t/1\nBcc: evil@example.test"}
+		}, "actionUrls.view"},
+		{"label with a line break", func(r *Request) { r.Payload["actionLabels"] = map[string]any{"complete": "Done\nBcc: x"} }, "actionLabels.complete"},
+		{"label for an unknown action", func(r *Request) { r.Payload["actionLabels"] = map[string]any{"nope": "Done"} }, "actionLabels.nope"},
 		{"bypassDigest null", func(r *Request) { r.Payload["bypassDigest"] = nil }, "payload.bypassDigest"},
 	}
 	for _, c := range cases {

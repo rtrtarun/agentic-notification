@@ -45,6 +45,15 @@ type Dispatcher struct {
 	jobSenders      map[string]JobSender
 	channelAttempts map[string]int
 	onDead          func(Job, error)
+	decorator       MessageDecorator
+}
+
+// MessageDecorator adds to the text of a queued tenant email when it is sent, for example the
+// action links of a notification (milestone 40b-4). It runs at send time only, so the stored job
+// never holds what it adds. An error is retried like any send error; it must never carry what
+// the decorator added (a link's token is a secret).
+type MessageDecorator interface {
+	Decorate(ctx context.Context, j Job, body string) (string, error)
 }
 
 // JobSender sends one queued job itself, instead of the targets and provider path. It reads
@@ -113,6 +122,13 @@ func (d *Dispatcher) WithJobSender(channel string, s JobSender) *Dispatcher {
 		}
 		d.jobSenders[channel] = s
 	}
+	return d
+}
+
+// WithDecorator makes dec adjust the text of every queued tenant email as it is sent. Critical
+// events are never queued, so it never touches one.
+func (d *Dispatcher) WithDecorator(dec MessageDecorator) *Dispatcher {
+	d.decorator = dec
 	return d
 }
 
@@ -266,9 +282,15 @@ func (d *Dispatcher) tenantRequest(ctx context.Context, j Job) (notification.Not
 	if addr == "" {
 		return notification.NotificationRequest{}, fmt.Errorf("%w: recipient has no email contact", ErrPermanent)
 	}
+	message := j.Message
+	if d.decorator != nil {
+		if message, err = d.decorator.Decorate(ctx, j, message); err != nil {
+			return notification.NotificationRequest{}, fmt.Errorf("decorate message: %w", err)
+		}
+	}
 	return notification.NotificationRequest{
 		Agent: notification.AgentInfo{Name: "attention-orchestration", Group: j.Group},
-		Title: j.Title, Message: j.Message, EmailRecipients: []string{addr},
+		Title: j.Title, Message: message, EmailRecipients: []string{addr},
 	}, nil
 }
 

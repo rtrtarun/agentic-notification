@@ -1,0 +1,506 @@
+{
+  "name": "POST /v1/notify action checks (milestone 40b-4): unknown keys, missing ids, bad view links and labels (line breaks refused) are 400 naming the field; valid actions are accepted; a critical notification with actions is still sent",
+  "goOnly": true,
+  "steps": [
+    {
+      "name": "a rule makes p1 events critical, and names only the digest channel",
+      "request": {
+        "method": "POST",
+        "path": "/v1/rules",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "name": "crit-p1",
+          "attentionClass": "critical",
+          "matchAny": [
+            {
+              "payloadMatch": {
+                "priority": "p1_critical"
+              }
+            }
+          ],
+          "channels": [
+            "digest"
+          ]
+        }
+      },
+      "expect": {
+        "status": 201,
+        "present": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "notify with actionUrls needs the key",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-0",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-0",
+          "body": "Fix the login page (l-0)",
+          "payload": {
+            "taskId": "T-1",
+            "actionUrls": {
+              "complete": "x"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "an unknown action key is 400 and names the key",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-1",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-1",
+          "body": "Fix the login page (l-1)",
+          "payload": {
+            "taskId": "T-1",
+            "actionUrls": {
+              "acknowledge": "https://taskify.example/ack"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "actionUrls.acknowledge: is not a known action"
+        }
+      }
+    },
+    {
+      "name": "complete without payload.taskId is 400",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-2",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-2",
+          "body": "Fix the login page (l-2)",
+          "payload": {
+            "actionUrls": {
+              "complete": "x"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "payload.taskId: is required for actionUrls.complete"
+        }
+      }
+    },
+    {
+      "name": "approve without payload.jobId is 400",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-3",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-3",
+          "body": "Fix the login page (l-3)",
+          "payload": {
+            "taskId": "T-1",
+            "actionUrls": {
+              "approve": "x"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "payload.jobId: is required for actionUrls.approve"
+        }
+      }
+    },
+    {
+      "name": "a number taskId is 400",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-4",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-4",
+          "body": "Fix the login page (l-4)",
+          "payload": {
+            "taskId": 42,
+            "actionUrls": {
+              "complete": "x"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "payload.taskId: must be a string of 1 to 128 characters (needed by actionUrls.complete)"
+        }
+      }
+    },
+    {
+      "name": "a view link must be https",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-5",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-5",
+          "body": "Fix the login page (l-5)",
+          "payload": {
+            "actionUrls": {
+              "view": "http://taskify.example/t/1"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "actionUrls.view: must be an https URL of at most 2048 characters without spaces or line breaks"
+        }
+      }
+    },
+    {
+      "name": "a line break in the view link is refused (it would split a plain-text email line)",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-6",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-6",
+          "body": "Fix the login page (l-6)",
+          "payload": {
+            "actionUrls": {
+              "view": "https://taskify.example/t/1\nBcc: evil@example.test"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "actionUrls.view: must be an https URL of at most 2048 characters without spaces or line breaks"
+        }
+      }
+    },
+    {
+      "name": "a carriage return in the view link is refused",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-7",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-7",
+          "body": "Fix the login page (l-7)",
+          "payload": {
+            "actionUrls": {
+              "view": "https://taskify.example/t/1\rX"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "actionUrls.view: must be an https URL of at most 2048 characters without spaces or line breaks"
+        }
+      }
+    },
+    {
+      "name": "a line break in a label is refused",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-8",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-8",
+          "body": "Fix the login page (l-8)",
+          "payload": {
+            "actionLabels": {
+              "view": "Open\nBcc: evil@example.test"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "actionLabels.view: must be 1 to 40 printable characters on one line"
+        }
+      }
+    },
+    {
+      "name": "a label for an unknown action is 400",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-9",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-9",
+          "body": "Fix the login page (l-9)",
+          "payload": {
+            "actionLabels": {
+              "acknowledge": "Ok"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "actionLabels.acknowledge: is not a known action"
+        }
+      }
+    },
+    {
+      "name": "a label over 40 characters is 400",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-10",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-10",
+          "body": "Fix the login page (l-10)",
+          "payload": {
+            "actionLabels": {
+              "view": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "actionLabels.view: must be 1 to 40 printable characters on one line"
+        }
+      }
+    },
+    {
+      "name": "actionUrls that is not an object is 400",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-11",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-11",
+          "body": "Fix the login page (l-11)",
+          "payload": {
+            "actionUrls": "https://taskify.example"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "payload.actionUrls: must be a JSON object"
+        }
+      }
+    },
+    {
+      "name": "valid actions and labels are accepted",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-12",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-12",
+          "body": "Fix the login page (l-12)",
+          "payload": {
+            "taskId": "T-1",
+            "jobId": "J-1",
+            "actionUrls": {
+              "complete": "https://taskify.example/ignored",
+              "snooze_2h": "x",
+              "view": "https://taskify.example/t/1"
+            },
+            "actionLabels": {
+              "complete": "Finish it"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "duplicate": false,
+          "attentionClass": "standard"
+        },
+        "present": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "a critical notification with actionUrls is still sent, whatever the request channels say",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-13",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-13",
+          "body": "Fix the login page (l-13)",
+          "payload": {
+            "taskId": "T-1",
+            "priority": "p1_critical",
+            "actionUrls": {
+              "complete": "x",
+              "view": "https://taskify.example/t/1"
+            }
+          },
+          "channels": [
+            "digest"
+          ]
+        }
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "duplicate": false,
+          "attentionClass": "critical",
+          "decisionStatus": "sent"
+        }
+      }
+    },
+    {
+      "name": "a refused request is never stored: the same key can be sent again once fixed",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "l-1",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Asha assigned you l-1",
+          "body": "Fix the login page (l-1)",
+          "payload": {
+            "taskId": "T-1",
+            "actionUrls": {
+              "acknowledge": "x"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "actionUrls.acknowledge: is not a known action"
+        }
+      }
+    }
+  ]
+}

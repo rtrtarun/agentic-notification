@@ -2,7 +2,7 @@
 
 For developers of an app (such as Taskify) that sends its people's notifications through this service. You decide **what happened and to whom**; this service decides **whether, when, where and how** to interrupt that person. The service sits above delivery: it never replaces your own screens, it only protects people's attention.
 
-This guide covers what is built today: the `/v1` API of milestone 40, slices 40a (contacts, rules, preferences, notify), 40b-1 (feedback) and 40b-2 (callback registration). Everything else is listed under [Coming next](#coming-next) and is **not available yet**. The HTTP behaviour described here is pinned by the contract files `docs/contract/19` to `23` ([contract/README.md](contract/README.md)); the service is Go only (the Java service does not serve `/v1`).
+This guide covers what is built today: the `/v1` API of milestone 40, slices 40a (contacts, rules, preferences, notify), 40b-1 (feedback), 40b-2 (callback registration), 40b-3 (the click flow) and 40b-4 (action links in email). Everything else is listed under [Coming next](#coming-next) and is **not available yet**. The HTTP behaviour described here is pinned by the contract files `docs/contract/19` to `24` ([contract/README.md](contract/README.md)); the service is Go only (the Java service does not serve `/v1`).
 
 ## Contents
 1. [Base URL and authentication](#1-base-url-and-authentication)
@@ -175,7 +175,7 @@ Tenant rules never appear in the console and never change how the service's own 
 | `body` | Required, at most 20000 characters |
 | `channels` | Optional, a non-empty list without repeats of `slack`, `email`, `in_app`, `webhook`, `digest`. It only narrows non-critical delivery; a critical event ignores it. |
 | `priorityHint` | Optional: `critical`, `high`, `medium`, `low` (an empty string is accepted). It is an input your rules may match; it **never decides**: a hint of `critical` does not make an event critical. |
-| `payload` | Optional JSON object your rules match on. `payload.bypassDigest`, if present, must be a boolean. |
+| `payload` | Optional JSON object your rules match on. `payload.bypassDigest`, if present, must be a boolean. `payload.actionUrls` and `payload.actionLabels`, if present, are checked as in [Action links](#action-links-in-email). |
 
 ### Answers
 
@@ -202,6 +202,46 @@ Tenant rules never appear in the console and never change how the service's own 
 "Held" means the person is not interrupted by email now. Held items are kept and will be visible in the in-app feed ([Digests](#12-digests)).
 
 Which channels deliver to people today: **email** (needs an email provider on the service and an address from [Contacts](#4-contacts)) and the **in-app** flag. `slack` and `webhook` are accepted so a request naming them is not refused, but they are not delivered to app users yet (Slack direct messages are planned in 40d-2). The service never sends an app user's notification to the service's own workspace channels.
+
+### Action links in email
+
+Put the actions you offer in `payload.actionUrls`, and an email for that notification carries one link line per action, so the person can act without opening your app. Optional `payload.actionLabels` changes a link's text.
+
+```json
+"payload": {
+  "taskId": "task-42",
+  "actionUrls": { "complete": "https://taskify.example.com/api/tasks/task-42/complete", "snooze_2h": "x", "view": "https://taskify.example.com/t/task-42" },
+  "actionLabels": { "complete": "Finish it" }
+}
+```
+
+The email body then ends with:
+
+```text
+Actions
+Finish it: https://actions.example.com/v1/actions/v1.eyJ0Ijoi...
+Snooze 2h: https://actions.example.com/v1/actions/v1.eyJ0Ijoi...
+View: https://taskify.example.com/t/task-42
+```
+
+| Key | Default text | Needs in `payload` | What a click does |
+|---|---|---|---|
+| `complete` | Mark done | `taskId` | callback `complete`, feedback `acted` |
+| `snooze_2h` | Snooze 2h | `taskId` | callback `snooze` with `duration: "2h"`, feedback `snoozed` |
+| `approve`, `reject` | Approve, Reject | `jobId` | callback `approve` or `reject`, feedback `acted` |
+| `unblock` | Unblock and set In Progress | `taskId` | callback `unblock`, feedback `acted` |
+| `view` | View | nothing | none: your own https link, shown as written |
+
+How it behaves:
+
+- **The values of `complete`, `snooze_2h`, `approve`, `reject` and `unblock` are ignored.** The service replaces them with its own signed link. Send any string. Only `view` is your URL, and it must be `https`, at most 2048 characters, with no spaces or line breaks.
+- **Refused with `400` (the error names the field, never the value), so a typo is found at once:** a key that is not in the table (`actionUrls.acknowledge: is not a known action`; there is no fail-quiet mode, so fix the client), a missing id (`payload.taskId: is required for actionUrls.complete`), an id that is not a string of 1 to 128 characters, a `view` that breaks the rule above, and an `actionLabels` key that is not in the table or a label that is not 1 to 40 printable characters on one line. A line break or other control character in `view` or a label is refused so that no one can split or add a line of the plain-text email. The check runs before any rule, like every other field check, so a refused notification is never stored and the same key can be sent again once fixed.
+- **Email only, plain text.** The links are lines of the text body. Slack buttons and feed actions come later (40d). Novu gets the same text body and no structured actions. A link whose line would pass 998 characters (a very long `view`) is left out of the email.
+- **Delivered notifications only.** A notification held for a digest, muted or merged has no message, so no links.
+- **One token per action per notification**, the same in every message, valid for 7 days from the notification's stored time and **single use**: after a click the link answers "already done". The link opens a confirmation page (`GET` changes nothing, so mail scanners cannot act); the person presses a button (`POST`), and then one signed [callback](#9-callbacks) reaches you and one feedback signal is recorded.
+- **Needs the operator's settings.** Links appear only when the service has `ACTIONS_PUBLIC_BASE_URL` and `ACTIONS_SIGNING_SECRET`. Without them the email goes out exactly as before, with no links. A click needs `ACTIONS_CALLBACK_SECRET` and your tenant's callback URL; without them the page says the action is not ready and the link still works later.
+- **Critical events.** A critical notification is still emailed at once to that person, with its links when they are configured. Making links is pure computation with no lookups and can never delay or fail that email: if a link cannot be made, the email goes out without it.
+- The link is a secret: anyone who has the email can act as the person, once. It is never logged by the service.
 
 ## 7. Preferences
 
@@ -247,7 +287,7 @@ One of `notificationId` or `taskId` is required. Answers: `202`, `400` (names th
 
 ## 9. Callbacks
 
-You can register one HTTPS URL per tenant that the service calls back (used by the action links of later phases). Registering is available now; nothing sends a callback yet (that arrives with action links, 40b-3).
+You can register one HTTPS URL per tenant that the service calls back (called when a person clicks an [action link](#action-links-in-email)).
 
 ```bash
 curl -s -X PUT "$BASE/v1/tenants/acme/callback" -H "$AUTH" -H "$JSON" \
@@ -327,7 +367,6 @@ These are planned in milestone 40 ([milestones/milestone-40.md](milestones/miles
 
 | Phase | What |
 |---|---|
-| 40b-3, 40b-4 | Action links (view, snooze, ...) in messages, a single-use click flow that calls your callback and records feedback; `actionUrls` and `actionLabels` on `/v1/notify` |
 | 40c-1 | `GET /v1/analytics/feedback`: how your notifications performed |
 | 40c-2 | Learning suggestions you submit, an admin approves |
 | 40d-1 | In-app feed API with held items and action links |

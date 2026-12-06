@@ -40,6 +40,15 @@ func (s *Server) initActions() error {
 		return err
 	}
 	s.actions = actions.NewService(codec, store, events, s.callbacks, s.cfg.ActionsCallbackSecret != "")
+	if s.cfg.ActionsPublicBaseURL != "" {
+		// Without a base URL no link can be made: messages go out as they always did.
+		linker, err := actions.NewLinker(codec, s.cfg.ActionsPublicBaseURL)
+		if err != nil {
+			return fmt.Errorf("init action links: %w", err)
+		}
+		s.actionLinker = linker
+		s.dispatcher.WithDecorator(actions.NewDecorator(linker, events))
+	}
 	if s.cfg.ActionsPublicBaseURL != "" && s.cfg.EventRetention > 0 && s.cfg.EventRetention < minRetentionForActions {
 		s.logger.Warn("EVENT_RETENTION is shorter than the 7 days an action link lives: links to purged events will not work")
 	}

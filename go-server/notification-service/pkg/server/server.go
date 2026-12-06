@@ -93,6 +93,8 @@ type Server struct {
 
 	// callbacks holds each tenant's callback URL; the signed sender is registered on the dispatcher.
 	callbacks *callbacks.Service
+	// actionLinker makes the action links of tenant emails; nil without ACTIONS_PUBLIC_BASE_URL.
+	actionLinker *actions.Linker
 	// actions serves GET and POST /v1/actions/{token}; nil without ACTIONS_SIGNING_SECRET.
 	actions     *actions.Service
 	actionPages *actions.Pages
@@ -518,12 +520,16 @@ func (s *Server) initPersonalPreferencesStore() preferences.PersonalStore {
 // POST /v1/notify. Email is available to app users when an email provider is configured; the
 // provider list is the same one the dispatcher sends tenant jobs with.
 func (s *Server) initTenantNotify(repo event.Repository, cfg *config.Config) {
-	s.eventPipeline.WithTenants(pipeline.Tenants{
+	tenants := pipeline.Tenants{
 		Rules:           s.tenantRules,
 		Preferences:     s.tenantPreferences,
 		Contacts:        s.contacts,
 		EmailConfigured: emailProvider(cfg) != nil,
-	})
+	}
+	if s.actionLinker != nil {
+		tenants.Links = s.actionLinker
+	}
+	s.eventPipeline.WithTenants(tenants)
 	reader, _ := repo.(event.TenantDecisionReader)
 	s.appNotify = appnotify.NewService(s.eventPipeline, reader)
 }

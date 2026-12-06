@@ -35,3 +35,5 @@ Tests: provider behaviour, the store contract (memory; PostgreSQL under `-tags i
 - `NewGuardedClient(blockPrivate, timeout)` is the HTTP client for URLs a person configured: no redirects, no proxy, and with `blockPrivate` a connect-time refusal of loopback, private and link-local addresses. `WebhookProvider` and the callback sender both use it.
 
 **`PostgresStore.EnqueueTx` (40b-3)** is `Enqueue` on the caller's transaction (`Execer`), so `pkg/actions` can queue a callback job in the same transaction that marks an action link used. The SQL stays here.
+
+**`MessageDecorator` (40b-4):** `Dispatcher.WithDecorator` lets a tenant email's text be adjusted at send time only (today: the action links, by `actions.Decorator`). It runs in `tenantRequest`, after the address is read, for the email channel only; critical events are never queued, so it never touches one. The stored job's `message` is not changed. An error is retried like any send error and is stored as `decorate message: ...` (redacted like every `last_error`); a decorator must never put a link in its error.
