@@ -112,7 +112,7 @@ func (s *Server) submitTenantSuggestion(w http.ResponseWriter, r *http.Request) 
 		s.tenantLearningFailed(w, r, err)
 		return
 	}
-	s.auditChange(r, "tenant_learning.submit", sug.TenantID+"/"+sug.ID, sug.Status)
+	s.auditAs(r, appAuditActor(r), "tenant_learning.submit", sug.TenantID+"/"+sug.ID, sug.Status)
 	util.WriteJSON(w, http.StatusCreated, map[string]any{"suggestion": sug})
 }
 
@@ -133,13 +133,14 @@ func (s *Server) decideTenantSuggestion(w http.ResponseWriter, r *http.Request, 
 	}
 	sug, err := s.tenantLearning.Decide(r.Context(), in.TenantID, id, in.Decision, in.DecidedBy)
 	if err != nil {
+		s.auditRefusedDecision(r, in, id, err)
 		s.tenantLearningFailed(w, r, err)
 		return
 	}
-	// The actor is the admin the app named: the API key only says which app backend called.
-	if s.auth != nil {
-		s.auth.AuditEvent(r.Context(), in.DecidedBy, "tenant_learning."+in.Decision, sug.TenantID+"/"+sug.ID, clientIP(r), sug.Status)
-	}
+	// The audit actor is the credential that called, marked as an app. The admin's name is the
+	// app's own claim, so it goes in the detail, never in the actor column where a console
+	// admin's name would look genuine.
+	s.auditAs(r, appAuditActor(r), "tenant_learning."+in.Decision, sug.TenantID+"/"+sug.ID, "status="+sug.Status+" decidedBy="+in.DecidedBy)
 	util.WriteJSON(w, http.StatusOK, map[string]any{"suggestion": sug})
 }
 
@@ -159,4 +160,43 @@ func (s *Server) tenantLearningFailed(w http.ResponseWriter, r *http.Request, er
 		s.logFor(r.Context()).Error("tenant learning request failed", "error", err)
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 	}
+}
+
+// Audit vocabulary of the app learning API.
+const (
+	appAuditPrefix       = "app:"
+	refusedAuditSuffix   = ".refused"
+	maxAuditTargetIDChar = 64
+)
+
+// appAuditActor names the caller of an app endpoint as an app, so it cannot be mistaken for a
+// console user.
+func appAuditActor(r *http.Request) string { return appAuditPrefix + actorOf(r) }
+
+func (s *Server) auditAs(r *http.Request, actor, action, target, detail string) {
+	if s.auth != nil {
+		s.auth.AuditEvent(r.Context(), actor, action, target, clientIP(r), detail)
+	}
+}
+
+// auditRefusedDecision records a decision the service refused (guardrail, unknown id, wrong state).
+// The detail is the outcome only: no rationale, no evidence and no decider. The target is the
+// tenant and id the request named, the same shape a success has, with the id cut to a safe length.
+// Validation failures and server faults are not audited here: nothing was decided.
+func (s *Server) auditRefusedDecision(r *http.Request, in tenantDecisionRequest, id string, err error) {
+	var outcome string
+	switch {
+	case errors.Is(err, learning.ErrTuneGuardrail):
+		outcome = "outcome=guardrail"
+	case errors.Is(err, learning.ErrAdjustmentNotFound):
+		outcome = "outcome=not_found"
+	case errors.Is(err, learning.ErrWrongState):
+		outcome = "outcome=wrong_state"
+	default:
+		return
+	}
+	if len(id) > maxAuditTargetIDChar {
+		id = strings.ToValidUTF8(id[:maxAuditTargetIDChar], "")
+	}
+	s.auditAs(r, appAuditActor(r), "tenant_learning."+in.Decision+refusedAuditSuffix, in.TenantID+"/"+id, outcome)
 }

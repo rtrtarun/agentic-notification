@@ -151,6 +151,44 @@ func tenantAdjustmentContract(t *testing.T, r interface {
 		}
 	})
 
+	t.Run("SaveTenantIf writes only from the expected status", func(t *testing.T) {
+		id := TenantAdjustmentID("acme", "taskify", "task.cas")
+		a := Adjustment{ID: id, TenantID: "acme", Source: "taskify", EventType: "task.cas", Delta: 4, Status: AdjustmentProposed, CreatedAt: base, UpdatedAt: base}
+		if err := r.SaveTenantIf(ctx, a, ""); err != nil {
+			t.Fatalf("insert when absent: %v", err)
+		}
+		if err := r.SaveTenantIf(ctx, a, ""); !errors.Is(err, ErrWrongState) {
+			t.Fatalf("insert over an existing row = %v, want ErrWrongState", err)
+		}
+		next := a
+		next.Status, next.Version = AdjustmentActive, 4
+		if err := r.SaveTenantIf(ctx, next, AdjustmentActive); !errors.Is(err, ErrWrongState) {
+			t.Fatalf("update from the wrong status = %v, want ErrWrongState", err)
+		}
+		if got, _ := r.GetTenant(ctx, "acme", id); got.Status != AdjustmentProposed || got.Version != 0 {
+			t.Fatalf("a refused write changed the row: %+v", got)
+		}
+		if err := r.SaveTenantIf(ctx, next, AdjustmentProposed); err != nil {
+			t.Fatalf("update from the right status: %v", err)
+		}
+		if got, _ := r.GetTenant(ctx, "acme", id); got.Status != AdjustmentActive || got.Version != 4 {
+			t.Fatalf("after the update: %+v", got)
+		}
+		missing := next
+		missing.ID = TenantAdjustmentID("acme", "taskify", "task.none")
+		if err := r.SaveTenantIf(ctx, missing, AdjustmentProposed); !errors.Is(err, ErrWrongState) {
+			t.Fatalf("update of a missing row = %v, want ErrWrongState", err)
+		}
+		other := next
+		other.TenantID, other.Delta = "globex", 9
+		if err := r.SaveTenantIf(ctx, other, AdjustmentActive); err == nil {
+			t.Fatal("another tenant must not overwrite the row")
+		}
+		if got, _ := r.GetTenant(ctx, "acme", id); got.TenantID != "acme" || got.Delta != 4 {
+			t.Fatalf("another tenant changed the row: %+v", got)
+		}
+	})
+
 	t.Run("an app row needs a tenant", func(t *testing.T) {
 		if err := r.SaveTenant(ctx, Adjustment{ID: "ta-x", Source: "taskify", EventType: "x", Delta: 1, Status: AdjustmentProposed, CreatedAt: base, UpdatedAt: base}); err == nil {
 			t.Fatal("SaveTenant without a tenant must fail")

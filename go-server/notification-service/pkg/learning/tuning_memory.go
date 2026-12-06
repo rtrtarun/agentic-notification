@@ -79,6 +79,25 @@ func (m *MemoryAdjustments) SaveTenant(_ context.Context, a Adjustment) error {
 	return nil
 }
 
+// SaveTenantIf implements TenantAdjustmentRepository.
+func (m *MemoryAdjustments) SaveTenantIf(_ context.Context, a Adjustment, prev string) error {
+	if a.TenantID == "" {
+		return errors.New("save tenant adjustment: tenant id is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, ok := m.list[a.ID]
+	if ok && (current.TenantID != a.TenantID || current.Origin != OriginApp) {
+		return errors.New("save tenant adjustment: id belongs to another owner")
+	}
+	if (prev == "" && ok) || (prev != "" && (!ok || current.Status != prev)) {
+		return ErrWrongState
+	}
+	a.Origin = OriginApp
+	m.list[a.ID] = a
+	return nil
+}
+
 // GetTenant implements TenantAdjustmentRepository.
 func (m *MemoryAdjustments) GetTenant(_ context.Context, tenantID, id string) (Adjustment, error) {
 	m.mu.Lock()

@@ -396,7 +396,7 @@ func TestV1LearningDecisionsAreAuditedWithTheDeciderAndNoEvidenceText(t *testing
 	e.decide(t, notifyTenant, s.ID, "approve", http.StatusOK)
 	e.decide(t, notifyTenant, s.ID, "retire", http.StatusOK)
 	audit := call(e.s, http.MethodGet, "/api/audit", "", withKey).Body.String()
-	for _, want := range []string{"tenant_learning.submit", "tenant_learning.approve", "tenant_learning.retire", "Asha (admin)", s.ID} {
+	for _, want := range []string{"tenant_learning.submit", "tenant_learning.approve", "tenant_learning.retire", "app:api-key", "decidedBy=Asha (admin)", s.ID} {
 		if !strings.Contains(audit, want) {
 			t.Errorf("audit lacks %q: %s", want, audit)
 		}

@@ -44,6 +44,12 @@ const (
 const (
 	// MaxRationaleChars bounds the app's rationale.
 	MaxRationaleChars = 1000
+	// MaxOpenSuggestionsPerTenant caps a tenant's pending and approved suggestions together. A new
+	// suggestion beyond it is refused with a 409; an identical repeat of an existing one is not new.
+	MaxOpenSuggestionsPerTenant = 100
+	// MaxSuggestionsPerTenant caps every suggestion a tenant keeps, rejected and retired ones included.
+	// It equals the most a list returns, so a list is never silently cut short.
+	MaxSuggestionsPerTenant = maxAdjustmentsListed
 	// MaxDecidedByChars bounds the name of whoever decided.
 	MaxDecidedByChars = 128
 	// ClaimedNote is shown with the app's evidence, so it is never mistaken for a count.
@@ -209,8 +215,12 @@ func (s *AppSuggestions) Submit(ctx context.Context, in SubmitInput) (AppSuggest
 	now := s.now().UTC()
 	prior, err := s.repo.GetTenant(ctx, in.TenantID, id)
 	var adj Adjustment
+	var prev string // empty for a new pattern: insert only if absent
 	switch {
 	case errors.Is(err, ErrAdjustmentNotFound):
+		if err := s.checkCap(ctx, in.TenantID, true); err != nil {
+			return AppSuggestion{}, err
+		}
 		adj = Adjustment{
 			ID: id, TenantID: in.TenantID, Origin: OriginApp, Source: in.Source, EventType: in.EventType,
 			Delta: in.Delta, Status: AdjustmentProposed, ClaimedEvidence: claimed, CreatedAt: now, UpdatedAt: now,
@@ -225,14 +235,44 @@ func (s *AppSuggestions) Submit(ctx context.Context, in SubmitInput) (AppSuggest
 	case prior.Status == AdjustmentActive:
 		return AppSuggestion{}, fmt.Errorf("%w: a suggestion for this event pattern is approved; retire it first", ErrSuggestionConflict)
 	default: // rejected or retired: proposed again with the new values
+		if err := s.checkCap(ctx, in.TenantID, false); err != nil {
+			return AppSuggestion{}, err
+		}
+		prev = prior.Status
 		adj = prior
 		adj.Delta, adj.Status, adj.ClaimedEvidence, adj.UpdatedAt = in.Delta, AdjustmentProposed, claimed, now
 		adj.ResolvedBy, adj.ResolvedAt = "", nil
 	}
-	if err := s.repo.SaveTenant(ctx, adj); err != nil {
+	if err := s.repo.SaveTenantIf(ctx, adj, prev); err != nil {
+		if errors.Is(err, ErrWrongState) {
+			return AppSuggestion{}, fmt.Errorf("%w: the suggestion for this event pattern changed while it was saved; retry", ErrSuggestionConflict)
+		}
 		return AppSuggestion{}, fmt.Errorf("save suggestion: %w", err)
 	}
 	return s.view(ctx, adj), nil
+}
+
+// checkCap refuses a suggestion that would take the tenant over a limit: the open cap always, the
+// total cap too when the suggestion is for a new pattern. The count is per process-visible state: a
+// concurrent submit on another replica can overshoot it by a few, which is harmless.
+func (s *AppSuggestions) checkCap(ctx context.Context, tenantID string, newPattern bool) error {
+	all, err := s.repo.ListTenant(ctx, tenantID, "")
+	if err != nil {
+		return fmt.Errorf("count suggestions: %w", err)
+	}
+	open := 0
+	for _, a := range all {
+		if a.Status == AdjustmentProposed || a.Status == AdjustmentActive {
+			open++
+		}
+	}
+	if open >= MaxOpenSuggestionsPerTenant {
+		return fmt.Errorf("%w: at most %d pending or approved suggestions per tenant; reject or retire some first", ErrSuggestionConflict, MaxOpenSuggestionsPerTenant)
+	}
+	if newPattern && len(all) >= MaxSuggestionsPerTenant {
+		return fmt.Errorf("%w: at most %d suggestions per tenant, rejected and retired included", ErrSuggestionConflict, MaxSuggestionsPerTenant)
+	}
+	return nil
 }
 
 // List returns the tenant's suggestions with the status (any when empty), newest first, with the
@@ -313,7 +353,10 @@ func (s *AppSuggestions) Decide(ctx context.Context, tenantID, id, decision, dec
 	}
 	now := s.now().UTC()
 	adj.Status, adj.ResolvedBy, adj.ResolvedAt, adj.UpdatedAt, adj.Version = next, decidedBy, &now, now, version
-	if err := s.repo.SaveTenant(ctx, adj); err != nil {
+	if err := s.repo.SaveTenantIf(ctx, adj, wanted); err != nil {
+		if errors.Is(err, ErrWrongState) {
+			return AppSuggestion{}, err
+		}
 		return AppSuggestion{}, fmt.Errorf("save suggestion: %w", err)
 	}
 	if decision != DecisionReject && s.refresh != nil {

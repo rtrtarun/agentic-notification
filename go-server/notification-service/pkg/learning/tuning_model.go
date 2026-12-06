@@ -140,11 +140,15 @@ type AdjustmentRepository interface {
 type TenantAdjustmentRepository interface {
 	// SaveTenant inserts or replaces the app adjustment with a.ID. a.TenantID must be set.
 	SaveTenant(ctx context.Context, a Adjustment) error
+	// SaveTenantIf is a compare-and-set: it writes a only when the stored row still has status prev, or,
+	// when prev is empty, only when no row with a.ID exists. Otherwise it writes nothing and returns
+	// ErrWrongState, so two writers that both read the same state cannot both win.
+	SaveTenantIf(ctx context.Context, a Adjustment, prev string) error
 	// GetTenant returns ErrAdjustmentNotFound when the tenant has no such adjustment, whether the
 	// id is unknown or belongs to another tenant or to the console.
 	GetTenant(ctx context.Context, tenantID, id string) (Adjustment, error)
 	// ListTenant returns the tenant's adjustments with the status (all when empty), newest update
-	// first, at most 500.
+	// first, at most MaxSuggestionsPerTenant (the service never lets a tenant hold more).
 	ListTenant(ctx context.Context, tenantID, status string) ([]Adjustment, error)
 	// MaxVersionTenant is the highest version among the tenant's adjustments, 0 when there are none.
 	MaxVersionTenant(ctx context.Context, tenantID string) (int, error)

@@ -572,18 +572,26 @@ func (t *Tuner) refresh(ctx context.Context, rules []policy.Rule) error {
 		return fmt.Errorf("read version: %w", err)
 	}
 	set := make([]attention.Adjustment, 0, len(active))
+	dropped := 0
 	for _, a := range active {
 		if coveredByProtectedRule(rules, a.Source, a.EventType) {
+			dropped++
 			continue
 		}
 		set = append(set, attention.Adjustment{ID: a.ID, Source: a.Source, EventType: a.EventType, Repository: a.Repository, Delta: a.Delta, Summary: a.Evidence.Summary})
 	}
 	if t.app != nil {
-		more, err := t.appAdjustments(ctx, rules)
+		more, droppedApp, err := t.appAdjustments(ctx, rules)
 		if err != nil {
-			return err
+			// The workspace set must still replace the snapshot: the tenants' adjustments are simply
+			// absent this round, which is scoring without learning. Nothing about a tenant is logged.
+			t.logger.Warn("reading the app adjustments failed; tenants are scored without learned adjustments until the next refresh", "error", err)
 		}
 		set = append(set, more...)
+		dropped += droppedApp
+	}
+	if dropped > 0 {
+		t.logger.Warn("approved adjustments left out of the snapshot because a locked or critical rule now covers their scope", "dropped", dropped)
 	}
 	t.tuning.Set(version, set)
 	return nil
@@ -594,19 +602,24 @@ func (t *Tuner) refresh(ctx context.Context, rules []policy.Rule) error {
 // pattern a workspace locked or critical rule, or its tenant's critical rule, now covers is left
 // out. A tenant whose rules cannot be read gets no adjustment this round, which is the same as
 // scoring without learning.
-func (t *Tuner) appAdjustments(ctx context.Context, rules []policy.Rule) ([]attention.Adjustment, error) {
+func (t *Tuner) appAdjustments(ctx context.Context, rules []policy.Rule) ([]attention.Adjustment, int, error) {
 	active, err := t.app.ListActiveApp(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read app adjustments: %w", err)
+		return nil, 0, fmt.Errorf("read app adjustments: %w", err)
 	}
 	var (
 		out      []attention.Adjustment
 		byTenant = map[string][]policy.TenantRule{}
 		failed   = map[string]bool{}
 		skipped  int
+		dropped  int
 	)
 	for _, a := range active {
-		if coveredByProtectedRule(rules, a.Source, a.EventType) || failed[a.TenantID] {
+		if failed[a.TenantID] {
+			continue
+		}
+		if coveredByProtectedRule(rules, a.Source, a.EventType) {
+			dropped++
 			continue
 		}
 		own, seen := byTenant[a.TenantID]
@@ -619,6 +632,7 @@ func (t *Tuner) appAdjustments(ctx context.Context, rules []policy.Rule) ([]atte
 			byTenant[a.TenantID] = own
 		}
 		if tenantCriticalCovers(own, a.EventType) {
+			dropped++
 			continue
 		}
 		out = append(out, attention.Adjustment{
@@ -628,7 +642,7 @@ func (t *Tuner) appAdjustments(ctx context.Context, rules []policy.Rule) ([]atte
 	if skipped > 0 {
 		t.logger.Warn("reading tenant rules failed; those tenants are scored without learned adjustments until the next refresh", "tenants", skipped)
 	}
-	return out, nil
+	return out, dropped, nil
 }
 
 // AdjustmentID is the first 8 bytes of sha256 over the scope key, as hex. Both services compute it the same way.

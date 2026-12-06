@@ -132,6 +132,46 @@ func (p *PostgresAdjustments) SaveTenant(ctx context.Context, a Adjustment) erro
 	return nil
 }
 
+// SaveTenantIf implements TenantAdjustmentRepository. The update (or the insert, when prev is empty)
+// is conditional in SQL, so of two writers that read the same status only one changes the row.
+func (p *PostgresAdjustments) SaveTenantIf(ctx context.Context, a Adjustment, prev string) error {
+	if a.TenantID == "" {
+		return errors.New("save tenant adjustment: tenant id is required")
+	}
+	claimed, err := json.Marshal(a.ClaimedEvidence)
+	if err != nil {
+		return fmt.Errorf("save tenant adjustment: %w", err)
+	}
+	impact, err := json.Marshal(a.Impact)
+	if err != nil {
+		return fmt.Errorf("save tenant adjustment: %w", err)
+	}
+	var res sql.Result
+	if prev == "" {
+		res, err = p.db.ExecContext(ctx, `
+			INSERT INTO learning_adjustments (id, scope_key, source, event_type, repository, delta, status, evidence, impact, version, created_at, updated_at, resolved_by, resolved_at, tenant_id, origin, claimed_evidence)
+			VALUES ($1,$2,$3,$4,'',$5,$6,'{}',$7,$8,$9,$10,$11,$12,$13,'app',$14)
+			ON CONFLICT DO NOTHING`,
+			a.ID, TenantScopeKey(a.TenantID, a.Source, a.EventType), a.Source, a.EventType, a.Delta, a.Status, impact,
+			a.Version, a.CreatedAt, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt, a.TenantID, claimed)
+	} else {
+		res, err = p.db.ExecContext(ctx, `
+			UPDATE learning_adjustments SET delta = $2, status = $3, impact = $4, version = $5, updated_at = $6,
+				resolved_by = $7, resolved_at = $8, claimed_evidence = $9
+			WHERE id = $1 AND tenant_id = $10 AND origin = 'app' AND status = $11`,
+			a.ID, a.Delta, a.Status, impact, a.Version, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt, claimed, a.TenantID, prev)
+	}
+	if err != nil {
+		return fmt.Errorf("save tenant adjustment: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("save tenant adjustment: %w", err)
+	} else if n == 0 {
+		return ErrWrongState
+	}
+	return nil
+}
+
 // GetTenant implements TenantAdjustmentRepository.
 func (p *PostgresAdjustments) GetTenant(ctx context.Context, tenantID, id string) (Adjustment, error) {
 	row := p.db.QueryRowContext(ctx, `SELECT `+tenantAdjustmentColumns+` FROM learning_adjustments
@@ -150,7 +190,7 @@ func (p *PostgresAdjustments) GetTenant(ctx context.Context, tenantID, id string
 func (p *PostgresAdjustments) ListTenant(ctx context.Context, tenantID, status string) ([]Adjustment, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT `+tenantAdjustmentColumns+` FROM learning_adjustments
 		WHERE tenant_id = $1 AND origin = 'app' AND $1 <> 'default' AND ($2 = '' OR status = $2)
-		ORDER BY updated_at DESC, id ASC LIMIT 500`, tenantID, status)
+		ORDER BY updated_at DESC, id ASC LIMIT $3`, tenantID, status, maxAdjustmentsListed)
 	if err != nil {
 		return nil, fmt.Errorf("list tenant adjustments: %w", err)
 	}
