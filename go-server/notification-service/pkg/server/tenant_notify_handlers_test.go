@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -582,7 +583,7 @@ func TestServerWiresTenantEventsIntoThePipeline(t *testing.T) {
 	}
 	if _, err := e.s.eventPipeline.Handle(context.Background(), event.Event{
 		ID: "n-wired", Source: "taskify", EventType: "x", TenantID: "acme", RecipientID: "u1", Payload: map[string]any{},
-	}); err != pipeline.ErrDuplicateDelivery {
+	}); !errors.Is(err, pipeline.ErrDuplicateDelivery) {
 		t.Fatalf("second Handle = %v", err)
 	}
 }

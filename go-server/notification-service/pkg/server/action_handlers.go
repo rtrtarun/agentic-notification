@@ -116,5 +116,5 @@ func (s *Server) writeActionPage(w http.ResponseWriter, status int, page actions
 		return
 	}
 	w.WriteHeader(status)
-	_, _ = w.Write(body)
+	_, _ = w.Write(body) //nolint:gosec // G705: body is rendered by html/template, which escapes every value (pkg/actions/pages.go)
 }
