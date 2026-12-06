@@ -194,6 +194,10 @@ func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
 
 	t.Run("feedback", func(t *testing.T) {
 		store := feedback.NewPostgresStore(conn)
+		// A row written through the 40b-1 path (POST /v1/feedback) is invisible to the console reads too.
+		if _, err := store.AddTenant(ctx, "acme", feedback.EventFeedback{ID: "theirs-fb-v1", EventID: "shared-event", UserID: "u1", Action: feedback.SignalSnoozed, SnoozeDuration: "2h", TaskID: "T-1"}); err != nil {
+			t.Fatal(err)
+		}
 		for name, filter := range map[string]feedback.Filter{"all": {}, "by event and person": {EventID: "shared-event", UserID: "u1"}} {
 			only(t, name, ids(must[[]feedback.EventFeedback](t)(store.List(ctx, filter)), func(f feedback.EventFeedback) string { return f.ID }), "mine-fb")
 		}

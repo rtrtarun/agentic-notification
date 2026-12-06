@@ -40,17 +40,20 @@ var (
 // EventFeedback is one signal. Source, EventType and Repository are copied from
 // the event at the time, so learning can read them without joining.
 type EventFeedback struct {
-	ID         string    `json:"id"`
-	EventID    string    `json:"eventId"`
-	UserID     string    `json:"userId,omitempty"`
-	Action     string    `json:"action"`
-	Scope      string    `json:"scope,omitempty"`
-	Reason     string    `json:"reason,omitempty"`
-	OverrideID string    `json:"overrideId,omitempty"`
-	Source     string    `json:"source,omitempty"`
-	EventType  string    `json:"eventType,omitempty"`
-	Repository string    `json:"repository,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID         string `json:"id"`
+	EventID    string `json:"eventId"`
+	UserID     string `json:"userId,omitempty"`
+	Action     string `json:"action"`
+	Scope      string `json:"scope,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	OverrideID string `json:"overrideId,omitempty"`
+	// SnoozeDuration and TaskID are set only on tenant rows (POST /v1/feedback).
+	SnoozeDuration string    `json:"snoozeDuration,omitempty"`
+	TaskID         string    `json:"taskId,omitempty"`
+	Source         string    `json:"source,omitempty"`
+	EventType      string    `json:"eventType,omitempty"`
+	Repository     string    `json:"repository,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // Filter narrows List. Zero fields match everything.
@@ -71,34 +74,66 @@ type Store interface {
 // MaxInMemory caps MemoryStore; the oldest entries are dropped first.
 const MaxInMemory = 10_000
 
-// MemoryStore is the in-process Store used without a database and in tests.
+// defaultTenant is the workspace the console store reads and writes.
+const defaultTenant = "default"
+
+// memoryEntry is a stored signal and the tenant it belongs to.
+type memoryEntry struct {
+	tenantID string
+	f        EventFeedback
+}
+
+// MemoryStore is the in-process Store (and TenantStore) used without a database and in tests.
 type MemoryStore struct {
 	mu   sync.Mutex
-	list []EventFeedback
+	list []memoryEntry
 }
 
 // NewMemoryStore returns an empty store.
 func NewMemoryStore() *MemoryStore { return &MemoryStore{} }
 
-// Add implements Store.
+// Add implements Store. The row belongs to the default workspace.
 func (m *MemoryStore) Add(_ context.Context, f EventFeedback) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.list) >= MaxInMemory {
-		m.list = append(m.list[:0], m.list[1:]...)
-	}
-	m.list = append(m.list, f)
+	m.append(defaultTenant, f)
 	return nil
 }
 
-// List implements Store.
-func (m *MemoryStore) List(_ context.Context, f Filter) ([]EventFeedback, error) {
+// AddTenant implements TenantStore. A second row with the same id is ignored.
+func (m *MemoryStore) AddTenant(_ context.Context, tenantID string, f EventFeedback) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, x := range m.list {
+		if x.f.ID == f.ID {
+			return false, nil
+		}
+	}
+	m.append(tenantID, f)
+	return true, nil
+}
+
+func (m *MemoryStore) append(tenantID string, f EventFeedback) {
+	if len(m.list) >= MaxInMemory {
+		m.list = append(m.list[:0], m.list[1:]...)
+	}
+	m.list = append(m.list, memoryEntry{tenantID: tenantID, f: f})
+}
+
+// List implements Store. It returns default-workspace rows only.
+func (m *MemoryStore) List(ctx context.Context, f Filter) ([]EventFeedback, error) {
+	return m.ListTenant(ctx, defaultTenant, f)
+}
+
+// ListTenant implements TenantStore.
+func (m *MemoryStore) ListTenant(_ context.Context, tenantID string, f Filter) ([]EventFeedback, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []EventFeedback
 	for i := len(m.list) - 1; i >= 0; i-- {
-		x := m.list[i]
-		if (f.EventID != "" && x.EventID != f.EventID) || (f.UserID != "" && x.UserID != f.UserID) || x.CreatedAt.Before(f.Since) {
+		e := m.list[i]
+		x := e.f
+		if e.tenantID != tenantID || (f.EventID != "" && x.EventID != f.EventID) || (f.UserID != "" && x.UserID != f.UserID) || x.CreatedAt.Before(f.Since) {
 			continue
 		}
 		out = append(out, x)
