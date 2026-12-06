@@ -83,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	// The /v1 API is for app backends: it needs the API key, and a signed-in person's session is not enough.
 	v1 := func(h http.HandlerFunc) http.Handler { return protected(s.serviceOnly(h)) }
 	mux.Handle(v1TenantsPrefix+"/", v1(s.tenantsHandler))
+	mux.Handle(v1FeedbackPath, v1(s.tenantFeedbackHandler))
 	mux.Handle(v1RulesPrefix, v1(s.tenantRulesHandler))
 	mux.Handle(v1RulesPrefix+"/", v1(s.tenantRulesHandler))
 	mux.Handle(v1NotifyPath, v1(s.tenantNotifyHandler))
