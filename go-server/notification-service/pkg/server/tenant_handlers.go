@@ -53,10 +53,15 @@ func nullIfEmpty(s string) *string {
 	return &s
 }
 
-// tenantsHandler routes /v1/tenants/{tenantId}/users/{userId}/{resource} by its last
+// tenantsHandler routes /v1/tenants/{tenantId}/callback, and
+// /v1/tenants/{tenantId}/users/{userId}/{resource} by its last
 // path segment: "contact" or "preferences". Anything else is 404.
 func (s *Server) tenantsHandler(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, v1TenantsPrefix+"/"), "/")
+	if len(parts) == 2 && parts[1] == "callback" {
+		s.callbackHandler(w, r, parts[0])
+		return
+	}
 	if len(parts) != 4 || parts[1] != "users" {
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "not found"})
 		return

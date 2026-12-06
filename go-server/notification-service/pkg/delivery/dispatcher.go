@@ -41,6 +41,17 @@ type Dispatcher struct {
 	now         func() time.Time
 	logger      *slog.Logger
 	recipients  Recipients
+	// jobSenders send a whole job themselves, by channel; channelAttempts overrides maxAttempts.
+	jobSenders      map[string]JobSender
+	channelAttempts map[string]int
+	onDead          func(Job, error)
+}
+
+// JobSender sends one queued job itself, instead of the targets and provider path. It reads
+// everything it needs from the job and never returns a secret in an error. An error wrapping
+// ErrPermanent dead-letters the job; any other error is retried until the attempt limit.
+type JobSender interface {
+	Send(ctx context.Context, j Job) error
 }
 
 // Recipients resolves how to reach one person of a tenant. It is read when a job is sent, so a
@@ -90,6 +101,44 @@ func (d *Dispatcher) WithDailyCap(channel string, max int) *Dispatcher {
 func (d *Dispatcher) WithRecipients(r Recipients) *Dispatcher {
 	d.recipients = r
 	return d
+}
+
+// WithJobSender makes s send the jobs of channel. It runs before the targets, the provider and
+// the tenant contact lookup, so the channel needs none of them. It never sees a critical event:
+// those are delivered inline and never queued.
+func (d *Dispatcher) WithJobSender(channel string, s JobSender) *Dispatcher {
+	if s != nil {
+		if d.jobSenders == nil {
+			d.jobSenders = map[string]JobSender{}
+		}
+		d.jobSenders[channel] = s
+	}
+	return d
+}
+
+// WithMaxAttempts sets the attempt limit of one channel; other channels keep the global limit.
+func (d *Dispatcher) WithMaxAttempts(channel string, n int) *Dispatcher {
+	if n > 0 {
+		if d.channelAttempts == nil {
+			d.channelAttempts = map[string]int{}
+		}
+		d.channelAttempts[channel] = n
+	}
+	return d
+}
+
+// WithDeadLetterHook calls fn after a job is dead-lettered, with the error that killed it;
+// the hook must not log more than RedactError(err) of it.
+func (d *Dispatcher) WithDeadLetterHook(fn func(Job, error)) *Dispatcher {
+	d.onDead = fn
+	return d
+}
+
+func (d *Dispatcher) attemptLimit(channel string) int {
+	if n, ok := d.channelAttempts[channel]; ok {
+		return n
+	}
+	return d.maxAttempts
 }
 
 // WithClock replaces the clock; for tests.
@@ -146,9 +195,12 @@ func (d *Dispatcher) process(ctx context.Context, j Job) {
 			d.logger.Error("mark delivery sent failed", "id", j.ID, "error", e)
 		}
 		return
-	case errors.Is(err, ErrPermanent) || j.Attempts >= d.maxAttempts:
+	case errors.Is(err, ErrPermanent) || j.Attempts >= d.attemptLimit(j.Channel):
 		d.fail(ctx, j, err, nil, now)
 		d.logger.Warn("delivery dead-lettered", "id", j.ID, "channel", j.Channel, "attempts", j.Attempts, "error", RedactError(err))
+		if d.onDead != nil {
+			d.onDead(j, err)
+		}
 	default:
 		retryAt := now.Add(d.backoff(j.Attempts))
 		d.fail(ctx, j, err, &retryAt, now)
@@ -163,6 +215,11 @@ func (d *Dispatcher) fail(ctx context.Context, j Job, cause error, retryAt *time
 }
 
 func (d *Dispatcher) send(ctx context.Context, j Job) error {
+	if js, ok := d.jobSenders[j.Channel]; ok {
+		ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+		defer cancel()
+		return js.Send(ctx, j)
+	}
 	provider, ok := d.providers[j.Channel]
 	if !ok {
 		return fmt.Errorf("%w: no provider for channel %q", ErrPermanent, j.Channel)

@@ -26,3 +26,10 @@ Tests: provider behaviour, the store contract (memory; PostgreSQL under `-tags i
 - **Outbox:** a tenant message gets jobs for exactly `Message.Channels`, never the route table or workspace targets; `NextAttemptAt = max(now, NotBefore)`; `RecordDirect` writes tenant and recipient.
 - **Dispatcher:** `WithRecipients(Recipients)` (`Address(ctx, tenant, user, channel)`) turns on tenant delivery. `RunOnce` then also claims a `ClaimTenant` batch. A tenant job is email only; the address is read when it is sent (a contact changed after queuing is honoured); no address is a permanent failure ("recipient has no email contact"); a lookup error retries with backoff; any other channel is a permanent failure. The request holds only that one address. Without `WithRecipients` tenant jobs are never claimed, and the Java dispatcher claims `default` only.
 - **Redaction:** `RedactError` also replaces email addresses with `<email>`, since SMTP errors quote the recipient.
+
+## Job senders and per-channel limits (milestone 40b-2)
+
+- `JobSender` (`Send(ctx, Job) error`) sends a whole queued job itself. `Dispatcher.WithJobSender(channel, s)` registers one; it runs before the targets, the provider and the tenant contact lookup. An error wrapping `ErrPermanent` dead-letters the job, any other error retries.
+- `Dispatcher.WithMaxAttempts(channel, n)` sets one channel's attempt limit; every other channel keeps the global one. `WithDeadLetterHook(fn)` is called after a job dies.
+- `ChannelCallback` (`"callback"`) marks an app callback job (`event_id` is the callback id, so `UNIQUE (event_id, channel)` makes the enqueue idempotent). It is not a routing channel: `ParseChannels` refuses it and the outbox never routes to it. The sender is `pkg/callbacks`.
+- `NewGuardedClient(blockPrivate, timeout)` is the HTTP client for URLs a person configured: no redirects, no proxy, and with `blockPrivate` a connect-time refusal of loopback, private and link-local addresses. `WebhookProvider` and the callback sender both use it.

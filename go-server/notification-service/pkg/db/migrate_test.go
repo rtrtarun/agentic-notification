@@ -121,14 +121,14 @@ func TestMigrateTwiceChangesNothing(t *testing.T) {
 }
 
 // TestMigrateAppendsTenantPreferencesLast guards milestone 40a-4a: the tenant_preferences
-// table is appended after every earlier statement but the 40a-4b columns and the 40b-1 statements, keyed by tenant and person, with the
+// table is appended after every earlier statement but the 40a-4b columns, the 40b-1 statements and the 40b-2 table, keyed by tenant and person, with the
 // constraints that keep quiet hours all-or-nothing and the mutes an array.
 func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-6]
+	last := exec.statements[len(exec.statements)-7]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
 		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
@@ -146,7 +146,8 @@ func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 }
 
 // TestMigrateAppendsEventTextColumnsLast guards milestone 40a-4b: the only additions after
-// tenant_preferences are the title and body columns of events, additive with defaults.
+// tenant_preferences are the title and body columns of events, additive with defaults, then the
+// 40b-2 callbacks table.
 func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
@@ -158,11 +159,11 @@ func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''",
 	}
 	for i, w := range want {
-		if got := exec.statements[n-2+i]; got != w {
-			t.Errorf("statement %d from the end = %q, want %q", 2-i, got, w)
+		if got := exec.statements[n-3+i]; got != w {
+			t.Errorf("statement %d from the end = %q, want %q", 3-i, got, w)
 		}
 	}
-	if !strings.Contains(exec.statements[n-3], "tenant_preferences (") {
+	if !strings.Contains(exec.statements[n-4], "tenant_preferences (") {
 		t.Error("the new columns must come right after the tenant_preferences table")
 	}
 }
@@ -181,8 +182,34 @@ func TestMigrateAppendsTenantFeedbackStatementsLast(t *testing.T) {
 		"CREATE INDEX IF NOT EXISTS events_tenant_task_idx ON events (tenant_id, recipient_id, (payload->>'taskId'), created_at DESC) WHERE recipient_id IS NOT NULL",
 	}
 	for i, w := range want {
-		if got := exec.statements[n-3+i]; got != w {
-			t.Errorf("statement %d from the end = %q, want %q", 3-i, got, w)
+		if got := exec.statements[n-4+i]; got != w {
+			t.Errorf("statement %d from the end = %q, want %q", 4-i, got, w)
 		}
+	}
+}
+
+// TestMigrateAppendsTenantCallbacksLast guards milestone 40b-2: tenant_callbacks is the last
+// statement, one row per tenant, additive and idempotent, and holds no secret column.
+func TestMigrateAppendsTenantCallbacksLast(t *testing.T) {
+	exec := &recordingExecer{}
+	if err := Migrate(context.Background(), exec); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	last := exec.statements[len(exec.statements)-1]
+	for _, want := range []string{
+		"CREATE TABLE IF NOT EXISTS tenant_callbacks (",
+		"tenant_id  TEXT PRIMARY KEY",
+		"url        TEXT NOT NULL",
+		"updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+	} {
+		if !strings.Contains(last, want) {
+			t.Errorf("the tenant_callbacks statement lacks %q:\n%s", want, last)
+		}
+	}
+	if strings.Contains(strings.ToLower(last), "secret") {
+		t.Error("the callback secret is a setting and must not have a column")
+	}
+	if strings.Count(strings.Join(exec.statements, "\n"), "tenant_callbacks (") != 1 {
+		t.Error("tenant_callbacks must be created exactly once")
 	}
 }

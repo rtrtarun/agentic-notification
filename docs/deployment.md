@@ -206,6 +206,9 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | Channels | `SLACK_WEBHOOK_URL` | Your Slack incoming webhook |
 | | `NOTIFY_ALLOWED_WEBHOOK_HOSTS` | `hooks.slack.com,webhook.office.com` (the SSRF allow-list) |
 | | `NOTIFY_STANDARD_CHANNELS`, `NOTIFY_DIGEST_CHANNELS` | For example `slack,email` |
+| Tenant callbacks (milestone 40b-2, Go only) | `ACTIONS_CALLBACK_ALLOWED_HOSTS` | Hosts an app's callback URL may use, exact or `*.suffix`, for example `taskify.example.com`. Empty (the default) refuses every URL. Separate from `NOTIFY_ALLOWED_WEBHOOK_HOSTS` |
+| | `ACTIONS_CALLBACK_SECRET` | At least 32 bytes, shared with the app, used to sign callbacks (`X-AgentPulse-Signature`). A secret: never logged. Unset means no callback is sent. Needs the Go dispatcher on (`DISPATCHER_ENABLED` not `false`) |
+| | `ACTIONS_CALLBACK_ALLOW_INSECURE` | Tests only; never in production. It allows http and turns off the private-address block, so a callback URL could reach internal hosts (SSRF). Only a warning is logged at start. Leave unset |
 | Attention budget (milestone 29) | `ATTENTION_BUDGET_PER_HOUR` | Standard interruptions per rolling hour (default `10`, `0` off); shared across replicas through `REDIS_URL` |
 | | `ATTENTION_ASYNC`, `ATTENTION_WORKER_INTERVAL` | Defer the attention step to a background worker (default off); poll interval (default `2s`) |
 | Email (milestone 32) | `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID` | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email |

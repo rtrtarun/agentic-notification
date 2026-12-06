@@ -17,6 +17,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/attention/llm"
 	"github.com/agentpulse/notification-service/pkg/auth"
 	"github.com/agentpulse/notification-service/pkg/budget"
+	"github.com/agentpulse/notification-service/pkg/callbacks"
 	"github.com/agentpulse/notification-service/pkg/channels"
 	"github.com/agentpulse/notification-service/pkg/config"
 	"github.com/agentpulse/notification-service/pkg/contacts"
@@ -88,6 +89,9 @@ type Server struct {
 	tenantRules       *rules.TenantService
 	// appNotify serves POST /v1/notify.
 	appNotify *appnotify.Service
+
+	// callbacks holds each tenant's callback URL; the signed sender is registered on the dispatcher.
+	callbacks *callbacks.Service
 	broker    *stream.Broker
 	// shutdown is closed when the server stops, so live streams end instead of delaying shutdown.
 	shutdown      chan struct{}
@@ -185,6 +189,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
 		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit).
 		WithRecipients(s.contacts)
+	if err := s.initCallbacks(); err != nil {
+		s.releaseOnStartupFailure()
+		return nil, err
+	}
 	s.channelTester = channels.NewTester(deliverySvc, s.channelSettings(), channelTestGap)
 	prefService, err := preferences.NewService(ctx, s.initPreferencesStore())
 	if prefService != nil {

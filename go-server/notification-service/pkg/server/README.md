@@ -12,6 +12,7 @@ For app backends only: the API key as `X-API-Key` or `Authorization: Bearer`; a 
 |---|---|---|
 | `/v1/tenants/{tenantId}/users/{userId}/contact` | PUT, GET, DELETE | `tenant_handlers.go` (`pkg/contacts`) |
 | `/v1/tenants/{tenantId}/users/{userId}/preferences` | PUT, GET, DELETE | `tenant_preferences_handlers.go` (`pkg/preferences`) |
+| `/v1/tenants/{tenantId}/callback` | PUT, GET, DELETE | `callback_handlers.go` (`pkg/callbacks`); wiring and the dead-callback hook in `callbacks_setup.go` |
 | `/v1/rules`, `/v1/rules/{id}` | POST, GET, DELETE | `tenant_rules_handlers.go` (`pkg/rules`) |
 | `/v1/notify` | POST | `tenant_notify_handlers.go` (`pkg/appnotify`, `pkg/pipeline/tenant.go`) |
 
@@ -20,3 +21,9 @@ For app backends only: the API key as `X-API-Key` or `Authorization: Bearer`; a 
 `POST /v1/notify` (milestone 40a-4c): one notification for one person of an app tenant, decided by the attention pipeline. 202 `{id, duplicate:false, attentionClass, decisionStatus}`; 200 with `duplicate:true` and the stored values for a repeated key; 400 names the field (unknown keys, wrong types, `default` tenant, a title with a line break); 401 (missing or wrong key, or a session); 405; 413; 503 with `Retry-After: 5` and a fixed body for every other failure (the cause is logged with addresses and URLs masked, never answered). `initTenantNotify` in `server.go` enables tenant events in the pipeline and builds the service; the server tests run it against a fake SMTP server. Tenant email needs an email provider and a Go dispatcher with `DISPATCHER_ENABLED=true` (a queued email is sent by the dispatcher; a critical one is sent inline).
 
 `POST /v1/feedback` (`tenant_feedback_handlers.go`, `pkg/feedback`): API key only; strict body `{tenantId, userId, notificationId?, taskId?, signal, snoozeDuration?, reason?, idempotencyKey?}`. 202 `{"status":"recorded"}` (also for a repeated `idempotencyKey`); 400 names the field (unknown key, bad or `default` tenant, no `notificationId` or `taskId`, unknown `signal`, missing or unexpected `snoozeDuration`, too long `taskId` or `reason`, bad key); 401 for no key, a wrong key or a session; 404 `notification not found` for an unknown, another tenant's or another person's notification; 405 for other methods; 413 over `MAX_BODY_BYTES`; 500 on a store failure. Neither ids nor text are logged. The route label is `/v1/feedback`.
+
+## Tenant callbacks (milestone 40b-2)
+
+`tenantsHandler` sends `/v1/tenants/{tenantId}/callback` to `callbackHandler`. `PUT` takes a strict `{"url": ...}`, answers 200 `{url, updatedAt}` (an identical repeat keeps `updatedAt`) and 400 for a bad tenant, a missing or refused URL (the message names the field, never the URL) or an unknown key; `GET` answers 404 `callback not set`; `DELETE` answers 204 also when none was set. `PUT` and `DELETE` are audited with the host only.
+
+`initCallbacks` (`callbacks_setup.go`) builds the service from `ACTIONS_CALLBACK_ALLOWED_HOSTS` and `ACTIONS_CALLBACK_ALLOW_INSECURE`. Only when `ACTIONS_CALLBACK_SECRET` is set does it register the signed sender on the dispatcher (`WithJobSender`, 12 attempts) and the dead-letter hook that logs `tenant_id`, `callback_id` and attempts and counts `callbacks_dead_total`. It never logs the URL, body or signature.

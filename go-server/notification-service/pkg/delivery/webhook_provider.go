@@ -31,16 +31,24 @@ type WebhookProvider struct {
 // unspecified addresses are refused at dial time, which also defeats DNS
 // rebinding because the check sees the address actually being dialled.
 func NewWebhookProvider(blockPrivate bool) *WebhookProvider {
-	dialer := &net.Dialer{Timeout: WebhookTimeout}
+	return &WebhookProvider{client: NewGuardedClient(blockPrivate, WebhookTimeout)}
+}
+
+// NewGuardedClient returns an HTTP client for calls to a URL a person configured. It never
+// follows redirects (a redirect could point at an internal host the allow-list never saw), uses
+// no proxy, and bounds a whole call by timeout. With blockPrivate set it refuses loopback,
+// private, link-local, unspecified and multicast addresses when connecting, after DNS
+// resolution, which also defeats DNS rebinding.
+func NewGuardedClient(blockPrivate bool, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout}
 	if blockPrivate {
 		dialer.Control = refusePrivateAddresses
 	}
-	return &WebhookProvider{client: &http.Client{
-		Timeout:   WebhookTimeout,
-		Transport: &http.Transport{DialContext: dialer.DialContext, Proxy: nil},
-		// A redirect could point at an internal host the allow-list never saw.
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     &http.Transport{DialContext: dialer.DialContext, Proxy: nil},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
 }
 
 // Name identifies the provider.
