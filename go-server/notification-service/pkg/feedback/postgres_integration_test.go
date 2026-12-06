@@ -14,3 +14,11 @@ func TestPostgresStoreContract(t *testing.T) {
 	dbtest.Clear(t, conn, "feedback")
 	storeContract(t, NewPostgresStore(conn))
 }
+
+// TestPostgresTenantStoreContract runs the tenant contract (two tenants, idempotent ids, the
+// console store blind to tenant rows) against a real database.
+func TestPostgresTenantStoreContract(t *testing.T) {
+	conn := dbtest.Open(t)
+	dbtest.Clear(t, conn, "feedback")
+	tenantStoreContract(t, NewPostgresStore(conn))
+}

@@ -1079,6 +1079,9 @@ Auth: **key** means the API key or a signed-in session; **admin** means an admin
 | `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/contact` | API key only (`X-API-Key` or `Authorization: Bearer`; a session is refused) | Milestone 40a-1, Go only: how an app integration's person can be reached. PUT replaces the whole contact. Tenant `default` is refused on every `/v1/` route |
 | `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Evaluated by `POST /v1/notify` (40a-4c) |
 | `POST /v1/notify` | API key only | Milestone 40a-4c, Go only: one notification for one person of an app tenant, through the attention pipeline (section 10.7). 202 `{id, duplicate:false, attentionClass, decisionStatus}`, 200 `duplicate:true` with the stored values, 400 names the field, 503 + `Retry-After: 5` for every other failure. Route label `/v1/notify` |
+
+| `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Not evaluated by any endpoint until 40a-3 |
+| `POST /v1/feedback` | API key only | Milestone 40b-1, Go only: one person's signal (`opened`, `acted`, `dismissed`, `snoozed` with `snoozeDuration`, `muted`) about a notification or task. 202 `{"status":"recorded"}`; 404 for another tenant's or person's notification; optional `idempotencyKey`. Stored in `feedback` with the tenant; never changes routing and never reaches the console or learning |
 | `GET /metrics` | key | Prometheus metrics |
 | `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event; 202 with the decision, 200 `duplicate` on redelivery |
 | `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata); same pipeline as a webhook |

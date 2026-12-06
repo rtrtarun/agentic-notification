@@ -112,3 +112,19 @@ func TestPostgresRepositorySaveLeavesRecipientAndKeyNullWhenEmpty(t *testing.T) 
 		}
 	}
 }
+
+type failingQueryer struct{ fakeQueryer }
+
+func (f *failingQueryer) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	return nil, errors.New("boom")
+}
+
+func TestPostgresRecipientLookupsWrapQueryErrors(t *testing.T) {
+	r := NewPostgresRepository(&failingQueryer{})
+	if _, _, err := r.GetForRecipient(context.Background(), "acme", "u1", "x"); err == nil || err.Error() != "get event for recipient: boom" {
+		t.Errorf("GetForRecipient error = %v", err)
+	}
+	if _, _, err := r.LatestForTask(context.Background(), "acme", "u1", "T1"); err == nil || err.Error() != "latest event for task: boom" {
+		t.Errorf("LatestForTask error = %v", err)
+	}
+}
