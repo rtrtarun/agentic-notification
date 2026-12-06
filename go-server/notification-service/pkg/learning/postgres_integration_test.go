@@ -28,3 +28,9 @@ func TestPostgresRunsContract(t *testing.T) {
 	dbtest.Clear(t, conn, "learning_runs")
 	runContract(t, NewPostgresRuns(conn))
 }
+
+// TestPostgresTenantAdjustmentsContract runs the app-row checks against a database of its own:
+// ListActiveApp reads every tenant, so it must not see rows other packages' tests leave behind.
+func TestPostgresTenantAdjustmentsContract(t *testing.T) {
+	tenantAdjustmentContract(t, NewPostgresAdjustments(dbtest.OpenIsolated(t)))
+}

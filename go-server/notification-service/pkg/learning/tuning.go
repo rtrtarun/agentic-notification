@@ -63,6 +63,8 @@ type Tuner struct {
 	events      EventReader
 	rules       RuleReader
 	tuning      *attention.Tuning
+	app         TenantAdjustmentRepository // nil unless WithApp was called
+	tenantRules TenantRuleReader
 	cfg         TunerConfig
 	logger      *slog.Logger
 	now         func() time.Time
@@ -96,6 +98,14 @@ func NewTuner(adj AdjustmentRepository, runs RunRepository, fb FeedbackReader, e
 // WithClock replaces the clock; tests use it.
 func (t *Tuner) WithClock(now func() time.Time) *Tuner {
 	t.now = now
+	return t
+}
+
+// WithApp makes the snapshot include the active adjustments apps submitted (see AppSuggestions).
+// Each is checked against the workspace rules and its own tenant's rules whenever the snapshot is
+// built. Without it only the console's adjustments are loaded.
+func (t *Tuner) WithApp(app TenantAdjustmentRepository, tenantRules TenantRuleReader) *Tuner {
+	t.app, t.tenantRules = app, tenantRules
 	return t
 }
 
@@ -568,8 +578,57 @@ func (t *Tuner) refresh(ctx context.Context, rules []policy.Rule) error {
 		}
 		set = append(set, attention.Adjustment{ID: a.ID, Source: a.Source, EventType: a.EventType, Repository: a.Repository, Delta: a.Delta, Summary: a.Evidence.Summary})
 	}
+	if t.app != nil {
+		more, err := t.appAdjustments(ctx, rules)
+		if err != nil {
+			return err
+		}
+		set = append(set, more...)
+	}
 	t.tuning.Set(version, set)
 	return nil
+}
+
+// appAdjustments is the snapshot's share of the apps' approved adjustments. The read covers every
+// tenant on purpose (it only builds the in-memory map, keyed by tenant); an adjustment whose
+// pattern a workspace locked or critical rule, or its tenant's critical rule, now covers is left
+// out. A tenant whose rules cannot be read gets no adjustment this round, which is the same as
+// scoring without learning.
+func (t *Tuner) appAdjustments(ctx context.Context, rules []policy.Rule) ([]attention.Adjustment, error) {
+	active, err := t.app.ListActiveApp(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read app adjustments: %w", err)
+	}
+	var (
+		out      []attention.Adjustment
+		byTenant = map[string][]policy.TenantRule{}
+		failed   = map[string]bool{}
+		skipped  int
+	)
+	for _, a := range active {
+		if coveredByProtectedRule(rules, a.Source, a.EventType) || failed[a.TenantID] {
+			continue
+		}
+		own, seen := byTenant[a.TenantID]
+		if !seen {
+			if own, err = t.tenantRules.List(ctx, a.TenantID); err != nil {
+				failed[a.TenantID] = true
+				skipped++
+				continue
+			}
+			byTenant[a.TenantID] = own
+		}
+		if tenantCriticalCovers(own, a.EventType) {
+			continue
+		}
+		out = append(out, attention.Adjustment{
+			ID: a.ID, TenantID: a.TenantID, Source: a.Source, EventType: a.EventType, Delta: a.Delta, Version: a.Version, Summary: approvedSummary,
+		})
+	}
+	if skipped > 0 {
+		t.logger.Warn("reading tenant rules failed; those tenants are scored without learned adjustments until the next refresh", "tenants", skipped)
+	}
+	return out, nil
 }
 
 // AdjustmentID is the first 8 bytes of sha256 over the scope key, as hex. Both services compute it the same way.

@@ -23,12 +23,15 @@ const (
 
 // initTuning builds the offline score tuner over the stores that already exist and loads the first snapshot.
 func (s *Server) initTuning(ctx context.Context) {
+	mem := learning.NewMemoryAdjustments()
 	var (
-		adjustments learning.AdjustmentRepository = learning.NewMemoryAdjustments()
-		runs        learning.RunRepository        = learning.NewMemoryRuns()
+		adjustments learning.AdjustmentRepository       = mem
+		app         learning.TenantAdjustmentRepository = mem
+		runs        learning.RunRepository              = learning.NewMemoryRuns()
 	)
 	if s.sqlDB != nil {
-		adjustments, runs = learning.NewPostgresAdjustments(s.sqlDB), learning.NewPostgresRuns(s.sqlDB)
+		pg := learning.NewPostgresAdjustments(s.sqlDB)
+		adjustments, app, runs = pg, pg, learning.NewPostgresRuns(s.sqlDB)
 	}
 	s.tuner = learning.NewTuner(adjustments, runs, s.feedbackStore, s.eventRepo, s.rules, s.tuning, learning.TunerConfig{
 		MinSignals:    s.cfg.LearningMinSignals,
@@ -36,7 +39,8 @@ func (s *Server) initTuning(ctx context.Context) {
 		MaxAdjustment: s.cfg.LearningMaxAdjustment,
 		Lookback:      s.cfg.LearningLookback,
 		HalfLife:      s.cfg.LearningHalfLife,
-	}).WithLogger(s.logger)
+	}).WithLogger(s.logger).WithApp(app, s.tenantRules)
+	s.initTenantLearning(app)
 	if err := s.tuner.RefreshSnapshot(ctx); err != nil {
 		// The service starts and scores as it did without learning until the next refresh works.
 		s.logger.Warn("loading the learned adjustments failed; scoring without them", "error", err)

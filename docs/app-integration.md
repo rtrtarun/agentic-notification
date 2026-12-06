@@ -17,7 +17,8 @@ This guide covers what is built today: the `/v1` API of milestone 40, slices 40a
 10. [What is guaranteed for critical events](#10-what-is-guaranteed-for-critical-events)
 11. [Errors and retries](#11-errors-and-retries)
 12. [Digests](#12-digests)
-13. [Coming next](#coming-next)
+13. [Learning suggestions](#13-learning-suggestions)
+14. [Coming next](#coming-next)
 
 ## 1. Base URL and authentication
 
@@ -341,7 +342,8 @@ A `critical` event is the one thing the service never holds back. It is critical
 | `401` | Missing or wrong key, or a session instead of the key | Never retry; fix the key |
 | `404` | Unknown object, or one that belongs to another tenant; `GET` of an unset contact, preferences or callback | Do not retry |
 | `405` | Wrong method for the path | Fix the call |
-| `409` | A rule with that name and different content exists | Do not retry; delete or rename |
+| `403` | A learning suggestion for a protected event type (section 13) | Do not retry |
+| `409` | A rule with that name and different content exists, or a learning suggestion conflicts with the one for that pattern | Do not retry; delete or rename, or retire the old suggestion |
 | `413` | Body over the limit (1 MiB by default) | Send less |
 | `429` | Not returned by `/v1` today. Inbound rate limits are planned (milestone 45) | Retry after `Retry-After` seconds when present, with back-off |
 | `500`, `503` | `/v1/notify` answers `503` with `Retry-After: 5` for **every** failure that is not a bad request (it never answers 500 or 429); the other endpoints answer `500` for a store failure | **Retry** with the same `idempotencyKey` and body, with back-off (start at the `Retry-After`, double, cap at a minute, give up after a few minutes and keep the notification in your own outbox) |
@@ -361,6 +363,44 @@ A notification that is **held** (`decisionStatus` `digest`, or `budget_exceeded`
 
 Your app should keep its own notification list as the source of truth for what a person has seen and send `opened` [feedback](#8-feedback) when they read one.
 
+## 13. Learning suggestions
+
+Your app can suggest that one kind of its events should score a little higher or lower. **Nothing changes until your own admin approves the suggestion through this API.** Once approved, it shifts the score of that tenant's matching non-critical events only: it can move a standard event to background (held for the digest) or keep it standard, and it never makes any event critical. Today the shift is the whole feature: it adjusts the built-in scoring, it is not a rule.
+
+```bash
+# 1. Suggest: people dismiss task.assigned notifications quickly, so score them 15 points lower
+curl -s -X POST "$BASE/v1/learning/suggestions" -H "$AUTH" -H "$JSON" -d '{
+  "tenantId":"acme","eventPattern":{"eventType":"task.assigned"},"delta":-15,
+  "signalCount":40,"rationale":"Most people dismiss these within a minute"}'
+# 201 {"suggestion":{"id":"ta-5c1e...","status":"PENDING_APPROVAL","delta":-15,"eventPattern":{"source":"taskify","eventType":"task.assigned"},
+#   "claimedEvidence":{"signalCount":40,"rationale":"...","note":"claimed by the app"},
+#   "countedEvidence":{"positive":3,"negative":21,"snoozed":2,"signals":26,"people":9,"windowDays":30}, ...}}
+
+# 2. Your admin approves (or "reject")
+curl -s -X POST "$BASE/v1/learning/suggestions/ta-5c1e.../decision" -H "$AUTH" -H "$JSON" -d '{
+  "tenantId":"acme","decision":"approve","decidedBy":"Asha Rao (workspace admin)"}'
+# 200 {"suggestion":{"status":"APPROVED","decidedBy":"Asha Rao (workspace admin)", ...}}
+
+# 3. Later, switch it off
+#    {"tenantId":"acme","decision":"retire","decidedBy":"Asha Rao (workspace admin)"}
+```
+
+| Call | Request | Answers |
+|---|---|---|
+| `POST /v1/learning/suggestions` | `{tenantId, eventPattern:{source?, eventType}, delta, signalCount?, rationale?}`. Unknown keys are refused | `201 {suggestion}` (also for an identical repeat, which returns the same suggestion); `400` (names the field); `401`; `403` the event type is protected; `409`; `413` |
+| `GET /v1/learning/suggestions?tenantId=&status=` | none; `status` is optional | `200 {suggestions:[...]}` newest first, at most 500; `400`; `401` |
+| `POST /v1/learning/suggestions/{id}/decision` | `{tenantId, decision, decidedBy}`; `decision` is `approve`, `reject` or `retire` | `200 {suggestion}`; `400`; `401`; `403` (approve only, see below); `404`; `409` |
+
+- **Pattern:** `eventPattern.eventType` is required and matched exactly, ignoring case, with no wildcards. `source` defaults to `taskify`, the same default as `/v1/notify`. The pattern covers every event of your tenant with that source and type.
+- **`delta`:** a whole number other than 0, at most 20 either way (the service's `LEARNING_MAX_ADJUSTMENT`). `signalCount` (not negative) and `rationale` (at most 1000 characters of plain text) are your own account of why; they are shown back to you labelled "claimed by the app" and **the service never uses them for anything**.
+- **Counted evidence** is what the service counted itself from your `/v1/feedback` signals in the last 30 days, about your non-critical notifications of that source and type: `positive` (`opened`, `acted`), `negative` (`dismissed`, `muted`), `snoozed`, `signals`, `people` (distinct people, a number only) and `windowDays`. Show both to your admin.
+- **Statuses:** `PENDING_APPROVAL` (changes nothing), `APPROVED` (in force), `REJECTED`, `RETIRED`. `decidedBy` (1 to 128 characters) names your admin; it is recorded in the audit log as the actor.
+- **Submitting again for the same pattern:** nothing there yet gives a new pending suggestion; a pending one with the same `delta`, `signalCount` and `rationale` is `201` with the same id (safe to retry); a pending one that differs is `409`; an approved one is `409` (retire it first); a rejected or retired one becomes pending again with the new values.
+- **Decisions:** `approve` and `reject` need a pending suggestion, `retire` an approved one; anything else is `409`. Another tenant's id is `404`, exactly like an unknown id.
+- **Protected types, `403`:** the service refuses (at submit and again at approve) an event type that a locked or critical workspace rule covers, or that one of your **critical** rules matches in every case (an entry that lists the event type and asks for no `payloadMatch`). A critical entry that depends on a payload value, such as Taskify's `priority: p1_critical` rule, does not block: critical events never reach the scoring, so the shift can only touch the non-critical events of that type. If a rule you add later makes an approved suggestion's type protected, the suggestion stops applying at the next refresh (within 30 seconds).
+- **Effect:** after approval, a matching standard event is scored with the shift and its decision shows `heuristic-v1+tuned-N` with a "learned adjustment" reason (your rationale is not in it). A score below 35 makes the event background, held for the digest. It applies only to your tenant: another tenant's events, and the service's own console workspace, are never shifted by it.
+- **Critical events:** never touched. A critical event of the same type stays critical, is delivered inline and never reaches AI or this shift; `docs/contract/26-tenant-learning.json` checks this over HTTP.
+
 ## Coming next
 
 These are planned in milestone 40 ([milestones/milestone-40.md](milestones/milestone-40.md)) and are **not available yet**; do not build against them.
@@ -368,7 +408,6 @@ These are planned in milestone 40 ([milestones/milestone-40.md](milestones/miles
 | Phase | What |
 |---|---|
 | 40c-1 | `GET /v1/analytics/feedback`: how your notifications performed |
-| 40c-2 | Learning suggestions you submit, an admin approves |
 | 40d-1 | In-app feed API with held items and action links |
 | 40d-2 | Slack direct messages from one bot token |
 

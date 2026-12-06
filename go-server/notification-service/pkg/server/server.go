@@ -105,7 +105,9 @@ type Server struct {
 	feedback      *feedback.Service
 	feedbackStore feedback.Store
 	// tenantFeedback records app integration people's signals (POST /v1/feedback); it only stores them.
-	tenantFeedback  *feedback.TenantService
+	tenantFeedback *feedback.TenantService
+	// tenantLearning serves /v1/learning/suggestions: app-submitted score suggestions.
+	tenantLearning  *learning.AppSuggestions
 	learning        *learning.Service
 	tuner           *learning.Tuner
 	tuning          *attention.Tuning
@@ -525,6 +527,7 @@ func (s *Server) initTenantNotify(repo event.Repository, cfg *config.Config) {
 		Preferences:     s.tenantPreferences,
 		Contacts:        s.contacts,
 		EmailConfigured: emailProvider(cfg) != nil,
+		Tuning:          s.tuning,
 	}
 	if s.actionLinker != nil {
 		tenants.Links = s.actionLinker

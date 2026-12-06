@@ -364,6 +364,15 @@ func Migrate(ctx context.Context, db Execer) error {
 			tenant_id  TEXT NOT NULL,
 			used_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+
+		// Score adjustments an app suggested (milestone 40c-2), owned by pkg/learning. They are rows of
+		// learning_adjustments with a tenant_id other than 'default' and origin 'app'; the app's own
+		// account of its evidence is kept apart from the console's counted evidence column, and the
+		// admin who decided is in the existing resolved_by. The Java service does not name these columns;
+		// its inserts take the defaults, and its reads filter tenant_id = 'default'.
+		`ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'learned' CHECK (origin IN ('learned','app'))`,
+		`ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS claimed_evidence JSONB NOT NULL DEFAULT '{}'`,
+		`CREATE INDEX IF NOT EXISTS learning_adjustments_tenant_idx ON learning_adjustments (tenant_id, status, updated_at DESC) WHERE tenant_id <> 'default'`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

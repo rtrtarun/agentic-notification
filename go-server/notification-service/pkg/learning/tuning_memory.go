@@ -2,6 +2,7 @@ package learning
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -31,7 +32,7 @@ func (m *MemoryAdjustments) Get(_ context.Context, id string) (Adjustment, error
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a, ok := m.list[id]
-	if !ok {
+	if !ok || a.TenantID != "" {
 		return Adjustment{}, ErrAdjustmentNotFound
 	}
 	return a, nil
@@ -43,16 +44,93 @@ func (m *MemoryAdjustments) List(_ context.Context, status string) ([]Adjustment
 	defer m.mu.Unlock()
 	out := make([]Adjustment, 0, len(m.list))
 	for _, a := range m.list {
-		if status == "" || a.Status == status {
+		if a.TenantID == "" && (status == "" || a.Status == status) {
 			out = append(out, a)
 		}
 	}
+	sortAdjustments(out)
+	return out, nil
+}
+
+func sortAdjustments(out []Adjustment) {
 	sort.Slice(out, func(x, y int) bool {
 		if !out[x].UpdatedAt.Equal(out[y].UpdatedAt) {
 			return out[x].UpdatedAt.After(out[y].UpdatedAt)
 		}
 		return out[x].ID < out[y].ID
 	})
+}
+
+// maxAdjustmentsListed bounds a list, as the PostgreSQL store does.
+const maxAdjustmentsListed = 500
+
+// SaveTenant implements TenantAdjustmentRepository.
+func (m *MemoryAdjustments) SaveTenant(_ context.Context, a Adjustment) error {
+	if a.TenantID == "" {
+		return errors.New("save tenant adjustment: tenant id is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if prior, ok := m.list[a.ID]; ok && prior.TenantID != a.TenantID {
+		return errors.New("save tenant adjustment: id belongs to another owner")
+	}
+	a.Origin = OriginApp
+	m.list[a.ID] = a
+	return nil
+}
+
+// GetTenant implements TenantAdjustmentRepository.
+func (m *MemoryAdjustments) GetTenant(_ context.Context, tenantID, id string) (Adjustment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.list[id]
+	if !ok || tenantID == "" || a.TenantID != tenantID {
+		return Adjustment{}, ErrAdjustmentNotFound
+	}
+	return a, nil
+}
+
+// ListTenant implements TenantAdjustmentRepository.
+func (m *MemoryAdjustments) ListTenant(_ context.Context, tenantID, status string) ([]Adjustment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Adjustment, 0)
+	for _, a := range m.list {
+		if tenantID != "" && a.TenantID == tenantID && (status == "" || a.Status == status) {
+			out = append(out, a)
+		}
+	}
+	sortAdjustments(out)
+	if len(out) > maxAdjustmentsListed {
+		out = out[:maxAdjustmentsListed]
+	}
+	return out, nil
+}
+
+// MaxVersionTenant implements TenantAdjustmentRepository.
+func (m *MemoryAdjustments) MaxVersionTenant(_ context.Context, tenantID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	max := 0
+	for _, a := range m.list {
+		if tenantID != "" && a.TenantID == tenantID && a.Version > max {
+			max = a.Version
+		}
+	}
+	return max, nil
+}
+
+// ListActiveApp implements TenantAdjustmentRepository.
+func (m *MemoryAdjustments) ListActiveApp(_ context.Context) ([]Adjustment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Adjustment, 0)
+	for _, a := range m.list {
+		if a.TenantID != "" && a.Origin == OriginApp && a.Status == AdjustmentActive {
+			out = append(out, a)
+		}
+	}
+	sortAdjustments(out)
 	return out, nil
 }
 
@@ -62,7 +140,7 @@ func (m *MemoryAdjustments) MaxVersion(_ context.Context) (int, error) {
 	defer m.mu.Unlock()
 	max := 0
 	for _, a := range m.list {
-		if a.Version > max {
+		if a.TenantID == "" && a.Version > max {
 			max = a.Version
 		}
 	}
