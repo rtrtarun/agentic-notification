@@ -163,6 +163,9 @@ type Adjustment struct {
 	// Status is the decision status to record.
 	Status string
 	Reason string
+	// Until is when a delayed event may go out: the end of the quiet window. It is zero
+	// unless Status is delayed, and only tenant preferences set it so far.
+	Until time.Time
 }
 
 // Decide applies the preferences to an event the rules have already classified.

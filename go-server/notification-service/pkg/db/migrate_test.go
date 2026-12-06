@@ -119,3 +119,28 @@ func TestMigrateTwiceChangesNothing(t *testing.T) {
 		t.Fatal("the migration must be a fixed list of idempotent statements")
 	}
 }
+
+// TestMigrateAppendsTenantPreferencesLast guards milestone 40a-4a: the tenant_preferences
+// table is appended after every earlier statement, keyed by tenant and person, with the
+// constraints that keep quiet hours all-or-nothing and the mutes an array.
+func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
+	exec := &recordingExecer{}
+	if err := Migrate(context.Background(), exec); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	last := exec.statements[len(exec.statements)-1]
+	for _, want := range []string{
+		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
+		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
+		"PRIMARY KEY (tenant_id, user_id)",
+		"CHECK ((quiet_start = '') = (quiet_end = '') AND (quiet_start = '') = (quiet_timezone = ''))",
+		"CHECK (jsonb_typeof(muted_event_types) = 'array')",
+	} {
+		if !strings.Contains(last, want) {
+			t.Errorf("the last migration statement lacks %q:\n%s", want, last)
+		}
+	}
+	if strings.Count(strings.Join(exec.statements, "\n"), "tenant_preferences (") != 1 {
+		t.Error("tenant_preferences must be created exactly once")
+	}
+}

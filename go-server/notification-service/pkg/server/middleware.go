@@ -82,6 +82,17 @@ func routeLabel(path string) string {
 	return "other"
 }
 
+// logPath is the path written to the access log. Paths under /v1/ carry tenant and
+// user ids (a user id can be an email address) and, later, action tokens, so they are
+// logged as their route template, the same as the metric label. Other paths are
+// logged as sent.
+func logPath(path string) string {
+	if strings.HasPrefix(path, "/v1/") {
+		return routeLabel(path)
+	}
+	return path
+}
+
 func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -91,7 +102,7 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 		s.metrics.ObserveRequest(routeLabel(r.URL.Path), recorder.status(), elapsed)
 		s.logFor(r.Context()).Info("request completed",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", logPath(r.URL.Path),
 			"http_status", recorder.status(),
 			"duration_ms", elapsed.Milliseconds())
 	})

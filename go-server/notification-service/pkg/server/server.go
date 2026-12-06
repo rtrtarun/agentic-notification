@@ -82,8 +82,10 @@ type Server struct {
 	channelTester   *channels.Tester
 	preferences     *preferences.Service
 	contacts        *contacts.Service
-	tenantRules     *rules.TenantService
-	broker          *stream.Broker
+	// tenantPreferences are app integration people's preferences; nothing evaluates them yet.
+	tenantPreferences *preferences.TenantService
+	tenantRules       *rules.TenantService
+	broker            *stream.Broker
 	// shutdown is closed when the server stops, so live streams end instead of delaying shutdown.
 	shutdown        chan struct{}
 	shutdownOnce    sync.Once
@@ -186,6 +188,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	}
 	s.preferences = prefService
 	s.contacts = contacts.NewService(s.initContactsStore())
+	s.tenantPreferences = preferences.NewTenantService(s.initTenantPreferencesStore())
 	s.tenantRules = rules.NewTenantService(s.initTenantRuleStore())
 	s.inbox = inbox.NewService(eventRepo, s.initInboxRepository())
 	s.insights = insights.NewService(s.inbox)
@@ -367,6 +370,13 @@ func (s *Server) initContactsStore() contacts.Store {
 		return contacts.NewMemoryStore()
 	}
 	return contacts.NewPostgresStore(s.sqlDB)
+}
+
+func (s *Server) initTenantPreferencesStore() preferences.TenantStore {
+	if s.sqlDB == nil {
+		return preferences.NewMemoryTenantStore()
+	}
+	return preferences.NewPostgresTenantStore(s.sqlDB)
 }
 
 func (s *Server) initTenantRuleStore() rules.TenantStore {
