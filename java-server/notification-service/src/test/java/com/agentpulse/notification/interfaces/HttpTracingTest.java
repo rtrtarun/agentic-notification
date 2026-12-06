@@ -74,9 +74,24 @@ class HttpTracingTest {
         return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private Telemetry.SpanData named(String name) {
-        synchronized (spans) {
-            return spans.stream().filter(s -> s.name().equals(name)).findFirst().orElseThrow(() -> new AssertionError(name + " not in " + spans));
+    /**
+     * A server span is recorded after the response has been written, so the client can see the response a
+     * moment before the span is exported: wait for it (up to a few seconds) instead of looking once.
+     */
+    private Telemetry.SpanData named(String name) throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (true) {
+            synchronized (spans) {
+                for (Telemetry.SpanData s : spans) {
+                    if (s.name().equals(name)) {
+                        return s;
+                    }
+                }
+                if (System.nanoTime() >= deadline) {
+                    throw new AssertionError(name + " not in " + spans);
+                }
+            }
+            Thread.sleep(10);
         }
     }
 
