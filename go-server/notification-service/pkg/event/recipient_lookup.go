@@ -64,7 +64,29 @@ func (r *PostgresRepository) GetForRecipient(ctx context.Context, tenantID, user
 	if err != nil {
 		return Event{}, false, fmt.Errorf("get event for recipient: %w", err)
 	}
-	return firstEvent(rows)
+	evt, ok, err := firstEvent(rows)
+	if err != nil || !ok {
+		return evt, ok, err
+	}
+	return r.withTenantFields(ctx, evt, tenantID, userID)
+}
+
+// withTenantFields adds what eventColumns leaves out and a tenant event needs: its owner, its
+// recipient and its human text (the action page shows the title).
+func (r *PostgresRepository) withTenantFields(ctx context.Context, evt Event, tenantID, userID string) (Event, bool, error) {
+	rows, err := r.queryer.QueryContext(ctx, `SELECT title, body FROM events WHERE id = $1 AND tenant_id = $2`, evt.ID, tenantID)
+	if err != nil {
+		return Event{}, false, fmt.Errorf("get event text: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return Event{}, false, rows.Err()
+	}
+	if err := rows.Scan(&evt.Title, &evt.Body); err != nil {
+		return Event{}, false, fmt.Errorf("scan event text: %w", err)
+	}
+	evt.TenantID, evt.RecipientID = tenantID, userID
+	return evt, true, rows.Err()
 }
 
 // LatestForTask implements the lookup described on InMemoryRepository.LatestForTask. The

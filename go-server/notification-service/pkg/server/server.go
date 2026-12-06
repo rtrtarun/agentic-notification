@@ -12,6 +12,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/agentpulse/notification-service/pkg/actions"
 	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/attention"
 	"github.com/agentpulse/notification-service/pkg/attention/llm"
@@ -92,7 +93,10 @@ type Server struct {
 
 	// callbacks holds each tenant's callback URL; the signed sender is registered on the dispatcher.
 	callbacks *callbacks.Service
-	broker    *stream.Broker
+	// actions serves GET and POST /v1/actions/{token}; nil without ACTIONS_SIGNING_SECRET.
+	actions     *actions.Service
+	actionPages *actions.Pages
+	broker      *stream.Broker
 	// shutdown is closed when the server stops, so live streams end instead of delaying shutdown.
 	shutdown      chan struct{}
 	shutdownOnce  sync.Once
@@ -212,6 +216,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	if err := s.initFeedback(ctx); err != nil {
 		s.releaseOnStartupFailure()
 		return nil, fmt.Errorf("init feedback: %w", err)
+	}
+	if err := s.initActions(); err != nil {
+		s.releaseOnStartupFailure()
+		return nil, fmt.Errorf("init actions: %w", err)
 	}
 	s.initLearning()
 	s.initTuning(ctx)
