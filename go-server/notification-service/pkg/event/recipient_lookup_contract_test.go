@@ -15,7 +15,7 @@ type recipientRepo interface {
 func taskEvent(id, tenantID, userID string, taskID any, at time.Time) Event {
 	return Event{
 		ID: id, Source: "taskify", EventType: "task.assigned", AttentionClass: AttentionStandard,
-		TenantID: tenantID, RecipientID: userID, CreatedAt: at,
+		TenantID: tenantID, RecipientID: userID, CreatedAt: at, Title: "Title " + id, Body: "Body " + id,
 		DecisionState: &DecisionState{Status: DecisionSent, Reason: "rule"}, Payload: map[string]any{"taskId": taskID},
 	}
 }
@@ -48,6 +48,9 @@ func recipientContract(t *testing.T, r recipientRepo) {
 		if err != nil || !ok || got.ID != "rc-new" || got.Source != "taskify" || got.EventType != "task.assigned" {
 			t.Fatalf("own event = %+v %v %v", got, ok, err)
 		}
+		if got.Title != "Title rc-new" || got.Body != "Body rc-new" || got.TenantID != "acme" || got.RecipientID != "u1" {
+			t.Fatalf("the tenant fields are missing: title %q body %q tenant %q recipient %q", got.Title, got.Body, got.TenantID, got.RecipientID)
+		}
 		for name, c := range map[string][3]string{
 			"another person":   {"acme", "u2", "rc-new"},
 			"another tenant":   {"globex", "u1", "rc-new"},
@@ -57,6 +60,29 @@ func recipientContract(t *testing.T, r recipientRepo) {
 		} {
 			if _, ok, err := r.GetForRecipient(ctx, c[0], c[1], c[2]); err != nil || ok {
 				t.Errorf("%s: found = %v, err = %v; want not found", name, ok, err)
+			}
+		}
+	})
+
+	// An action token's expiry is CreatedAt + 7 days in Unix seconds, so both stores must keep the
+	// same instant: truncated to microseconds, never rounded (PostgreSQL rounds on its own).
+	t.Run("CreatedAt is kept as the same microsecond in every store", func(t *testing.T) {
+		for name, at := range map[string]time.Time{
+			"nanoseconds":      time.Date(2026, 3, 2, 8, 0, 0, 123456789, time.UTC),
+			"rounds up in sql": time.Date(2026, 3, 2, 8, 0, 0, 999999600, time.UTC),
+			"not utc":          time.Date(2026, 3, 2, 8, 0, 0, 500000700, time.FixedZone("x", 5*3600)),
+		} {
+			id := "rc-time-" + name
+			if err := r.Save(ctx, taskEvent(id, "acme", "u1", "T-time", at)); err != nil {
+				t.Fatalf("save: %v", err)
+			}
+			got, ok, err := r.GetForRecipient(ctx, "acme", "u1", id)
+			if err != nil || !ok {
+				t.Fatalf("%s: get = %v %v", name, ok, err)
+			}
+			want := at.UTC().Truncate(time.Microsecond)
+			if !got.CreatedAt.Equal(want) || got.CreatedAt.Add(7*24*time.Hour).Unix() != want.Add(7*24*time.Hour).Unix() {
+				t.Errorf("%s: stored %v, want %v", name, got.CreatedAt, want)
 			}
 		}
 	})

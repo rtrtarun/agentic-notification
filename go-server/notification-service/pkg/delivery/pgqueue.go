@@ -33,9 +33,24 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	return j, err
 }
 
+// Execer is the part of a database handle or transaction that runs one statement.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // Enqueue implements Store.
 func (p *PostgresStore) Enqueue(ctx context.Context, j Job) (bool, error) {
-	res, err := p.db.ExecContext(ctx, `
+	return enqueue(ctx, p.db, j)
+}
+
+// EnqueueTx is Enqueue inside the caller's transaction, so a job and another write commit or roll
+// back together. The SQL stays here with the rest of the queue.
+func (p *PostgresStore) EnqueueTx(ctx context.Context, tx Execer, j Job) (bool, error) {
+	return enqueue(ctx, tx, j)
+}
+
+func enqueue(ctx context.Context, db Execer, j Job) (bool, error) {
+	res, err := db.ExecContext(ctx, `
 		INSERT INTO delivery_jobs (id, event_id, channel, class, title, message, grp, status, attempts,
 			next_attempt_at, last_error, direct, created_at, updated_at, tenant_id, recipient_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
