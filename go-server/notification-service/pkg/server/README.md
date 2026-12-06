@@ -33,3 +33,5 @@ For app backends only: the API key as `X-API-Key` or `Authorization: Bearer`; a 
 `initCallbacks` (`callbacks_setup.go`) builds the service from `ACTIONS_CALLBACK_ALLOWED_HOSTS` and `ACTIONS_CALLBACK_ALLOW_INSECURE`. Only when `ACTIONS_CALLBACK_SECRET` is set does it register the signed sender on the dispatcher (`WithJobSender`, 12 attempts) and the dead-letter hook that logs `tenant_id`, `callback_id` and attempts and counts `callbacks_dead_total`. It never logs the URL, body or signature.
 
 **Slack bot (40d-2):** `initSlackBot` (`slack_setup.go`) builds the `SlackBotProvider` from `SLACK_BOT_TOKEN` and registers it on the dispatcher for tenant jobs (`WithTenantSlack`) and on the pipeline's `Tenants`; unset, it logs once that Slack DMs are disabled. It adds nothing to `/api/channels`.
+
+**Shutdown drain (40d-2):** `closeAll` first waits up to 10 seconds (`backgroundDrainTimeout`) for the pipeline's background Slack sends of critical events, so their delivery-log rows are written before the database closes; on timeout it logs a count only.

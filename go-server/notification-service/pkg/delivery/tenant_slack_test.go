@@ -212,3 +212,27 @@ func TestCriticalJobsAreNeverQueuedForSlack(t *testing.T) {
 		t.Fatal("a critical event reached the queue or the bot through the dispatcher")
 	}
 }
+
+// A Retry-After shorter than the dispatcher's own backoff must not shorten it.
+func TestDispatcherRetryAfterCannotShortenBackoff(t *testing.T) {
+	api := newFakeSlackAPI(t)
+	api.answer(429, `{"ok":false,"error":"ratelimited"}`, "Retry-After", "1")
+	d, out, store, clk := slackTenantSetup(t, api, &scriptedProvider{}, slackDirectory(), nil)
+	out.Enqueue(context.Background(), tenantMsg("n-1", ChannelSlack))
+	d.RunOnce(context.Background())
+	if j := onlyTenantJob(t, store); j.Status != StatusPending || !j.NextAttemptAt.Equal(clk.t.Add(time.Minute)) {
+		t.Fatalf("job = %+v, want the one-minute backoff, not 1s", j)
+	}
+}
+
+// An absurd Retry-After is capped at the dispatcher's maximum backoff (one hour).
+func TestDispatcherRetryAfterIsCapped(t *testing.T) {
+	api := newFakeSlackAPI(t)
+	api.answer(429, `{"ok":false,"error":"ratelimited"}`, "Retry-After", "999999")
+	d, out, store, clk := slackTenantSetup(t, api, &scriptedProvider{}, slackDirectory(), nil)
+	out.Enqueue(context.Background(), tenantMsg("n-1", ChannelSlack))
+	d.RunOnce(context.Background())
+	if j := onlyTenantJob(t, store); j.Status != StatusPending || !j.NextAttemptAt.Equal(clk.t.Add(maxBackoff)) {
+		t.Fatalf("job = %+v, want the retry capped at %v", j, maxBackoff)
+	}
+}

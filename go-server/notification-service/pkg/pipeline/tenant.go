@@ -152,6 +152,12 @@ func (p *Pipeline) handleTenant(ctx context.Context, evt event.Event) (event.Eve
 		p.forgetDedup(evt)
 		return evt, fmt.Errorf("persist event: %w", err)
 	}
+	if evt.AttentionClass == event.AttentionCritical {
+		// Only now that the event is stored: a failed Save makes the app retry, and a retry must
+		// not send a second Slack message (with buttons) for an event that was never stored.
+		// The send never feeds back into the decision above.
+		p.sendCriticalSlack(ctx, evt)
+	}
 	// Ids, titles, bodies and addresses never go in this line.
 	p.logger.Debug("tenant event decided", "event_id", evt.ID, "attention_class", evt.AttentionClass, "decision_status", evt.DecisionState.Status)
 	return evt, nil
@@ -188,17 +194,12 @@ func payloadBypassDigest(payload map[string]interface{}) bool {
 }
 
 // deliverTenantCritical sends a critical event at once to the one person it is for, by email,
-// and marks it for their in-app feed. A Slack direct message goes out too when configured, but
-// best-effort and in the background. A person with no email address, or an instance with no
+// and marks it for their in-app feed. A person with no email address, or an instance with no
 // email provider, gets in-app only. A send failure is returned so the caller forgets the dedup
-// entry and stores nothing.
+// entry and stores nothing. The Slack direct message is not sent here: handleTenant starts it
+// (best-effort, in the background) only after the event is stored, see sendCriticalSlack.
 func (p *Pipeline) deliverTenantCritical(ctx context.Context, evt *event.Event) error {
-	if err := p.deliverTenantCriticalEmail(ctx, evt); err != nil {
-		return err
-	}
-	// Only after the email path is done, and never in line with it: see sendCriticalSlack.
-	p.sendCriticalSlack(ctx, *evt)
-	return nil
+	return p.deliverTenantCriticalEmail(ctx, evt)
 }
 
 // deliverTenantCriticalEmail is the inline email of a critical tenant event.

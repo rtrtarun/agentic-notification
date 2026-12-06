@@ -25,16 +25,17 @@ func loadSlackBot(cfg *Config) error {
 	if raw == "" {
 		return nil
 	}
-	if err := validSlackAPIURL(raw); err != nil {
+	if err := ValidateSlackAPIURL(raw); err != nil {
 		return err
 	}
 	cfg.SlackAPIURL = strings.TrimRight(raw, "/")
 	return nil
 }
 
-// validSlackAPIURL accepts https on slack.com or a subdomain of it, and http or https on
-// localhost or 127.0.0.1 (a fake Slack in tests). Nothing else can receive the bot token.
-func validSlackAPIURL(raw string) error {
+// ValidateSlackAPIURL accepts https on slack.com or a subdomain of it, and http or https on
+// localhost or 127.0.0.1 (a fake Slack in tests). Nothing else can receive the bot token. The
+// configuration and the Slack provider constructor both use it, so the rule cannot drift.
+func ValidateSlackAPIURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
 		return errors.New("SLACK_API_URL must be an absolute url")

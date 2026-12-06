@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentpulse/notification-service/pkg/config"
 	"github.com/agentpulse/notification-service/pkg/notification"
 )
 
@@ -76,9 +77,9 @@ func NewSlackBotProvider(token, baseURL string) (*SlackBotProvider, error) {
 	if token == "" {
 		return nil, errors.New("slack bot token is empty")
 	}
-	u, err := url.Parse(baseURL)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, errors.New("slack api url is not an absolute http(s) url")
+	// The same rule as the configuration: the token only ever goes to slack.com (or a local fake).
+	if err := config.ValidateSlackAPIURL(baseURL); err != nil {
+		return nil, fmt.Errorf("slack api url refused: %w", err)
 	}
 	return &SlackBotProvider{
 		client: NewGuardedClient(false, SlackBotTimeout), token: token, baseURL: strings.TrimRight(baseURL, "/"),

@@ -302,3 +302,58 @@ func TestNewSlackBotProviderRefusesBadInput(t *testing.T) {
 		t.Fatalf("provider = %+v, %v", p, err)
 	}
 }
+
+func TestNewSlackBotProviderRefusesForeignHost(t *testing.T) {
+	for _, raw := range []string{
+		"https://evil.example", "https://evil.example/api", "https://evilslack.com/api",
+		"https://slack.com.evil.example/api", "http://slack.com/api",
+		"https://user:pass@slack.com/api", "https://slack.com@evil.example/api",
+		"https://slack.com/api?x=1", "https://slack.com/api#frag",
+	} {
+		if _, err := NewSlackBotProvider(testSlackToken, raw); err == nil {
+			t.Errorf("%s: expected the constructor to refuse it", raw)
+		} else if strings.Contains(err.Error(), testSlackToken) {
+			t.Errorf("%s: the error repeats the token", raw)
+		}
+	}
+	for _, raw := range []string{"https://slack.com/api", "https://api.slack.com/api", "http://localhost:9/api", "http://127.0.0.1:9"} {
+		if _, err := NewSlackBotProvider(testSlackToken, raw); err != nil {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+}
+
+func TestSlackBodyNeutralisesMentionsAndLinks(t *testing.T) {
+	api := newFakeSlackAPI(t)
+	req := notification.NotificationRequest{
+		Title:        "<!channel> & <!here>",
+		Message:      "ping <@U999> see <http://x|y> & <!subteam^S1>",
+		SlackUserIDs: []string{testSlackUser},
+	}
+	if err := newTestBot(t, api).Send(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	calls := api.recorded()
+	if len(calls) != 1 {
+		t.Fatalf("calls = %d", len(calls))
+	}
+	body := calls[0].Body
+	if body["channel"] != testSlackUser || body["unfurl_links"] != false || body["unfurl_media"] != false {
+		t.Fatalf("channel/unfurl = %v %v %v", body["channel"], body["unfurl_links"], body["unfurl_media"])
+	}
+	section := body["blocks"].([]any)[0].(map[string]any)["text"].(map[string]any)["text"].(string)
+	for _, text := range []string{body["text"].(string), section} {
+		for _, want := range []string{"&lt;!channel&gt;", "&lt;!here&gt;", "&lt;@U999&gt;", "&lt;http://x|y&gt;", "&amp;"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("text %q lacks the escaped form %q", text, want)
+			}
+		}
+		if strings.ContainsAny(text, "<>") {
+			t.Errorf("text %q still holds a raw angle bracket", text)
+		}
+		rest := strings.NewReplacer("&amp;", "", "&lt;", "", "&gt;", "").Replace(text)
+		if strings.Contains(rest, "&") {
+			t.Errorf("text %q holds an unescaped ampersand", text)
+		}
+	}
+}

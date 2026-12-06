@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/attention"
@@ -84,8 +84,9 @@ type Pipeline struct {
 	tenantClassifier attention.Classifier
 	tracer           *telemetry.Tracer
 	logger           *slog.Logger
-	// background tracks the best-effort Slack sends of critical tenant events (tenant_slack.go).
-	background sync.WaitGroup
+	// slackInFlight counts the best-effort Slack sends of critical tenant events (tenant_slack.go), to cap and drain them; slackTimeout overrides their timeout in tests.
+	slackInFlight atomic.Int64
+	slackTimeout  time.Duration
 }
 
 func New(

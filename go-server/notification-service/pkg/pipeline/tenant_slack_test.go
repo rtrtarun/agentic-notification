@@ -233,13 +233,13 @@ func TestTenantCriticalIsNotDelayedByASlowSlack(t *testing.T) {
 	if r.provider.sentCount() != 1 {
 		t.Fatal("the inline email was not sent")
 	}
-	r.notStoredCheck(t, "c2")
+	r.assertStoredWhileSlackBlocked(t, "c2")
 	<-slack.entered
 	close(slack.block)
 	r.p.WaitBackground()
 }
 
-func (r *tenantRig) notStoredCheck(t *testing.T, id string) {
+func (r *tenantRig) assertStoredWhileSlackBlocked(t *testing.T, id string) {
 	t.Helper()
 	if _, found, _ := r.repo.TenantDecision(context.Background(), "acme", id); !found {
 		t.Fatalf("event %s was not stored while Slack was blocked", id)
