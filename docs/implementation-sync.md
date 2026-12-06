@@ -54,7 +54,7 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | Sign-up is off by default; when on, an account starts **pending** and an admin must approve it | One workspace: everyone signed in sees every event | M36 |
 | The API key is for services; the console hides it under "Advanced", and signing out forgets it | People use accounts; a key left in the tab is access | M36 |
 | Java hashes passwords as Go does (argon2id, same format, BouncyCastle) | An account made by one service signs in on the other | M36 |
-| Images are published for both services tagged with the `VERSION` file (for example `0.39.0`, `0.39`, `latest`, `sha-<commit>`); `/health` returns the version; each new version also gets a GitHub Release | A running service can be identified without a commit hash | M36 |
+| Images are published for both services tagged with the `VERSION` file (for example `0.40.0`, `0.40`, `latest`, `sha-<commit>`); `/health` returns the version; each new version also gets a GitHub Release | A running service can be identified without a commit hash | M36 |
 | Learning is offline or asynchronous and never in the live path; **every adjustment needs an admin's approval**, whatever its size; defaults ±20 points, 5 signals from 2 people, 30-day lookback, 14-day half-life | Predictability and auditability first | M38 plan |
 | Event lists break `created_at` ties by `id` in every store (PostgreSQL and memory, Go and Java) | One order everywhere, so traces match between services and between test and production | M39a |
 | MCP argument refusals are the service's own words (`unknown argument "x"`, `argument limit must be a whole number`), not `encoding/json`'s text | Go's text named Go types and changed between Go versions | M39b |

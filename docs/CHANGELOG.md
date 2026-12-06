@@ -4,6 +4,8 @@ Every change to this repository is recorded here, newest first. Milestone-level 
 
 ## Unreleased
 
+- **Release 0.40.0** (milestone 40 up to phase 40a-4a: tenant foundation, contacts, per-tenant rules, isolation in both services and tenant preferences; no `POST /v1/notify` yet): `VERSION` is `0.40.0` and the release note is [releases/0.40.0.md](releases/0.40.0.md) (highlights, what changed, upgrade notes with Go first because Java needs `events.tenant_id`, what was and was not checked, known issues). Merging to `master` makes the publish workflow tag both images `0.40.0` and `0.40` and create the GitHub Release `v0.40.0`. `agents.md`, `deployment.md` (status, version, deployment log), `runbook.md`, `implementation-sync.md`, `CONTRIBUTING.md` and `docs/README.md` name the new version. No code changed.
+
 ### Changed
 - Cheaper subagent models after a usage review: `milestone-planner` runs on Sonnet (was Opus) and `docs-sync` on Haiku (was Sonnet); the code-writing agents and `critical-invariant-guard` stay on Sonnet. New rule in `CLAUDE.md` and in the planner: never read `docs/milestones/tenant-api-plan.md` whole, search it or read only the lines needed. No code changed.
 
