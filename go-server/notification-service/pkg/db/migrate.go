@@ -356,6 +356,14 @@ func Migrate(ctx context.Context, db Execer) error {
 			url        TEXT NOT NULL,
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+
+		// Action tokens that were used (milestone 40b-3), owned by pkg/actions. One row per click:
+		// the SHA-256 of the token, never the token. The only lookup is the primary key.
+		`CREATE TABLE IF NOT EXISTS action_tokens_used (
+			token_hash TEXT PRIMARY KEY,
+			tenant_id  TEXT NOT NULL,
+			used_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

@@ -56,7 +56,22 @@ func (p *PostgresStore) List(ctx context.Context, f Filter) ([]EventFeedback, er
 // AddTenant implements TenantStore. A row whose id already exists is left alone and reported
 // as not added.
 func (p *PostgresStore) AddTenant(ctx context.Context, tenantID string, f EventFeedback) (bool, error) {
-	res, err := p.db.ExecContext(ctx, `
+	return addTenant(ctx, p.db, tenantID, f)
+}
+
+// AddTenantTx is AddTenant inside the caller's transaction, so a signal and another write commit
+// or roll back together. The SQL stays here with the rest of the feedback table.
+func (p *PostgresStore) AddTenantTx(ctx context.Context, tx Execer, tenantID string, f EventFeedback) (bool, error) {
+	return addTenant(ctx, tx, tenantID, f)
+}
+
+// Execer is the part of a database handle or transaction that runs one statement.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func addTenant(ctx context.Context, db Execer, tenantID string, f EventFeedback) (bool, error) {
+	res, err := db.ExecContext(ctx, `
 		INSERT INTO feedback (id, event_id, user_id, action, scope, reason, override_id, source, event_type, repository, created_at, tenant_id, snooze_duration, task_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		ON CONFLICT (id) DO NOTHING`,
