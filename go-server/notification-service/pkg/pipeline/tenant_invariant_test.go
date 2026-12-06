@@ -9,6 +9,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/policy"
 	"github.com/agentpulse/notification-service/pkg/preferences"
+	"github.com/agentpulse/notification-service/pkg/telemetry"
 )
 
 // criticalTenantEvent is an app event the tenant's critical rule matches.
@@ -215,5 +216,136 @@ func TestWorkspaceCriticalStillGoesToWorkspaceChannels(t *testing.T) {
 	}
 	if len(r.outbox.direct) != 1 || r.outbox.direct[0].TenantID != "" {
 		t.Errorf("direct = %+v", r.outbox.direct)
+	}
+}
+
+// assertNoGhostDedup checks that a failed critical event left no dedup entry: an identical
+// standard event is not merged into it.
+func assertNoGhostDedup(t *testing.T, r *tenantRig) {
+	t.Helper()
+	same := criticalTenantEvent("same-content")
+	same.Payload["priority"] = "p2"
+	if out := r.handle(t, same); out.DecisionState.Status == event.DecisionMerged {
+		t.Fatal("the failed critical event left a dedup entry behind")
+	}
+}
+
+func TestTenantCriticalContactReadFailureFailsClosed(t *testing.T) {
+	r := newTenantRig(t)
+	r.withRules(criticalTenantRule())
+	boom := errors.New("contacts down")
+	r.contacts.err = boom
+
+	if _, err := r.p.Handle(context.Background(), criticalTenantEvent("c1")); !errors.Is(err, boom) {
+		t.Fatalf("a critical event whose address cannot be read must fail the request: %v", err)
+	}
+	if r.provider.sentCount() != 0 || len(r.tenantJobs(t)) != 0 {
+		t.Fatal("nothing may be sent or queued when the address could not be read")
+	}
+	r.notStored(t, "c1")
+	r.contacts.err = nil
+	assertNoGhostDedup(t, r)
+
+	out := r.handle(t, criticalTenantEvent("c1"))
+	if out.DecisionState.Status != event.DecisionSent || r.provider.sentCount() != 1 {
+		t.Fatalf("retry: %s, %d sends", out.DecisionState.Status, r.provider.sentCount())
+	}
+}
+
+// TestTenantCriticalSaveFailureAfterSendRetriesAndSendsAgain pins the deliberate at-least-once
+// behaviour: a critical event is emailed before it is stored, so a failed save is an error, the
+// retry runs again and emails again. Losing a critical email is worse than sending it twice.
+func TestTenantCriticalSaveFailureAfterSendRetriesAndSendsAgain(t *testing.T) {
+	r := newTenantRig(t)
+	r.withRules(criticalTenantRule())
+	r.p.eventRepo = failingSaveRepo{r.repo}
+
+	if _, err := r.p.Handle(context.Background(), criticalTenantEvent("c1")); err == nil {
+		t.Fatal("expected the save error")
+	}
+	if r.provider.sentCount() != 1 {
+		t.Fatalf("%d sends before the failed save, want exactly 1", r.provider.sentCount())
+	}
+	r.p.eventRepo = r.repo
+	r.notStored(t, "c1")
+	assertNoGhostDedup(t, r)
+
+	out := r.handle(t, criticalTenantEvent("c1"))
+	if out.DecisionState.Status != event.DecisionSent || r.provider.sentCount() != 2 {
+		t.Fatalf("retry: %s, %d sends, want a second send", out.DecisionState.Status, r.provider.sentCount())
+	}
+	r.stored(t, "c1")
+}
+
+func TestTenantCriticalDedupStoreFailureFailsOpenAndStillDelivers(t *testing.T) {
+	r := newTenantRig(t)
+	r.withRules(criticalTenantRule())
+	r.p.WithDeduper(erroringDeduper{})
+
+	out := r.handle(t, criticalTenantEvent("c1"))
+	if out.DecisionState.Status != event.DecisionSent || out.MergedInto != "" || !out.InApp {
+		t.Fatalf("decision = %s merged into %q", out.DecisionState.Status, out.MergedInto)
+	}
+	if r.provider.sentCount() != 1 {
+		t.Fatalf("%d inline sends, want 1", r.provider.sentCount())
+	}
+	r.stored(t, "c1")
+}
+
+// TestTenantSpansCarryNoTenantRuleNameOrSource: the rule name and the source are free text an
+// app chooses, so they never reach exported spans of a tenant event. A workspace event still
+// carries both.
+func TestTenantSpansCarryNoTenantRuleNameOrSource(t *testing.T) {
+	r := newTenantRig(t)
+	rule := criticalTenantRule()
+	rule.Name = "secret-rule-name"
+	r.withRules(rule)
+	out := &exportCapture{}
+	r.p.WithTracer(telemetry.NewTracer(quiet).WithExporter(out))
+	evt := criticalTenantEvent("c1")
+	evt.Source = "secret-app-source"
+	r.handle(t, evt)
+
+	handleAttrs := func(spans []telemetry.SpanData) map[string]string {
+		for _, s := range spans {
+			if s.Name != "pipeline.Handle" {
+				continue
+			}
+			got := map[string]string{}
+			for _, a := range s.Attributes {
+				got[a.Key] = a.Value
+			}
+			return got
+		}
+		t.Fatal("no pipeline.Handle span exported")
+		return nil
+	}
+	for _, s := range out.spans {
+		for _, a := range s.Attributes {
+			if strings.Contains(a.Value, "secret-rule-name") || strings.Contains(a.Value, "secret-app-source") {
+				t.Fatalf("tenant free text leaked into span %s: %+v", s.Name, a)
+			}
+		}
+	}
+	got := handleAttrs(out.spans)
+	if _, ok := got[telemetry.AttrRuleName]; ok {
+		t.Errorf("tenant span carries %s", telemetry.AttrRuleName)
+	}
+	if _, ok := got[telemetry.AttrEventSource]; ok {
+		t.Errorf("tenant span carries %s", telemetry.AttrEventSource)
+	}
+	if got[telemetry.AttrAttentionClass] != event.AttentionCritical || got[telemetry.AttrDecisionStatus] != event.DecisionSent {
+		t.Errorf("class and status must stay on the span: %v", got)
+	}
+
+	// Workspace behaviour is unchanged.
+	ws := &exportCapture{}
+	p, _ := tracedPipeline("")
+	p.WithTracer(telemetry.NewTracer(quiet).WithExporter(ws))
+	if _, err := p.Handle(context.Background(), noisy("w1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := handleAttrs(ws.spans)[telemetry.AttrEventSource]; !ok {
+		t.Error("a workspace span must still carry the source")
 	}
 }

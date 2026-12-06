@@ -3,11 +3,11 @@ package appnotify
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/pipeline"
@@ -16,17 +16,21 @@ import (
 
 // fakePipeline records the events it is given.
 type fakePipeline struct {
-	mu     sync.Mutex
-	events []event.Event
-	seen   map[string]bool
-	err    error
-	gate   chan struct{} // when set, Handle waits on it
-	active int32
-	peak   int32
-	out    func(event.Event) event.Event
+	mu      sync.Mutex
+	events  []event.Event
+	seen    map[string]bool
+	err     error
+	gate    chan struct{} // when set, Handle waits on it
+	entered chan struct{} // when set, Handle sends on it as it starts (buffer it)
+	active  int32
+	peak    int32
+	out     func(event.Event) event.Event
 }
 
 func (f *fakePipeline) Handle(ctx context.Context, evt event.Event) (event.Event, error) {
+	if f.entered != nil {
+		f.entered <- struct{}{}
+	}
 	n := atomic.AddInt32(&f.active, 1)
 	defer atomic.AddInt32(&f.active, -1)
 	for {
@@ -239,9 +243,32 @@ func TestSubmitPipelineFailureIsNotAValidationError(t *testing.T) {
 	}
 }
 
+// waitForRefs blocks until n holders and waiters are registered for the request's key. It yields
+// instead of sleeping, so it ends as soon as the state is reached.
+func waitForRefs(t *testing.T, svc *Service, req Request, n int) {
+	t.Helper()
+	evt, err := buildEvent(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		svc.locks.mu.Lock()
+		e := svc.locks.entries[evt.ID]
+		got := 0
+		if e != nil {
+			got = e.refs
+		}
+		svc.locks.mu.Unlock()
+		if got >= n {
+			return
+		}
+		runtime.Gosched()
+	}
+}
+
 func TestSubmitSerialisesTheSameKeyAndRunsDifferentKeysTogether(t *testing.T) {
 	gate := make(chan struct{})
-	fp := &fakePipeline{gate: gate}
+	fp := &fakePipeline{gate: gate, entered: make(chan struct{}, 8)}
 	svc := NewService(fp, &fakeDecisions{found: true})
 	var wg sync.WaitGroup
 	results := make([]Result, 3)
@@ -256,7 +283,8 @@ func TestSubmitSerialisesTheSameKeyAndRunsDifferentKeysTogether(t *testing.T) {
 			results[i] = res
 		}(i)
 	}
-	time.Sleep(50 * time.Millisecond)
+	<-fp.entered                             // one request is inside Handle
+	waitForRefs(t, svc, taskifyRequest(), 3) // and the other two are waiting for the key
 	if n := atomic.LoadInt32(&fp.active); n != 1 {
 		t.Fatalf("%d concurrent Handle calls for one key", n)
 	}
@@ -273,7 +301,7 @@ func TestSubmitSerialisesTheSameKeyAndRunsDifferentKeysTogether(t *testing.T) {
 	}
 
 	// Different keys do not wait for each other.
-	fp2 := &fakePipeline{gate: make(chan struct{})}
+	fp2 := &fakePipeline{gate: make(chan struct{}), entered: make(chan struct{}, 8)}
 	svc2 := NewService(fp2, nil)
 	for _, key := range []string{"a", "b"} {
 		wg.Add(1)
@@ -284,7 +312,8 @@ func TestSubmitSerialisesTheSameKeyAndRunsDifferentKeysTogether(t *testing.T) {
 			svc2.Submit(context.Background(), req)
 		}(key)
 	}
-	time.Sleep(50 * time.Millisecond)
+	<-fp2.entered
+	<-fp2.entered // both are inside Handle while neither has finished
 	if n := atomic.LoadInt32(&fp2.active); n != 2 {
 		t.Fatalf("different keys ran %d at a time, want 2", n)
 	}
@@ -294,22 +323,84 @@ func TestSubmitSerialisesTheSameKeyAndRunsDifferentKeysTogether(t *testing.T) {
 
 func TestSubmitWaiterGivesUpWhenItsContextEnds(t *testing.T) {
 	gate := make(chan struct{})
-	fp := &fakePipeline{gate: gate}
+	fp := &fakePipeline{gate: gate, entered: make(chan struct{}, 8)}
 	svc := NewService(fp, nil)
 	done := make(chan struct{})
 	go func() {
 		svc.Submit(context.Background(), taskifyRequest())
 		close(done)
 	}()
-	time.Sleep(30 * time.Millisecond)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	<-fp.entered
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_, err := svc.Submit(ctx, taskifyRequest())
-	if !errors.Is(err, context.DeadlineExceeded) || IsInvalid(err) {
+	errc := make(chan error, 1)
+	go func() {
+		_, err := svc.Submit(ctx, taskifyRequest())
+		errc <- err
+	}()
+	waitForRefs(t, svc, taskifyRequest(), 2)
+	cancel()
+	err := <-errc
+	if !errors.Is(err, context.Canceled) || IsInvalid(err) {
 		t.Fatalf("err = %v", err)
 	}
 	close(gate)
 	<-done
+	if len(svc.locks.entries) != 0 {
+		t.Errorf("lock entries leaked: %d", len(svc.locks.entries))
+	}
+}
+
+// failFirstPipeline fails its first Handle call after the test releases it, then accepts.
+type failFirstPipeline struct {
+	entered chan struct{}
+	release chan struct{}
+	calls   int32
+}
+
+func (f *failFirstPipeline) Handle(_ context.Context, evt event.Event) (event.Event, error) {
+	if atomic.AddInt32(&f.calls, 1) == 1 {
+		f.entered <- struct{}{}
+		<-f.release
+		return evt, errors.New("deliver critical event: smtp down")
+	}
+	evt.AttentionClass = event.AttentionStandard
+	evt.DecisionState = &event.DecisionState{Status: event.DecisionQueued}
+	return evt, nil
+}
+
+// TestSubmitWaiterRunsHandleItselfWhenFirstAttemptFails: a request that failed stored nothing, so
+// the waiting repeat is not a duplicate; it runs the pipeline itself.
+func TestSubmitWaiterRunsHandleItselfWhenFirstAttemptFails(t *testing.T) {
+	fp := &failFirstPipeline{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	svc := NewService(fp, &fakeDecisions{})
+	type answer struct {
+		res Result
+		err error
+	}
+	first, second := make(chan answer, 1), make(chan answer, 1)
+	go func() {
+		res, err := svc.Submit(context.Background(), taskifyRequest())
+		first <- answer{res, err}
+	}()
+	<-fp.entered
+	go func() {
+		res, err := svc.Submit(context.Background(), taskifyRequest())
+		second <- answer{res, err}
+	}()
+	waitForRefs(t, svc, taskifyRequest(), 2)
+	close(fp.release)
+
+	if a := <-first; a.err == nil {
+		t.Fatalf("the first attempt must fail: %+v", a)
+	}
+	a := <-second
+	if a.err != nil || a.res.Duplicate || a.res.DecisionStatus != event.DecisionQueued {
+		t.Fatalf("second = %+v err = %v; it must run Handle itself and not be a duplicate", a.res, a.err)
+	}
+	if n := atomic.LoadInt32(&fp.calls); n != 2 {
+		t.Fatalf("Handle ran %d times, want 2", n)
+	}
 	if len(svc.locks.entries) != 0 {
 		t.Errorf("lock entries leaked: %d", len(svc.locks.entries))
 	}

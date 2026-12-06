@@ -317,6 +317,8 @@ Fakes, no network, injected clocks. Windows without cgo: no `-race`, say so.
 - **`pkg/preferences`:** `tenant.go` (`TenantPreferences`, `TenantQuietHours`, `NormaliseTenant`, `Decide`, `TenantStore`, `TenantService` with `Replace`, `Get`, `Delete`, `DecideFor`, `WithClock`, `ErrTenantNotFound`, and `ValidationError{Field, Message}`, which names the field and never repeats the value), `tenant_memory.go`, `tenant_postgres.go`. `Adjustment` gains `Until`.
 - **Migration:** `tenant_preferences`, appended last (`pkg/db/migrate.go`).
 - **API:** `PUT|GET|DELETE /v1/tenants/{tenantId}/users/{userId}/preferences`. `tenantsHandler` routes by the last path segment; the contact handling moved unchanged into `contactHandler`. Route label stays `/v1/tenants`.
+- **Workspace critical rules (hardening review):** an unlocked workspace critical rule is intentionally ignored for tenant events; only locked workspace critical rules and the tenant's own rules apply.
+- **At-least-once critical (hardening review):** a critical tenant event is emailed before it is stored, so a failed `Save` after a successful send is an error, forgets the dedup entry and the retry emails again, by design (pinned by `TestTenantCriticalSaveFailureAfterSendRetriesAndSendsAgain`).
 - **Built differently from the plan, to confirm:**
   1. `DecideFor(ctx, tenantID, userID, evt)` takes the tenant and person explicitly, because `event.Event` gets those fields only in 40a-4b, which can narrow it.
   2. A mute sets class `background` and status `digest`, as workspace mutes do.
@@ -345,7 +347,7 @@ Fakes, no network, injected clocks. Windows without cgo: no `-race`, say so.
   1. `Tenants` has `EmailConfigured bool` instead of an `Email` dependency: the inline send reuses the pipeline's delivery service, and the server sets it from `emailProvider(cfg) != nil`.
   2. `DecideFor` keeps its explicit `(ctx, tenantID, userID, evt)` signature (narrowing it was optional and only churned tests).
   3. `pkg/attention/tuning.go` is unchanged: a fresh heuristic without tuning already keeps workspace tuning away.
-  4. Logs carry `event_id`, `attention_class` and `decision_status` and no tenant id (owner instruction of this build; the plan allowed `tenant_id`). Spans carry source and event type only.
+  4. Logs carry `event_id`, `attention_class` and `decision_status` and no tenant id (owner instruction of this build; the plan allowed `tenant_id`). Spans of tenant events carry event type, class and status only: the source and the rule name are tenant free text and are not exported.
   5. A failure reading the person's preferences or the tenant's rules is a 503 (fail closed), not "no preferences". A failed email enqueue is a 503 too, so a promised email is never lost silently. A repeated key whose first event is not yet visible (another replica still finishing) is a 503 (`ErrNotVisibleYet`).
   6. A quiet-hours event keeps status `delayed` in the store: no worker releases tenant events, the email job simply waits (budget is not re-checked at release, open question 2).
   7. **Found and fixed while testing:** the inline send's provider error quoted the address and reached the span log; the error is now a masked `redactedError` that still unwraps.
