@@ -348,6 +348,14 @@ func Migrate(ctx context.Context, db Execer) error {
 		// The attribution lookup of POST /v1/feedback (latest notification of a person for a task),
 		// owned by pkg/event.
 		`CREATE INDEX IF NOT EXISTS events_tenant_task_idx ON events (tenant_id, recipient_id, (payload->>'taskId'), created_at DESC) WHERE recipient_id IS NOT NULL`,
+
+		// One callback URL per tenant (milestone 40b-2), owned by pkg/callbacks. The signing
+		// secret is a deployment setting, never stored here.
+		`CREATE TABLE IF NOT EXISTS tenant_callbacks (
+			tenant_id  TEXT PRIMARY KEY,
+			url        TEXT NOT NULL,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

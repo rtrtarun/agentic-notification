@@ -155,11 +155,18 @@ type Config struct {
 	CORSAllowedOrigins  []string
 	AllowedWebhookHosts []string
 	AllowedEmailDomains []string
-	EventRetention      time.Duration
-	DBMaxOpenConns      int
-	DBMaxIdleConns      int
-	DBConnMaxLifetime   time.Duration
-	LogLevel            slog.Level
+	// ActionsCallbackAllowedHosts lists the hosts a tenant callback URL may use (exact or "*.suffix"; empty
+	// refuses every URL). ActionsCallbackAllowInsecure also allows http and private addresses, for local
+	// development. ActionsCallbackSecret signs callbacks (at least 32 bytes, never logged); unset means
+	// no callback is sent.
+	ActionsCallbackAllowedHosts  []string
+	ActionsCallbackAllowInsecure bool
+	ActionsCallbackSecret        string
+	EventRetention               time.Duration
+	DBMaxOpenConns               int
+	DBMaxIdleConns               int
+	DBConnMaxLifetime            time.Duration
+	LogLevel                     slog.Level
 }
 
 // LoadConfig reads configuration from the environment and validates it.
@@ -374,9 +381,21 @@ func LoadConfig() (*Config, error) {
 	cfg.CORSAllowedOrigins = envList("CORS_ALLOWED_ORIGINS", "")
 	cfg.AllowedWebhookHosts = envList("NOTIFY_ALLOWED_WEBHOOK_HOSTS", defaultWebhookHostList)
 	cfg.AllowedEmailDomains = envList("NOTIFY_ALLOWED_EMAIL_DOMAINS", "")
+	cfg.ActionsCallbackAllowedHosts = envList("ACTIONS_CALLBACK_ALLOWED_HOSTS", "")
+	if cfg.ActionsCallbackAllowInsecure, err = envBool("ACTIONS_CALLBACK_ALLOW_INSECURE"); err != nil {
+		return nil, err
+	}
+	cfg.ActionsCallbackSecret = os.Getenv("ACTIONS_CALLBACK_SECRET")
+	if n := len(cfg.ActionsCallbackSecret); n > 0 && n < MinActionsCallbackSecretLen {
+		// Never repeat the value: report only that it is too short.
+		return nil, fmt.Errorf("ACTIONS_CALLBACK_SECRET must be at least %d bytes", MinActionsCallbackSecretLen)
+	}
 
 	return &cfg, nil
 }
+
+// MinActionsCallbackSecretLen is the shortest ACTIONS_CALLBACK_SECRET accepted, in bytes.
+const MinActionsCallbackSecretLen = 32
 
 // DefaultEmailRecipients returns DEFAULT_NOTIFY_EMAIL as a trimmed list.
 func (c *Config) DefaultEmailRecipients() []string {

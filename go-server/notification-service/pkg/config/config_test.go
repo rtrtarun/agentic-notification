@@ -352,3 +352,40 @@ func TestSpanExportSettings(t *testing.T) {
 		t.Fatalf("a bad header entry is named by position only: %v", err)
 	}
 }
+
+// TestActionsCallbackSettings (milestone 40b-2): the allow-list is empty and the secret unset by
+// default, a short secret is refused without being repeated, and a bad boolean is an error.
+func TestActionsCallbackSettings(t *testing.T) {
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(cfg.ActionsCallbackAllowedHosts) != 0 || cfg.ActionsCallbackAllowInsecure || cfg.ActionsCallbackSecret != "" {
+		t.Fatalf("callbacks must be off by default: %+v", cfg)
+	}
+
+	secret := strings.Repeat("s", MinActionsCallbackSecretLen)
+	t.Setenv("ACTIONS_CALLBACK_ALLOWED_HOSTS", "taskify.example.com, *.apps.example.org")
+	t.Setenv("ACTIONS_CALLBACK_ALLOW_INSECURE", "true")
+	t.Setenv("ACTIONS_CALLBACK_SECRET", secret)
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(cfg.ActionsCallbackAllowedHosts) != 2 || cfg.ActionsCallbackAllowedHosts[1] != "*.apps.example.org" ||
+		!cfg.ActionsCallbackAllowInsecure || cfg.ActionsCallbackSecret != secret {
+		t.Fatalf("settings = %+v", cfg)
+	}
+
+	short := "too-short-secret"
+	t.Setenv("ACTIONS_CALLBACK_SECRET", short)
+	if _, err = LoadConfig(); err == nil || strings.Contains(err.Error(), short) {
+		t.Fatalf("a short secret must be refused without repeating it, got %v", err)
+	}
+
+	t.Setenv("ACTIONS_CALLBACK_SECRET", "")
+	t.Setenv("ACTIONS_CALLBACK_ALLOW_INSECURE", "maybe")
+	if _, err = LoadConfig(); err == nil {
+		t.Fatal("a bad ACTIONS_CALLBACK_ALLOW_INSECURE must be refused")
+	}
+}

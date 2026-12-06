@@ -16,6 +16,9 @@ const (
 	ChannelSlack = "slack"
 	ChannelTeams = "teams"
 	ChannelSMS   = "sms"
+	// ChannelCallback marks a job that calls an app back (milestone 40b). It is not a routing
+	// channel: ParseChannels refuses it, and only the callback sender handles it.
+	ChannelCallback = "callback"
 )
 
 // Status is where a job is in its life.
