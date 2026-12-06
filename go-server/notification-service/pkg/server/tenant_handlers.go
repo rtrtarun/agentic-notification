@@ -55,7 +55,7 @@ func nullIfEmpty(s string) *string {
 
 // tenantsHandler routes /v1/tenants/{tenantId}/callback, and
 // /v1/tenants/{tenantId}/users/{userId}/{resource} by its last
-// path segment: "contact" or "preferences". Anything else is 404.
+// path segment: "contact", "preferences" or "in-app-feed". Anything else is 404.
 func (s *Server) tenantsHandler(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, v1TenantsPrefix+"/"), "/")
 	if len(parts) == 2 && parts[1] == "callback" {
@@ -72,6 +72,8 @@ func (s *Server) tenantsHandler(w http.ResponseWriter, r *http.Request) {
 		s.contactHandler(w, r, tenantID, userID)
 	case "preferences":
 		s.tenantPreferencesHandler(w, r, tenantID, userID)
+	case inAppFeedSegment:
+		s.inAppFeedHandler(w, r, tenantID, userID)
 	default:
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "not found"})
 	}

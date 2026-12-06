@@ -147,3 +147,7 @@ var (
 	_ Repository = (*PostgresRepository)(nil)
 	_ Purger     = (*PostgresRepository)(nil)
 )
+
+func TestInMemoryFeedContract(t *testing.T) {
+	feedContract(t, NewInMemoryRepository())
+}

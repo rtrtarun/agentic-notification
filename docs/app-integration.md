@@ -2,7 +2,7 @@
 
 For developers of an app (such as Taskify) that sends its people's notifications through this service. You decide **what happened and to whom**; this service decides **whether, when, where and how** to interrupt that person. The service sits above delivery: it never replaces your own screens, it only protects people's attention.
 
-This guide covers what is built today: the `/v1` API of milestone 40, slices 40a (contacts, rules, preferences, notify), 40b-1 (feedback), 40b-2 (callback registration), 40b-3 (the click flow) and 40b-4 (action links in email). Everything else is listed under [Coming next](#coming-next) and is **not available yet**. The HTTP behaviour described here is pinned by the contract files `docs/contract/19` to `24` ([contract/README.md](contract/README.md)); the service is Go only (the Java service does not serve `/v1`).
+This guide covers what is built today: the `/v1` API of milestone 40, slices 40a (contacts, rules, preferences, notify), 40b-1 (feedback), 40b-2 (callback registration), 40b-3 (the click flow) and 40b-4 (action links in email) and 40d-1 (the in-app feed). Everything else is listed under [Coming next](#coming-next) and is **not available yet**. The HTTP behaviour described here is pinned by the contract files `docs/contract/19` to `24` and `27` ([contract/README.md](contract/README.md)); the service is Go only (the Java service does not serve `/v1`).
 
 ## Contents
 1. [Base URL and authentication](#1-base-url-and-authentication)
@@ -17,7 +17,8 @@ This guide covers what is built today: the `/v1` API of milestone 40, slices 40a
 10. [What is guaranteed for critical events](#10-what-is-guaranteed-for-critical-events)
 11. [Errors and retries](#11-errors-and-retries)
 12. [Digests](#12-digests)
-13. [Coming next](#coming-next)
+13. [In-app feed](#13-in-app-feed)
+14. [Coming next](#coming-next)
 
 ## 1. Base URL and authentication
 
@@ -356,10 +357,47 @@ Errors are JSON, `{"error":"..."}`. They name the field and never repeat a title
 
 A notification that is **held** (`decisionStatus` `digest`, or `budget_exceeded`) is not lost and is not sent as an interruption. Today it is stored and kept out of the service's own workspace digest. **How people see held items:**
 
-- **In-app feed (milestone 40d-1, not available yet):** held `digest` items will show in the person's in-app feed, newest first, so they are visible without an email.
+- **In-app feed ([section 13](#13-in-app-feed)):** held `digest` items show in the person's in-app feed, newest first, with `decisionStatus: "digest"`, so they are visible without an email.
 - **Scheduled email and Slack digests are not built.** They are tracked under milestone 47 (identity and console: personal digests and schedules). Until then do not tell people they will receive an emailed digest.
 
 Your app should keep its own notification list as the source of truth for what a person has seen and send `opened` [feedback](#8-feedback) when they read one.
+
+## 13. In-app feed
+
+`GET /v1/tenants/{tenantId}/users/{userId}/in-app-feed?limit=20&cursor=...` returns one person's in-app items, newest first. Use it to show a notification list inside your app. It needs the API key, like every `/v1` call, and answers `GET` only.
+
+```bash
+curl -s "$BASE/v1/tenants/acme/users/asha/in-app-feed?limit=20" -H "Authorization: Bearer $KEY"
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "n-1f0c...",
+      "eventType": "task.assigned",
+      "title": "Ravi assigned you Fix the login page",
+      "body": "Due Friday",
+      "payload": { "taskId": "task-42", "actionUrls": { "view": "https://taskify.example.com/t/task-42" } },
+      "attentionClass": "standard",
+      "decisionStatus": "sent",
+      "createdAt": "2026-12-06T09:30:00.123456Z",
+      "actions": [
+        { "key": "snooze_2h", "label": "Snooze 2h", "url": "https://actions.example.com/v1/actions/v1.eyJ0Ijoi..." },
+        { "key": "view", "label": "View", "url": "https://taskify.example.com/t/task-42" }
+      ]
+    }
+  ],
+  "nextCursor": "eyJ0IjoxNzY..."
+}
+```
+
+- **Paging.** `limit` is 1 to 100 (default 20). When more items exist the answer has `nextCursor`; pass it back as `cursor` for the next page. The cursor is opaque. Pages follow `(createdAt, id)`, so new notifications arriving between your calls never make you skip or repeat an item: they appear at the top of a fresh first page. The last page has no `nextCursor`; a person with nothing gets `{"items":[]}`.
+- **What is in it.** The person's notifications that were marked for the in-app feed, including those that were **muted, held for a digest or delayed**: look at `decisionStatus` (`sent`, `queued`, `digest`, `delayed`, `budget_exceeded`) and `attentionClass` to show them quietly. A held `digest` item shows here with `decisionStatus: "digest"`; there is no scheduled digest email or Slack message yet (milestone 47). Duplicates that were merged into an earlier notification are left out. **Critical items are always there**, with `attentionClass: "critical"` and the status they were delivered with. Only that person's items in that tenant are ever returned; another person's or tenant's items never appear.
+- **Actions.** `actions` holds the same signed links an email for that notification carries (see [Action links in email](#action-links-in-email)), the same token for the same notification, plus your own `view` link. It is empty when the operator has not set `ACTIONS_PUBLIC_BASE_URL`. The links are secrets for that person: hand them to that person's session only and do not log them.
+- **No read state.** The service does not store read or unread. Keep your own and send `opened` [feedback](#8-feedback) when the person opens an item.
+- **Reading changes nothing.** The feed never alters a decision. A non-critical item's `decisionStatus` can change after you first read it (a delayed item is decided later); read the feed again to see it.
+- **Errors.** `400` for a bad or `default` tenant, a bad user, a `limit` outside 1 to 100 or an invalid cursor; `401` without the key; `405` for any other method; `500` for a store failure (retry with back-off).
 
 ## Coming next
 
@@ -369,7 +407,6 @@ These are planned in milestone 40 ([milestones/milestone-40.md](milestones/miles
 |---|---|
 | 40c-1 | `GET /v1/analytics/feedback`: how your notifications performed |
 | 40c-2 | Learning suggestions you submit, an admin approves |
-| 40d-1 | In-app feed API with held items and action links |
 | 40d-2 | Slack direct messages from one bot token |
 
 Java does not serve `/v1` and there is no Java parity scheduled.

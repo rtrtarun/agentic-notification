@@ -26,6 +26,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/dedup"
 	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/event"
+	"github.com/agentpulse/notification-service/pkg/feed"
 	"github.com/agentpulse/notification-service/pkg/feedback"
 	"github.com/agentpulse/notification-service/pkg/inbox"
 	"github.com/agentpulse/notification-service/pkg/insights"
@@ -90,6 +91,8 @@ type Server struct {
 	tenantRules       *rules.TenantService
 	// appNotify serves POST /v1/notify.
 	appNotify *appnotify.Service
+	// inAppFeed serves GET /v1/tenants/{tenantId}/users/{userId}/in-app-feed; it only reads.
+	inAppFeed *feed.Service
 
 	// callbacks holds each tenant's callback URL; the signed sender is registered on the dispatcher.
 	callbacks *callbacks.Service
@@ -532,4 +535,11 @@ func (s *Server) initTenantNotify(repo event.Repository, cfg *config.Config) {
 	s.eventPipeline.WithTenants(tenants)
 	reader, _ := repo.(event.TenantDecisionReader)
 	s.appNotify = appnotify.NewService(s.eventPipeline, reader)
+	if feedReader, ok := repo.(feed.Reader); ok {
+		var links feed.Linker
+		if s.actionLinker != nil {
+			links = s.actionLinker
+		}
+		s.inAppFeed = feed.NewService(feedReader, links)
+	}
 }
