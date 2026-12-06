@@ -4,6 +4,8 @@ package dedup
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"sync"
@@ -111,6 +113,9 @@ func (d *MemoryDeduper) sweep(now time.Time) {
 // ThreadID groups related events about the same subject (e.g. one pull request),
 // or all the steps of one agent run.
 func ThreadID(evt event.Event) string {
+	if !evt.IsDefaultTenant() {
+		return tenantThreadID(evt)
+	}
 	if evt.TraceID != "" {
 		return evt.Source + ":trace:" + evt.TraceID
 	}
@@ -129,6 +134,9 @@ func ThreadID(evt event.Event) string {
 // not a repeat, so two steps merge only when they share the run, the type, the parent
 // step, the step kind and the attempt number.
 func DedupKey(evt event.Event) string {
+	if !evt.IsDefaultTenant() {
+		return tenantDedupKey(evt)
+	}
 	if evt.TraceID != "" {
 		md, _ := evt.Payload["metadata"].(map[string]interface{})
 		kind, _ := md["step_kind"].(string)
@@ -149,6 +157,38 @@ func subjectOf(payload map[string]interface{}) string {
 			if n, ok := obj["number"].(float64); ok {
 				return fmt.Sprintf("%d", int64(n))
 			}
+		}
+	}
+	return ""
+}
+
+// tenantPrefix starts every tenant thread and key. Workspace sources never contain "|", so a
+// tenant key can never equal a workspace key.
+const tenantPrefix = "t|"
+
+// contentHashHexLen is how many hex characters of the content hash a tenant key keeps.
+const contentHashHexLen = 16
+
+// tenantThreadID groups one person's events about the same task or job.
+func tenantThreadID(evt event.Event) string {
+	return tenantPrefix + evt.TenantID + "|" + evt.RecipientID + "|" + evt.Source + ":" + tenantSubject(evt.Payload)
+}
+
+// tenantDedupKey identifies a repeat for one person: same app, type, subject and text. Two events
+// with the same task but different text are different facts and do not merge.
+func tenantDedupKey(evt event.Event) string {
+	sum := sha256.Sum256([]byte(evt.Title + "\x00" + evt.Body))
+	return strings.Join([]string{
+		tenantPrefix + evt.TenantID, evt.RecipientID, evt.Source, evt.EventType,
+		tenantSubject(evt.Payload), hex.EncodeToString(sum[:])[:contentHashHexLen],
+	}, "|")
+}
+
+// tenantSubject is payload.taskId, else payload.jobId, else empty.
+func tenantSubject(payload map[string]interface{}) string {
+	for _, key := range []string{"taskId", "jobId"} {
+		if v, ok := payload[key].(string); ok && v != "" {
+			return v
 		}
 	}
 	return ""

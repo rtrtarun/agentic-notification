@@ -187,3 +187,56 @@ func TestRedisBudgetDefaults(t *testing.T) {
 		t.Fatalf("defaults wrong: %d %v", b.limit, b.window)
 	}
 }
+
+func TestTenantScopeIsPerPersonAndNeverTheWorkspaceScope(t *testing.T) {
+	if got := TenantScope("acme", "u1"); got != "t:acme|u:u1" {
+		t.Fatalf("TenantScope = %q", got)
+	}
+	if ScopeWorkspace != "workspace" {
+		t.Fatal("the workspace scope string must not change")
+	}
+	if TenantScope("a", "b") == TenantScope("a", "c") || TenantScope("a", "b") == TenantScope("c", "b") || TenantScope("a", "b") == ScopeWorkspace {
+		t.Fatal("scopes must be distinct")
+	}
+	clk := &clock{t: start}
+	b := NewMemoryBudget(2, time.Hour).WithClock(clk.now)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if r, _ := b.Take(ctx, TenantScope("acme", "u1")); !r.Allowed {
+			t.Fatal("within the limit")
+		}
+	}
+	if r, _ := b.Take(ctx, TenantScope("acme", "u1")); r.Allowed || r.Limit != 2 {
+		t.Fatalf("u1 is used up: %+v", r)
+	}
+	for _, scope := range []string{TenantScope("acme", "u2"), TenantScope("other", "u1"), ScopeWorkspace} {
+		if r, _ := b.Take(ctx, scope); !r.Allowed || r.Used != 1 {
+			t.Fatalf("%s must have its own allowance: %+v", scope, r)
+		}
+	}
+}
+
+func TestMemoryBudgetSweepsIdleScopes(t *testing.T) {
+	clk := &clock{t: start}
+	b := NewMemoryBudget(5, time.Hour).WithClock(clk.now)
+	ctx := context.Background()
+	const people = 200
+	for i := 0; i < people; i++ {
+		b.Take(ctx, TenantScope("acme", string(rune('A'+i%26))+string(rune('a'+i/26))))
+	}
+	if n := len(b.counts); n != people {
+		t.Fatalf("setup: %d scopes", n)
+	}
+	// Two windows later every earlier scope is idle; the next Take sweeps them.
+	clk.t = start.Add(2 * time.Hour)
+	b.Take(ctx, TenantScope("acme", "fresh"))
+	if n := len(b.counts); n != 1 {
+		t.Fatalf("idle scopes must be dropped, %d left", n)
+	}
+	// A scope with a recent interruption survives a sweep.
+	clk.t = start.Add(2*time.Hour + 40*time.Minute)
+	b.Take(ctx, TenantScope("acme", "other"))
+	if n := len(b.counts); n != 2 {
+		t.Fatalf("an active scope must be kept, %d scopes", n)
+	}
+}

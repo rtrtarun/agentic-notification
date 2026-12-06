@@ -121,14 +121,14 @@ func TestMigrateTwiceChangesNothing(t *testing.T) {
 }
 
 // TestMigrateAppendsTenantPreferencesLast guards milestone 40a-4a: the tenant_preferences
-// table is appended after every earlier statement, keyed by tenant and person, with the
+// table is appended after every earlier statement but the two 40a-4b columns, keyed by tenant and person, with the
 // constraints that keep quiet hours all-or-nothing and the mutes an array.
 func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-1]
+	last := exec.statements[len(exec.statements)-3]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
 		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
@@ -137,10 +137,32 @@ func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 		"CHECK (jsonb_typeof(muted_event_types) = 'array')",
 	} {
 		if !strings.Contains(last, want) {
-			t.Errorf("the last migration statement lacks %q:\n%s", want, last)
+			t.Errorf("the tenant_preferences statement lacks %q:\n%s", want, last)
 		}
 	}
 	if strings.Count(strings.Join(exec.statements, "\n"), "tenant_preferences (") != 1 {
 		t.Error("tenant_preferences must be created exactly once")
+	}
+}
+
+// TestMigrateAppendsEventTextColumnsLast guards milestone 40a-4b: the only additions after
+// tenant_preferences are the title and body columns of events, additive with defaults.
+func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
+	exec := &recordingExecer{}
+	if err := Migrate(context.Background(), exec); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	n := len(exec.statements)
+	want := []string{
+		"ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''",
+	}
+	for i, w := range want {
+		if got := exec.statements[n-2+i]; got != w {
+			t.Errorf("statement %d from the end = %q, want %q", 2-i, got, w)
+		}
+	}
+	if !strings.Contains(exec.statements[n-3], "tenant_preferences (") {
+		t.Error("the new columns must come right after the tenant_preferences table")
 	}
 }

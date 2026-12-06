@@ -61,6 +61,7 @@ func (r *InMemoryRepository) Exists(ctx context.Context, id string) (bool, error
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Every tenant counts, as in PostgreSQL: an id is unique across the table.
 	for _, existing := range r.events {
 		if existing.ID == id {
 			return true, nil
@@ -77,8 +78,13 @@ func (r *InMemoryRepository) List(ctx context.Context) ([]Event, error) {
 	defer r.mu.Unlock()
 	// The same order as the PostgreSQL repository (created_at, then id), so a run without a
 	// database orders events stored at the same instant exactly as one with it does.
-	out := make([]Event, len(r.events))
-	copy(out, r.events)
+	// Tenant events are not part of the console's view, exactly as the PostgreSQL query filters them.
+	out := make([]Event, 0, len(r.events))
+	for _, e := range r.events {
+		if e.IsDefaultTenant() {
+			out = append(out, e)
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
 			return out[i].CreatedAt.Before(out[j].CreatedAt)

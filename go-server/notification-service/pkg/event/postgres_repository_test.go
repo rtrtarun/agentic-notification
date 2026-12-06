@@ -54,11 +54,14 @@ func TestPostgresRepositorySaveUsesExpectedColumns(t *testing.T) {
 	if len(queryer.queries) != 1 {
 		t.Fatalf("expected 1 query, got %d", len(queryer.queries))
 	}
-	if len(queryer.args[0]) != 18 {
-		t.Fatalf("expected 18 query args, got %d", len(queryer.args[0]))
+	if len(queryer.args[0]) != 24 {
+		t.Fatalf("expected 24 query args, got %d", len(queryer.args[0]))
 	}
 	if queryer.args[0][14] != AttentionStateDone {
 		t.Fatalf("an event decided at ingest must not be pending, got %v", queryer.args[0][14])
+	}
+	if queryer.args[0][18] != DefaultTenant {
+		t.Fatalf("an empty tenant must be stored as default, got %v", queryer.args[0][18])
 	}
 	if queryer.args[0][4] != AttentionCritical {
 		t.Fatalf("expected attention_class critical, got %v", queryer.args[0][4])
@@ -74,5 +77,38 @@ func TestInMemoryRepositoryHonoursCancelledContext(t *testing.T) {
 	}
 	if _, err := repo.List(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("list: expected context.Canceled, got %v", err)
+	}
+}
+
+func TestPostgresRepositorySaveWritesTenantColumns(t *testing.T) {
+	queryer := &fakeQueryer{}
+	err := NewPostgresRepository(queryer).Save(context.Background(), Event{
+		ID: "n-1", TenantID: "acme", RecipientID: "u1", IdempotencyKey: "k1", InApp: true,
+		Title: "t", Body: "b", Payload: map[string]interface{}{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := queryer.args[0]
+	if a[18] != "acme" || a[21] != true || a[22] != "t" || a[23] != "b" {
+		t.Fatalf("tenant args wrong: %v", a[18:])
+	}
+	if ns, ok := a[19].(sql.NullString); !ok || ns.String != "u1" || !ns.Valid {
+		t.Fatalf("recipient arg wrong: %v", a[19])
+	}
+	if ns, ok := a[20].(sql.NullString); !ok || ns.String != "k1" || !ns.Valid {
+		t.Fatalf("idempotency arg wrong: %v", a[20])
+	}
+}
+
+func TestPostgresRepositorySaveLeavesRecipientAndKeyNullWhenEmpty(t *testing.T) {
+	queryer := &fakeQueryer{}
+	if err := NewPostgresRepository(queryer).Save(context.Background(), Event{ID: "e", Payload: map[string]interface{}{}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{19, 20} {
+		if ns, ok := queryer.args[0][i].(sql.NullString); !ok || ns.Valid {
+			t.Fatalf("arg %d must be NULL, got %v", i, queryer.args[0][i])
+		}
 	}
 }

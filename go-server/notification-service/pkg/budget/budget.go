@@ -24,6 +24,12 @@ const (
 	ScopeWorkspace = "workspace"
 )
 
+// TenantScope is the budget scope of one person of an app tenant: every person has their own
+// allowance, and it never collides with ScopeWorkspace.
+func TenantScope(tenantID, userID string) string {
+	return "t:" + tenantID + "|u:" + userID
+}
+
 // Result is the outcome of asking for one interruption.
 type Result struct {
 	// Allowed is true when the interruption fits in the budget and has been counted.
@@ -49,8 +55,9 @@ type MemoryBudget struct {
 	window time.Duration
 	now    func() time.Time
 
-	mu     sync.Mutex
-	counts map[string][]time.Time
+	mu        sync.Mutex
+	counts    map[string][]time.Time
+	nextSweep time.Time
 }
 
 // NewMemoryBudget returns a budget of limit interruptions per window. Non-positive values use the defaults.
@@ -79,6 +86,7 @@ func (m *MemoryBudget) Take(ctx context.Context, scope string) (Result, error) {
 	defer m.mu.Unlock()
 	now := m.now()
 	cutoff := now.Add(-m.window)
+	m.sweep(now, cutoff, scope)
 	kept := m.counts[scope][:0]
 	for _, t := range m.counts[scope] {
 		if t.After(cutoff) {
@@ -92,4 +100,22 @@ func (m *MemoryBudget) Take(ctx context.Context, scope string) (Result, error) {
 	kept = append(kept, now)
 	m.counts[scope] = kept
 	return Result{Allowed: true, Used: len(kept), Limit: m.limit}, nil
+}
+
+// sweep drops scopes with nothing left in the window, at most once per half window, so the map
+// stays bounded by the people active in the last window and not by every person ever seen.
+// The scope being taken is left to Take.
+func (m *MemoryBudget) sweep(now, cutoff time.Time, keep string) {
+	if now.Before(m.nextSweep) {
+		return
+	}
+	for scope, times := range m.counts {
+		if scope == keep {
+			continue
+		}
+		if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+			delete(m.counts, scope)
+		}
+	}
+	m.nextSweep = now.Add(m.window / 2)
 }

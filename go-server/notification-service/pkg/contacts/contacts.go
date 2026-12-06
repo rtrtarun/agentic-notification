@@ -124,3 +124,28 @@ func checkIDs(tenantID, userID string) error {
 	}
 	return tenant.ValidateUserID(userID)
 }
+
+// Address returns the person's address for a delivery channel: the email for "email", the
+// Slack user id for "slack" and the phone number for "sms". It returns "" when the person has
+// no contact, the field is unset or the channel has no address; only a store failure is an
+// error. The dispatcher calls it when a job is sent, so a contact changed after a message was
+// queued is the one used. Service satisfies the delivery package's Recipients interface
+// without importing it.
+func (s *Service) Address(ctx context.Context, tenantID, userID, channel string) (string, error) {
+	c, err := s.store.Get(ctx, tenantID, userID)
+	if errors.Is(err, ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read contact: %w", err)
+	}
+	switch channel {
+	case "email":
+		return c.Email, nil
+	case "slack":
+		return c.SlackUserID, nil
+	case "sms":
+		return c.Phone, nil
+	}
+	return "", nil
+}

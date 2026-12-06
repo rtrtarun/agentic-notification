@@ -8,3 +8,5 @@ The directory an app integration (such as Taskify) fills in so the platform can 
 - Addresses are read at send time. They are never copied into delivery jobs, and never logged.
 
 Tenant `default` is refused: it belongs to the console workspace.
+
+`Service.Address(ctx, tenantID, userID, channel)` returns the address for `email`, `slack` (Slack user id) or `sms` (phone), or `""` when there is no contact, the field is unset or the channel has none. It is what the delivery dispatcher calls at send time (it satisfies `delivery.Recipients` without importing it); only a store failure is an error.

@@ -57,7 +57,18 @@ type Job struct {
 	Direct    bool      `json:"direct,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	// TenantID is the app workspace of a tenant job; empty means the default workspace.
+	// RecipientID is the person a tenant job is for. Neither is part of the console API, and
+	// the person's address is never stored: it is read when the job is sent.
+	TenantID    string `json:"-"`
+	RecipientID string `json:"-"`
 }
+
+// DefaultTenant is the tenant id of the console workspace; an empty Job.TenantID means it.
+const DefaultTenant = "default"
+
+// IsDefaultTenant reports whether the job belongs to the console workspace.
+func (j Job) IsDefaultTenant() bool { return j.TenantID == "" || j.TenantID == DefaultTenant }
 
 // Store keeps the delivery queue. Implementations: MemoryStore and PostgresStore.
 type Store interface {
@@ -68,7 +79,10 @@ type Store interface {
 	// Record stores or replaces the log entry of an inline delivery.
 	Record(ctx context.Context, j Job) error
 	// Claim leases up to limit jobs that are due and counts the attempt.
+	// Claim never returns a tenant job.
 	Claim(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]Job, error)
+	// ClaimTenant leases due jobs of every tenant other than the default one, the same way.
+	ClaimTenant(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]Job, error)
 	Complete(ctx context.Context, id string, now time.Time) error
 	// Fail records an error. A nil retryAt moves the job to dead.
 	Fail(ctx context.Context, id, errText string, retryAt *time.Time, now time.Time) error
@@ -77,7 +91,8 @@ type Store interface {
 	// List returns the newest jobs first.
 	List(ctx context.Context, limit int) ([]Job, error)
 	Counts(ctx context.Context) (map[Status]int, error)
-	// CountSent counts jobs sent through channel since the given time.
+	// CountSent counts jobs of every tenant sent through channel since the given time: the
+	// daily cap it serves limits what the deployment spends.
 	CountSent(ctx context.Context, channel string, since time.Time) (int, error)
 }
 
@@ -133,10 +148,22 @@ func (m *MemoryStore) Record(_ context.Context, j Job) error {
 
 // Claim implements Store.
 func (m *MemoryStore) Claim(_ context.Context, now time.Time, lease time.Duration, limit int) ([]Job, error) {
+	return m.claim(now, lease, limit, true)
+}
+
+// ClaimTenant implements Store.
+func (m *MemoryStore) ClaimTenant(_ context.Context, now time.Time, lease time.Duration, limit int) ([]Job, error) {
+	return m.claim(now, lease, limit, false)
+}
+
+func (m *MemoryStore) claim(now time.Time, lease time.Duration, limit int, defaultTenant bool) ([]Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var due []*Job
 	for _, j := range m.jobs {
+		if j.IsDefaultTenant() != defaultTenant {
+			continue
+		}
 		pending := j.Status == StatusPending && !j.NextAttemptAt.After(now)
 		expired := j.Status == StatusSending && !j.LeaseUntil.After(now)
 		if pending || expired {
@@ -185,7 +212,7 @@ func (m *MemoryStore) Requeue(_ context.Context, id string, now time.Time) error
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	j, ok := m.jobs[id]
-	if !ok {
+	if !ok || !j.IsDefaultTenant() {
 		return ErrNotFound
 	}
 	if j.Status != StatusDead {
@@ -212,7 +239,9 @@ func (m *MemoryStore) List(_ context.Context, limit int) ([]Job, error) {
 	defer m.mu.Unlock()
 	out := make([]Job, 0, len(m.jobs))
 	for _, j := range m.jobs {
-		out = append(out, *j)
+		if j.IsDefaultTenant() {
+			out = append(out, *j)
+		}
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].CreatedAt.After(out[b].CreatedAt) })
 	if limit > 0 && len(out) > limit {
@@ -227,7 +256,9 @@ func (m *MemoryStore) Counts(_ context.Context) (map[Status]int, error) {
 	defer m.mu.Unlock()
 	out := map[Status]int{}
 	for _, j := range m.jobs {
-		out[j.Status]++
+		if j.IsDefaultTenant() {
+			out[j.Status]++
+		}
 	}
 	return out, nil
 }

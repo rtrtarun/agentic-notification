@@ -148,6 +148,19 @@ func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
 		if n := count(t, conn, `SELECT count(*) FROM delivery_jobs WHERE tenant_id = 'acme' AND attempts = 0`); n != 3 {
 			t.Errorf("tenant jobs were changed: %d untouched, want 3", n)
 		}
+
+		// ClaimTenant is the one way to lease them: a due job and an expired lease of the tenant,
+		// never the workspace's own (already leased above, and filtered by tenant besides).
+		only(t, "ClaimTenant", ids(must[[]delivery.Job](t)(store.ClaimTenant(ctx, now, time.Minute, 10)), id), "theirs-due", "theirs-lease")
+		if n := count(t, conn, `SELECT count(*) FROM delivery_jobs WHERE tenant_id = 'default' AND attempts = 1`); n != 1 {
+			t.Errorf("ClaimTenant touched a workspace job: %d leased, want only mine-due", n)
+		}
+		if n := count(t, conn, `SELECT count(*) FROM delivery_jobs WHERE id = 'theirs-dead' AND status = 'dead' AND attempts = 0`); n != 1 {
+			t.Error("ClaimTenant must leave a dead tenant job alone")
+		}
+		if got := must[[]delivery.Job](t)(store.ClaimTenant(ctx, now, time.Minute, 10)); len(got) != 0 {
+			t.Errorf("a leased tenant job was claimed twice: %v", ids(got, id))
+		}
 	})
 
 	t.Run("inbox", func(t *testing.T) {
