@@ -50,6 +50,13 @@ type TenantContacts interface {
 	Address(ctx context.Context, tenantID, userID, channel string) (string, error)
 }
 
+// TenantLinks adds the action links of a notification to the text of its email (milestone 40b-4).
+// It is pure computation: no I/O, no lock, nothing that can wait. The pipeline still guards the
+// call, because a critical event's inline email must go out whatever happens here.
+type TenantLinks interface {
+	Decorate(evt event.Event, body string) string
+}
+
 // Tenants are the dependencies of tenant events. A nil field means "none": no rules, no
 // preferences, no addresses.
 type Tenants struct {
@@ -59,6 +66,12 @@ type Tenants struct {
 	// EmailConfigured says an email provider is configured. Without one no email is queued or
 	// sent, and the person gets in-app delivery only.
 	EmailConfigured bool
+	// Links, when set, adds action links to the body of a critical event's inline email. Queued
+	// emails get theirs at send time from the dispatcher. Nil means no links.
+	Links TenantLinks
+	// Now is the clock that stamps a tenant event's stored time; nil means time.Now. The stamp is
+	// set before delivery so a link's token and the stored event agree on the time.
+	Now func() time.Time
 }
 
 // WithTenants turns on tenant events (POST /v1/notify). Their layer 2 step uses the built-in
@@ -86,6 +99,9 @@ func (p *Pipeline) handleTenant(ctx context.Context, evt event.Event) (event.Eve
 	if exists {
 		return evt, ErrDuplicateDelivery
 	}
+	// The stored time is fixed here, not by the store, so the tokens of action links made before
+	// the event is saved (the inline email of a critical event) are the ones made after.
+	evt.CreatedAt = p.tenantStoredTime(evt.CreatedAt)
 	var tenantRules []policy.TenantRule
 	if p.tenants.Rules != nil {
 		// Failing here must not fall back to "no rules": a critical tenant rule could be missed.
@@ -175,7 +191,7 @@ func (p *Pipeline) deliverTenantCritical(ctx context.Context, evt *event.Event) 
 	err := p.deliverySvc.Send(sctx, notification.NotificationRequest{
 		Agent:           notification.AgentInfo{Name: "attention-orchestration", Group: evt.Source},
 		Title:           evt.Title,
-		Message:         evt.Body,
+		Message:         p.criticalBody(evt),
 		EmailRecipients: []string{addr},
 	})
 	if err != nil {
@@ -190,6 +206,40 @@ func (p *Pipeline) deliverTenantCritical(ctx context.Context, evt *event.Event) 
 	evt.DecisionState.Status = event.DecisionSent
 	evt.DecisionState.Reason += "; sent by email"
 	return nil
+}
+
+// tenantStoredTime returns t, or the current time when t is zero, truncated to microseconds as
+// both event stores keep it.
+func (p *Pipeline) tenantStoredTime(t time.Time) time.Time {
+	if t.IsZero() {
+		now := time.Now
+		if p.tenants.Now != nil {
+			now = p.tenants.Now
+		}
+		t = now()
+	}
+	return t.UTC().Truncate(time.Microsecond)
+}
+
+// criticalBody is the body of a critical event's inline email: the app's body, plus its action
+// links when configured. Making links must never fail, delay or gate the send, so a panic in the
+// decorator (the one failure left for pure code) means the plain body goes out. Nothing about a
+// link is logged.
+func (p *Pipeline) criticalBody(evt *event.Event) (body string) {
+	body = evt.Body
+	if p.tenants.Links == nil {
+		return body
+	}
+	defer func() {
+		if recover() != nil {
+			body = evt.Body
+			p.logger.Warn("action links failed; sending the critical email without them", "event_id", evt.ID)
+		}
+	}()
+	if decorated := p.tenants.Links.Decorate(*evt, evt.Body); decorated != "" {
+		body = decorated
+	}
+	return body
 }
 
 // redactedError reads as its masked text (addresses and URLs removed) but still unwraps to the

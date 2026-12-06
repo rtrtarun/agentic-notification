@@ -1,6 +1,6 @@
 # actions
 
-What happens when a person clicks an action link in a notification (milestone 40b-3). A click becomes one signed callback to the app and one feedback signal, once. Nothing in this package mints a link into a message yet: 40b-4 does that; until then only tests mint tokens.
+What happens when a person clicks an action link in a notification (milestone 40b-3). A click becomes one signed callback to the app and one feedback signal, once. `Linker` (40b-4) turns a notification's `payload.actionUrls` into the link lines of its email.
 
 A click is a layer 4 signal and an outbound callback. It never calls the pipeline, never changes an event's class or decision, and works the same on a critical notification. A critical event never creates a callback job and never waits on anything here (`TestCallbackEnqueueNeverRunsForCriticalEvents`). No AI.
 
@@ -44,3 +44,13 @@ Table `action_tokens_used (token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
 ## Pages
 
 `Pages.Render` draws the answers with `html/template`: sentence-case text, inline CSS, no JavaScript, no external resources. The confirmation page shows the action, the escaped notification title and `<form method="POST">` with a hidden `csrf` value and **no `action` attribute**, so it posts back to the URL it was served from and a public base URL with a path prefix keeps working behind a proxy that strips it. The server sets the headers (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, a restrictive `Content-Security-Policy`).
+
+## Links in messages (milestone 40b-4)
+
+`ValidatePayload(payload)` is what `POST /v1/notify` runs on `payload.actionUrls` and `payload.actionLabels` (through `appnotify`): every key must be in the table (a typo is a 400, never silently dropped); `complete`, `snooze_2h` and `unblock` need `payload.taskId`, `approve` and `reject` need `payload.jobId` (a string of 1 to 128 characters); `view` must be an https URL of at most 2048 characters with no whitespace, control or line-separator character; a label is 1 to 40 printable characters on one line. The error is a `*PayloadError` naming the field (`actionUrls.acknowledge: is not a known action`), never repeating a value; a key with odd characters is named `(key)`. Keys are checked in sorted order, so one payload always gets one answer.
+
+`Linker` (`NewLinker(codec, baseURL)`) makes links and does **no I/O**: `Links(evt)` returns one `Link{Key, Label, URL}` per key of `actionUrls` in table order, with the default text or the valid override. A tokenised action's URL is `baseURL + "/v1/actions/" + Mint(...)`, so the token is the same in every message of a notification (it needs `evt.CreatedAt`, the time the notification is stored with: the pipeline stamps it before delivery for this reason). An action that cannot be made (no id, a token that does not mint, a view URL that is not https) is left out, never an error. `Decorate(evt, body)` appends `Actions` and one `Label: URL` line per link (a line over 998 characters is left out); with no links the body is unchanged.
+
+`Decorator` (`NewDecorator(linker, events)`) implements `delivery.MessageDecorator`: at send time the dispatcher gives it the queued tenant email job, it reads the stored notification (`GetForRecipient`) and decorates the body. The job in the queue never holds a link or token. A notification that is gone gets the plain body; a failed read is an error and the dispatcher retries (its text carries no link).
+
+Critical events: the pipeline calls the `Linker` inline for a critical tenant event's email, guarded so that nothing about links can delay or fail the send (`pipeline/tenant_links_test.go`, `server/action_links_test.go`). The token appears only in the email body: never in a log line, span, metric, job, error or `last_error`.

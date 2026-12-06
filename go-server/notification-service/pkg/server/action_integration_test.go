@@ -103,3 +103,53 @@ func TestActionLinkOnPostgreSQL(t *testing.T) {
 		t.Fatalf("the app received %v", app.bodies)
 	}
 }
+
+// TestActionLinksEndToEndClickOnPostgreSQL is the slice 40b acceptance on a real database: the
+// queued email carries links built from the stored row, the click redeems once and the signed
+// callback reaches the app. No stored delivery job holds a link, and the token an inline critical
+// email carries equals the one minted from the row the database stored (the time is stamped by
+// the service, not NOW()).
+func TestActionLinksEndToEndClickOnPostgreSQL(t *testing.T) {
+	conn, url := dbtest.OpenIsolatedURL(t)
+	e := newNotifyEnv(t, func(c *config.Config) { actionConfig(c); c.DatabaseURL = url })
+	e.setUpTaskify(t)
+	app := newFakeApp(t, 200)
+	if _, err := e.s.callbacks.Set(context.Background(), notifyTenant, app.srv.URL+"/hook"); err != nil {
+		t.Fatal(err)
+	}
+	runClickFlow(t, e, app, func() []string {
+		rows, err := conn.QueryContext(context.Background(), `SELECT message FROM delivery_jobs WHERE tenant_id = $1`, notifyTenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var m string
+			if err := rows.Scan(&m); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, m)
+		}
+		return out
+	})
+	var n int
+	if err := conn.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM delivery_jobs WHERE message LIKE '%/v1/actions/%'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d stored jobs hold a link (%v)", n, err)
+	}
+
+	crit := e.notify(t, clickBody("fire", func(m map[string]any) { payloadOf(m)["priority"] = "p1_critical" }), http.StatusAccepted)
+	if crit.AttentionClass != "critical" || crit.DecisionStatus != "sent" {
+		t.Fatalf("critical = %+v", crit)
+	}
+	msgs := e.mail.sent()
+	_, links := emailLinks(t, msgs[len(msgs)-1].data)
+	stored, ok, err := e.s.eventRepo.(actions.Events).GetForRecipient(context.Background(), notifyTenant, "u1", crit.ID)
+	if err != nil || !ok {
+		t.Fatalf("stored = %v %v", ok, err)
+	}
+	want, err := e.s.actions.Codec().Mint(notifyTenant, "u1", crit.ID, "complete", stored.CreatedAt)
+	if err != nil || linkPathOf(t, links[0]) != "/v1/actions/"+want {
+		t.Fatalf("the inline token differs from the one minted from the stored row (%v)", err)
+	}
+}
