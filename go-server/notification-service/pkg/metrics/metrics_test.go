@@ -55,3 +55,20 @@ func TestEmptyRegistryRenders(t *testing.T) {
 		t.Fatalf("unexpected output: %s", out)
 	}
 }
+
+func TestCallbackDeadCounter(t *testing.T) {
+	r := NewRegistry()
+	r.CallbackDead()
+	r.CallbackDead()
+	if r.CallbacksDead() != 2 {
+		t.Fatalf("CallbacksDead = %d", r.CallbacksDead())
+	}
+	if out := render(r); !strings.Contains(out, "callbacks_dead_total 2\n") || !strings.Contains(out, "# TYPE callbacks_dead_total counter") {
+		t.Fatalf("output:\n%s", out)
+	}
+	var nilRegistry *Registry
+	nilRegistry.CallbackDead() // a nil registry is a no-op, like the other counters
+	if nilRegistry.CallbacksDead() != 0 {
+		t.Fatal("a nil registry has no count")
+	}
+}

@@ -59,6 +59,14 @@ The API key is entered in the browser and kept per tab. Rotate it by changing `A
 ### Logs show `bind message has N result formats but query has M columns` or `prepared statement "" requires N`
 The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host and add `binary_parameters=yes` to `DATABASE_URL`, then redeploy.
 
+### Callbacks are not arriving (tenant apps, milestone 40b-2)
+- **Nothing is sent:** `ACTIONS_CALLBACK_SECRET` is unset (no sender is registered) or this process has `DISPATCHER_ENABLED=false` (the start-up log warns). Callbacks run only on the Go dispatcher.
+- **`PUT .../callback` answers 400 `host is not allowed`:** add the host to `ACTIONS_CALLBACK_ALLOWED_HOSTS` (exact or `*.suffix`; it is separate from `NOTIFY_ALLOWED_WEBHOOK_HOSTS`). A URL changed to a host that is no longer allowed dies as "no longer allowed".
+- **Attempts keep failing:** the log shows `delivery failed; will retry` with `channel=callback` and the status (for example `callback answered status 503`) or the network error; the URL is never logged. 408, 429, 5xx and network errors are retried for 12 attempts (about 5 hours); any other answer, including a redirect, kills the callback at once. `blocked address` means the host resolves to a private address.
+- **Dead callbacks:** `callbacks_dead_total` on `/metrics` and the log line `callback dead-lettered` (`tenant_id`, `callback_id`, `attempts`). The console does not list tenant jobs. Requeue one after fixing the cause:
+  `UPDATE delivery_jobs SET status = 'pending', attempts = 0, next_attempt_at = NOW(), last_error = '' WHERE channel = 'callback' AND status = 'dead' AND event_id = '<callback id>';`
+- **The app rejects the signature:** it must hash `<X-AgentPulse-Timestamp>.<raw body bytes>` with the shared secret (test vector in `pkg/callbacks/README.md`) and compare with `X-AgentPulse-Signature` in constant time; each retry has a new timestamp and signature but the same body.
+
 ### Webhooks return 401
 Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitHub webhook settings. Logs show `rejected webhook with invalid signature`.
 

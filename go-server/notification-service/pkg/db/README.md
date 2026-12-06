@@ -12,3 +12,5 @@ See also `dbtest` (`pkg/db/dbtest`): opens a migrated database for integration t
 **Tenancy rule:** `tenant_id = 'default'` is the console workspace. Every console query on a table with `tenant_id` filters on it; `tenant_isolation_integration_test.go` inserts tenant rows with plain SQL and checks that no store shows, claims or changes them. Add a new store method to that test.
 
 **40a-4b:** `events.title` and `events.body` (`TEXT NOT NULL DEFAULT ''`, owned by `pkg/event`) are the last two statements. `tenant_isolation_integration_test.go` also covers `delivery.Store.ClaimTenant`: it leases only tenant jobs, while `Claim` keeps its `tenant_id = 'default'` filter.
+
+**40b-2:** `tenant_callbacks (tenant_id PRIMARY KEY, url, updated_at)` (owned by `pkg/callbacks`) is the last statement; one callback URL per tenant. The signing secret is a setting, not a column. Callback jobs live in `delivery_jobs` under tenant ids, so the existing tenant filters keep them out of the console.

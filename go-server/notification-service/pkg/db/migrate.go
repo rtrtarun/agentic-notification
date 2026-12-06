@@ -340,6 +340,13 @@ func Migrate(ctx context.Context, db Execer) error {
 		// theirs in payload; the Java service does not name these columns.
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''`,
+		// One callback URL per tenant (milestone 40b-2), owned by pkg/callbacks. The signing
+		// secret is a deployment setting, never stored here.
+		`CREATE TABLE IF NOT EXISTS tenant_callbacks (
+			tenant_id  TEXT PRIMARY KEY,
+			url        TEXT NOT NULL,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

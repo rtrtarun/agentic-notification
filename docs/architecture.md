@@ -1051,6 +1051,7 @@ Auth: **key** means the API key or a signed-in session; **admin** means an admin
 |---|---|---|
 | `GET /health`, `GET /healthz` | none | Liveness and readiness (`/healthz` is the same answer, for app integrations that probe it) |
 | `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/contact` | API key only (`X-API-Key` or `Authorization: Bearer`; a session is refused) | Milestone 40a-1, Go only: how an app integration's person can be reached. PUT replaces the whole contact. Tenant `default` is refused on every `/v1/` route |
+| `PUT\|GET\|DELETE /v1/tenants/{tenantId}/callback` | API key only | Milestone 40b-2, Go only: where an app is called back (https, host on `ACTIONS_CALLBACK_ALLOWED_HOSTS`). `PUT` answers `{url, updatedAt}`; `GET` 404 `callback not set`; `DELETE` 204. Callbacks are signed and retried on the delivery queue (12 attempts, about 5 hours) |
 | `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Not evaluated by any endpoint until 40a-3 |
 | `GET /metrics` | key | Prometheus metrics |
 | `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event; 202 with the decision, 200 `duplicate` on redelivery |
