@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // payloadTaskID is the payload key the app's task id travels under; see LatestForTask.
@@ -111,4 +112,22 @@ func firstEvent(rows *sql.Rows) (Event, bool, error) {
 		return Event{}, false, err
 	}
 	return list[0], true, nil
+}
+
+// ListTenantSince returns the tenant's events stored at or after since, in no particular order. It
+// reads one tenant only: the default workspace and other tenants never appear. The tenant
+// feedback analytics (pkg/insights) is its only caller.
+func (r *InMemoryRepository) ListTenantSince(ctx context.Context, tenantID string, since time.Time) ([]Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Event
+	for _, e := range r.events {
+		if !e.IsDefaultTenant() && e.TenantID == tenantID && !e.CreatedAt.Before(since) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }

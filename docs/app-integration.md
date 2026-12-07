@@ -285,6 +285,41 @@ curl -s -X POST "$BASE/v1/feedback" -H "$AUTH" -H "$JSON" -d '{
 
 One of `notificationId` or `taskId` is required. Answers: `202`, `400` (names the field), `401`, `404`, `405`.
 
+### Feedback analytics
+
+`GET /v1/analytics/feedback?tenantId=acme&since=2026-11-01T00:00:00Z` answers how your notifications performed: for one tenant, by event type and label, how many were delivered and how many drew each signal. It only reads; it changes no notification and no decision, and a critical notification is counted like any other.
+
+```bash
+curl -s "$BASE/v1/analytics/feedback?tenantId=acme&since=2026-11-01T00:00:00Z" -H "$AUTH"
+# 200 {"tenantId":"acme","since":"2026-11-01T00:00:00Z","groups":[
+#   {"eventType":"task.assigned","label":"backend","delivered":12,"acted":5,"dismissed":2,"muted":0,"snoozed":1,"users":4}],
+#   "truncated":false}
+```
+
+| Query parameter | Rule |
+|---|---|
+| `tenantId` | Required; never `default` in any letter case |
+| `since` | Optional RFC 3339 time, default 30 days ago. Not in the future and at most 366 days back |
+
+Definitions (the same on every deployment, memory or PostgreSQL):
+
+- **Population:** your notifications stored at or after `since`. The time is the notification's, not the feedback's: a signal that arrives later still counts for its notification, and a signal about a notification older than `since` does not count.
+- **Rows:** one per event type and per string in `payload.labels`. A notification with two labels counts in both rows; a repeated label in one notification counts once. With no `labels`, an empty list, a value that is not a list (a string, a number, an object) or no string items, it counts once under `"label": null`. Non-string items in the list are ignored.
+- **`delivered`:** notifications whose decision is `sent` or `queued`. Held for a digest, muted, delayed and merged notifications do not count as delivered (tenant digests do not exist yet, so a held item is not delivered for now).
+- **`acted`, `dismissed`, `muted`, `snoozed`:** notifications in the row with at least one such signal, so repeats, and several people signalling the same notification, count once. `opened` is not one of the counts. Feedback that is not tied to a notification (a `taskId` with no match) is not counted.
+- **`users`:** distinct recipients of the notifications in the row.
+- Rows are sorted by `eventType`, then `label` (`null` first, then bytewise: `Zeta` before `alpha`), at most 1000; beyond that `truncated` is `true`. `groups` is `[]` when there is nothing.
+
+| Status | When |
+|---|---|
+| 200 | The report |
+| 400 | `tenantId` missing, invalid or `default`; `since` malformed (not RFC 3339), in the future or more than 366 days back. The message names the field and never repeats the value |
+| 401 | No key, wrong key, or a signed-in session |
+| 405 | Not `GET` (with `Allow: GET`) |
+| 500 | The query failed |
+
+Another tenant's and the console's notifications are never counted. The tenant and person ids are not logged, and the metric label and span name are the collection `/v1/analytics`.
+
 ## 9. Callbacks
 
 You can register one HTTPS URL per tenant that the service calls back (called when a person clicks an [action link](#action-links-in-email)).
@@ -367,7 +402,6 @@ These are planned in milestone 40 ([milestones/milestone-40.md](milestones/miles
 
 | Phase | What |
 |---|---|
-| 40c-1 | `GET /v1/analytics/feedback`: how your notifications performed |
 | 40c-2 | Learning suggestions you submit, an admin approves |
 | 40d-1 | In-app feed API with held items and action links |
 | 40d-2 | Slack direct messages from one bot token |
