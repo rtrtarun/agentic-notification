@@ -106,6 +106,8 @@ type Server struct {
 	feedbackStore feedback.Store
 	// tenantFeedback records app integration people's signals (POST /v1/feedback); it only stores them.
 	tenantFeedback *feedback.TenantService
+	// tenantAnalytics serves GET /v1/analytics/feedback; it only reads.
+	tenantAnalytics *insights.TenantFeedback
 	// tenantLearning serves /v1/learning/suggestions: app-submitted score suggestions.
 	tenantLearning  *learning.AppSuggestions
 	learning        *learning.Service

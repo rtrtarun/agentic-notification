@@ -147,3 +147,34 @@ var (
 	_ Repository = (*PostgresRepository)(nil)
 	_ Purger     = (*PostgresRepository)(nil)
 )
+
+func TestInMemoryListTenantSince(t *testing.T) {
+	ctx := context.Background()
+	r := NewInMemoryRepository()
+	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	mk := func(id, tenantID string, created time.Time) Event {
+		return Event{ID: id, Source: "taskify", EventType: "t", TenantID: tenantID, RecipientID: "u", CreatedAt: created, Payload: map[string]any{}}
+	}
+	for _, e := range []Event{
+		mk("a-old", "acme", at.Add(-time.Second)), mk("a-at", "acme", at), mk("a-new", "acme", at.Add(time.Hour)),
+		mk("g-1", "globex", at), mk("console", "", at),
+	} {
+		if err := r.Save(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := r.ListTenantSince(ctx, "acme", at)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("acme = %+v, %v", got, err)
+	}
+	for _, tenantID := range []string{"default", ""} {
+		if got, _ := r.ListTenantSince(ctx, tenantID, at.Add(-time.Hour)); len(got) != 0 {
+			t.Fatalf("tenant %q listed the console: %+v", tenantID, got)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := r.ListTenantSince(cancelled, "acme", at); err == nil {
+		t.Fatal("cancelled context did not fail")
+	}
+}
