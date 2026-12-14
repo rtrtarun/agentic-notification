@@ -35,7 +35,7 @@ func tenantSetup(p Provider, dir Recipients) (*Dispatcher, *Outbox, *MemoryStore
 	}
 	clk := &clock{t: t0}
 	out := NewOutbox(store, targets, map[string][]string{"standard": {ChannelSlack}})
-	out.now = clk.now
+	out.WithClock(clk.now)
 	d := NewDispatcher(store, targets, map[string]Provider{ChannelEmail: p, ChannelSlack: p, ChannelSMS: p}, nil).
 		WithClock(clk.now).WithRetryPolicy(3, time.Minute)
 	if dir != nil {
