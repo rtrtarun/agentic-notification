@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. This project is built in small, reviewable steps, and a few rules keep it safe to change. They come from [docs/rules/coding-standards.md](docs/rules/coding-standards.md) and [AGENTS.md](AGENTS.md); read those for the full text.
+Thank you for helping. This project is built in small, reviewable steps, and a few rules keep it safe to change. They come from [docs/rules/coding-standards.md](docs/rules/coding-standards.md) and [AGENTS.md](agents.md); read those for the full text.
 
 ## The one rule that matters most
 

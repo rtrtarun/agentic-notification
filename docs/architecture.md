@@ -23,8 +23,8 @@
 13. [Forward Roadmap](#13-forward-roadmap)
 14. [Architecture Delta Summary](#14-architecture-delta-summary)
 15. [ER Diagram](#15--er-diagram-entity-relationship)
-16. [UML: Key Class Relationships](#16--uml--key-class-relationships)
-17. [Pipeline Lifecycle: State Machine](#17--pipeline-lifecycle--state-machine)
+16. [UML: Key Class Relationships](#16--uml-key-class-relationships)
+17. [Pipeline Lifecycle: State Machine](#17--pipeline-lifecycle-state-machine)
 18. [Design Patterns Used](#18--design-patterns-used)
 19. [Key API Endpoints](#19--key-api-endpoints)
 20. [Cross-Cutting Concerns](#20-cross-cutting-concerns)
@@ -102,7 +102,7 @@ Current documents are indexed in [README.md](README.md). Superseded notes (the o
 
 | Document | What it is | Reliability today |
 |---|---|---|
-| [`AGENTS.md`](../AGENTS.md) | Project charter: layers, rules, tech stack, the 10-milestone plan | Authoritative for intent. Milestone *numbers* no longer match the implemented milestones (see section 3) |
+| [`AGENTS.md`](../agents.md) | Project charter: layers, rules, tech stack, the 10-milestone plan | Authoritative for intent. Milestone *numbers* no longer match the implemented milestones (see section 3) |
 | [`implementation-sync.md`](implementation-sync.md) | What is built, proven, open and decided | Current; the status source of truth |
 | [`roadmap.md`](roadmap.md) | What is not built yet | Current |
 | [`java-service.md`](java-service.md) | The Java service: scope, layout, configuration, tests | Current |
@@ -744,7 +744,7 @@ Newest first. `limit` is 1 to 500 (default 100). The raw `payload` is deliberate
 Security: `API_KEY`, `ALLOW_UNAUTHENTICATED_API`, `GITHUB_WEBHOOK_SECRET`, `ALLOW_UNSIGNED_WEBHOOKS`, `CORS_ALLOWED_ORIGINS`, `NOTIFY_ALLOWED_WEBHOOK_HOSTS`, `NOTIFY_ALLOWED_EMAIL_DOMAINS`, `MAX_BODY_BYTES`, `REQUEST_TIMEOUT`. Delivery: `DISPATCHER_ENABLED` (default true; set false on one of two services sharing a database).
 Storage: `DATABASE_URL`, `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `EVENT_RETENTION`, `REDIS_URL`, `DEDUP_WINDOW`, `RULES_PATH`.
 Delivery and logs: `DEFAULT_NOTIFY_EMAIL`, `SMTP_*`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `LOG_LEVEL`, `PORT`.
-Defaults fail closed. Full table: [service README](../go-server/notification-service/README.md).
+Defaults fail closed. Full table: [configuration reference](configuration.md).
 
 ---
 
@@ -1071,45 +1071,7 @@ Invariants enforced by tests: critical events are never `merged`; a failed deliv
 
 ## 19. 🔌 Key API Endpoints
 
-Auth: **key** means the API key or a signed-in session; **admin** means an admin session or the API key; the webhook uses an HMAC. The details of each route are in its milestone document.
-
-| Method and path | Auth | Purpose |
-|---|---|---|
-| `GET /health`, `GET /healthz` | none | Liveness and readiness (`/healthz` is the same answer, for app integrations that probe it) |
-| `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/contact` | API key only (`X-API-Key` or `Authorization: Bearer`; a session is refused) | Milestone 40a-1, Go only: how an app integration's person can be reached. PUT replaces the whole contact. Tenant `default` is refused on every `/v1/` route |
-| `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Evaluated by `POST /v1/notify` (40a-4c) |
-| `POST /v1/notify` | API key only | Milestone 40a-4c, Go only: one notification for one person of an app tenant, through the attention pipeline (section 10.7). 202 `{id, duplicate:false, attentionClass, decisionStatus}`, 200 `duplicate:true` with the stored values, 400 names the field, 503 + `Retry-After: 5` for every other failure. Route label `/v1/notify` |
-| `PUT\|GET\|DELETE /v1/tenants/{tenantId}/callback` | API key only | Milestone 40b-2, Go only: where an app is called back (https, host on `ACTIONS_CALLBACK_ALLOWED_HOSTS`). `PUT` answers `{url, updatedAt}`; `GET` 404 `callback not set`; `DELETE` 204. Callbacks are signed and retried on the delivery queue (12 attempts, about 5 hours) |
-| `PUT|GET|DELETE /v1/tenants/{tenantId}/users/{userId}/preferences` | API key only | Milestone 40a-4a, Go only: one person's quiet hours and muted event types for an app tenant. PUT replaces the whole object (nothing set deletes it); GET 404 when none; DELETE 204. `/v1/notify` applies them to non-critical events only |
-| `GET\|POST /v1/actions/{token}` | **none** (the signed token is the authority) | Milestone 40b-3, Go only: the click flow of an action link. `GET` shows a confirmation page and changes nothing (200, 404, 410); `POST` with the page's csrf value acts once: one signed callback and one feedback signal in one transaction with the single-use mark (200 done or already done, 400, 403, 404, 410, 413, 503 callbacks not ready, 500). Answers are HTML. Route label, log path and span name are the template `/v1/actions/{token}`: the token is a secret in a URL path. Exempt from the API key and service-only checks, with no CORS. Milestone 40b-4 puts the links in the email: a queued tenant email gets its `Actions` block at send time (`delivery.MessageDecorator`, so no stored job holds a token), a critical tenant event's inline email gets it from `pipeline.Tenants.Links`, a pure call that cannot delay or fail the send; `POST /v1/notify` refuses unknown action keys, missing ids and bad `view` or label text with 400 |
-| `POST /v1/feedback` | API key only | Milestone 40b-1, Go only: one person's signal (`opened`, `acted`, `dismissed`, `snoozed` with `snoozeDuration`, `muted`) about a notification or task. 202 `{"status":"recorded"}`; 404 for another tenant's or person's notification; optional `idempotencyKey`. Stored in `feedback` with the tenant; never changes routing and never reaches the console or learning |
-| `GET /v1/analytics/feedback` | API key only | Milestone 40c-1, Go only: read-only report for one tenant (`?tenantId=` required and never `default`, `?since=` RFC 3339, default 30 days ago, at most 366 days back): per event type and `payload.labels` string (or `null`), distinct notifications `delivered` (decision `sent` or `queued`), `acted`, `dismissed`, `muted`, `snoozed` (each at most once per notification, attributed feedback only) and distinct `users`. At most 1000 rows, then `truncated`. 400 for a bad tenant or `since`, 405 with `Allow: GET`. One SQL statement on PostgreSQL (`pkg/insights`), a loop in memory. Route label `/v1/analytics`; tenant ids are never in logs, metrics or spans. Never reaches the console analytics or the pipeline |
-| `GET /metrics` | key | Prometheus metrics |
-| `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event; 202 with the decision, 200 `duplicate` on redelivery |
-| `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata); same pipeline as a webhook |
-| `GET /events`, `GET /api/events` | key | Recent events, newest first; `?limit=`, `?cursor=`, `?traceId=` (`/api/events`) |
-| `POST /notify` | key | Send a validated notification |
-| `POST /feedback` | key | Record opened, dismissed, undo, always, never or reply |
-| `GET /api/notifications` and `/api/notifications/{id}` and actions | key | The inbox: filters, sort, `?cursor=` or `page`, state changes, bulk actions |
-| `GET /api/analytics`, `GET /api/activity` | key | Overview, analytics and activity data |
-| `/api/rules` (list, create, update, delete, `reorder`, `test`), `GET /api/policies` | key to read, admin to change | Rules, with payload predicates and per-rule channels; dry runs accept a sample payload |
-| `GET /api/channels`, `POST /api/channels/{id}/test`, `GET /api/integrations` | key, admin to test | Channel and integration status; rate-limited test sends |
-| `GET /api/deliveries`, `POST /api/deliveries/{id}/retry` | key, admin to retry | The delivery queue and dead letters |
-| `GET`/`PUT /api/preferences` | key to read, admin to change | Workspace quiet hours and mutes |
-| `GET`/`PUT /api/me/preferences` | signed-in person | Personal preferences with workspace fallback |
-| `GET`/`POST`/`DELETE /api/overrides` | key | Always and never notify choices |
-| `GET /api/digests`, `GET /api/digests/{id}`, `POST /api/digests/generate` | key; admin to generate | Workspace digests; `?scope=me` for the signed-in person's own (any person may make theirs) |
-| `GET /api/explain/{eventId}` | key | Plain-language reason for a decision, labelled heuristic or model |
-| `GET /api/attention/status` | admin | Which engine is active, breaker state, fallbacks |
-| `GET /api/learning/suggestions`, `POST .../{id}/apply`, `POST .../{id}/dismiss` | key to read, admin to resolve | Suggestions from feedback |
-| `GET /api/learning/adjustments?status=`, `POST .../{id}/approve`, `.../reject`, `.../retire` | key to read, admin to decide | Learned score adjustments (milestone 38b) |
-| `GET /api/learning/runs`, `POST /api/learning/runs` (`?wait=true` waits) | key to read, admin to start | Learning runs (milestone 38b) |
-| `GET /api/traces`, `GET /api/traces/{id}` | key | Agent runs and their ordered steps with decisions |
-| `POST /api/mcp` | key | Model Context Protocol over HTTP (one JSON-RPC message per request) |
-| `GET /api/stream` | key | Server-sent events for live updates |
-| `/api/auth/*`, `/api/users`, `GET /api/audit` | public sign-in routes; admin for users and audit | Accounts, sessions, single sign-on (Go), audit trail; milestone 36 adds public `POST /api/auth/signup` (a pending account, off unless `AUTH_SIGNUP=approval`), `status` in the auth status answer and on users, a `403` with `code` `pending` or `rejected` at sign-in, and `PATCH /api/users/{id}` with `status` to approve or reject. `GET /health` returns `version`. The Java service has the same routes except single sign-on |
-
-Every response carries `X-Request-ID` and `traceparent`.
+The full list of routes, grouped by who calls them, is the **[API reference](api-reference.md)**. It moved there from this section so there is one list to keep current.
 
 **Middleware order**, outermost first: request ID, tracing, CORS, logging and metrics, auth (protected routes) or signature (webhook), request timeout, handler. Logging wraps auth so rejected requests are counted; unknown paths share one metric label so a scan cannot create unbounded series.
 

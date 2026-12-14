@@ -1,0 +1,149 @@
+# Configuration reference
+
+The Go service reads **environment variables** only. There is no `.env` loader, so export them or pass them inline; Docker Compose sets the local ones for you. Every variable is optional unless it says otherwise. Where a setting is unsafe, the service fails closed: with no `API_KEY` every protected route answers `503`.
+
+This page is the full list for the Go service. Production values are in the [deployment guide](deployment.md#production-reference); the Java service reads a subset, listed in [java-service.md](java-service.md).
+
+!!! tip "The ones you need first"
+    `API_KEY`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (the console's origin), `GITHUB_WEBHOOK_SECRET` if GitHub sends you webhooks, and `AUTH_BOOTSTRAP_EMAIL` with `AUTH_BOOTSTRAP_PASSWORD` to create the first admin. Everything else has a working default.
+
+## Security
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `API_KEY` | none | Required `X-API-Key` for `/notify`, `/feedback`, `/metrics` and the `/v1/` API (compared in constant time). Without it protected routes answer `503` |
+| `ALLOW_UNAUTHENTICATED_API` | `false` | `true` serves protected routes with no key when `API_KEY` is unset. Local development only |
+| `GITHUB_WEBHOOK_SECRET` | none | Verifies `X-Hub-Signature-256` on `POST /webhooks/github`. Without it the endpoint returns `503` |
+| `ALLOW_UNSIGNED_WEBHOOKS` | `false` | Accept unsigned webhooks when no secret is set. Local development only |
+| `CORS_ALLOWED_ORIGINS` | empty (CORS closed) | Comma-separated browser origins allowed to call the API. The console needs its own origin here, for example `http://localhost:3000` (origin only: no path, no trailing slash) |
+| `NOTIFY_ALLOWED_WEBHOOK_HOSTS` | Slack and Teams hosts | Hosts a caller may name in `slackWebhookUrls` / `teamsWebhookUrls` (`*.example.com` allowed). URLs must be `https`. Empty rejects all caller-supplied webhooks |
+| `NOTIFY_ALLOWED_EMAIL_DOMAINS` | empty (any valid address) | Restrict `emailRecipients` to these domains |
+| `MAX_BODY_BYTES` | `1048576` | Request body limit on every route (`413` when exceeded) |
+| `REQUEST_TIMEOUT` | `25s` | Per-request deadline covering queries and delivery |
+| `OVERRIDES_ADMIN_ONLY` | `false` | Limits creating always and never notify overrides to admins |
+
+## Storage and scaling
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | none (in memory) | PostgreSQL connection string. Migrations run at start under an advisory lock. Without it everything is lost on restart |
+| `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size |
+| `DB_CONN_MAX_LIFETIME` | `30m` | Recycle connections after this long |
+| `EVENT_RETENTION` | `2160h` (90 days) | Events older than this are deleted hourly. `0` disables retention. Keep it at 7 days or more when action links are on |
+| `REDIS_URL` | none (in process) | Shares the dedup window and the attention budget across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
+| `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate |
+| `RULES_PATH` | built-in rules | YAML policy rules (attention classes are validated) |
+| `DISPATCHER_ENABLED` | `true` | Runs the delivery queue worker. Set `false` on one of two services sharing a database. Tenant email that is not critical needs it on at least one Go replica |
+
+## Delivery
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DEFAULT_NOTIFY_EMAIL` | none | The workspace's email recipients, a comma list. Never used for an app tenant's people |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` | none | Email over SMTP |
+| `SMTP_REQUIRE_STARTTLS` | `false` | `true` refuses to send mail over a plaintext connection |
+| `NOVU_API_KEY` | none | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email |
+| `NOVU_API_URL` | `https://api.novu.co` | Novu address |
+| `NOVU_WORKFLOW_ID` | `attention-orchestration` | Novu workflow to trigger |
+| `SLACK_WEBHOOK_URL` | none | Slack incoming webhook |
+| `TEAMS_WEBHOOK_URL` | none | Microsoft Teams incoming webhook |
+| `NOTIFY_STANDARD_CHANNELS` | empty | Channels standard events go to, a comma list of `email`, `slack`, `teams`, `sms`. Empty means the class is only recorded |
+| `NOTIFY_BACKGROUND_CHANNELS` | empty | The same for background events |
+| `NOTIFY_DIGEST_CHANNELS` | empty | Channels a digest is delivered to. Empty means stored only |
+
+### SMS
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SMS_GATEWAY` | none | `mock`, `http` or `sns` |
+| `SMS_RECIPIENTS` | none | Numbers in E.164 form |
+| `SMS_DAILY_LIMIT` | `50` | Messages a day; `0` means no cap |
+| `SMS_HTTP_URL`, `SMS_HTTP_HEADERS`, `SMS_HTTP_BODY` | none | The `http` gateway: address, headers as `Name=value,...`, and a body template with `{{to}}` and `{{text}}` |
+| `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | none | The `sns` gateway |
+
+## Attention intelligence
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ATTENTION_CLASSIFY` | `true` | Classify standard and background events (critical events never reach this layer) |
+| `ATTENTION_DIGEST_EVERY` | `0` | How often digests are made, for example `24h`. `0` means on request only |
+| `ATTENTION_PROVIDER` | `heuristic` | `heuristic`, `ollama` or `claude`. A model that fails falls back to the heuristic; see `GET /api/attention/status`. Tenant (`/v1/`) events always use the heuristic |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | none | When the provider is `ollama` |
+| `ANTHROPIC_API_KEY` | none | Required when the provider is `claude` |
+| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name |
+| `ATTENTION_TIMEOUT` | `5s` | Deadline for one model call |
+| `ATTENTION_MAX_CALLS_PER_MIN` | `60` | Rate cap on model calls |
+| `ATTENTION_BUDGET_PER_HOUR` | `10` | Standard interruptions per rolling hour; `0` turns the budget off. Events over it are held for the digest, never dropped |
+| `ATTENTION_ASYNC` | `false` | Move the attention step to a background worker, off the ingest path |
+| `ATTENTION_WORKER_INTERVAL` | `2s` | How often that worker polls |
+
+### Learning
+
+Nothing learning proposes changes a score until an admin approves it, and it never touches critical or locked rules.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LEARNING_MIN_SIGNALS` | `5` | Feedback signals a suggestion needs |
+| `LEARNING_LOOKBACK` | `720h` | How far back feedback is read |
+| `LEARNING_MIN_PEOPLE` | `2` | Distinct people a score proposal needs |
+| `LEARNING_MAX_ADJUSTMENT` | `20` | Largest proposed change, in points (at most `50` either way) |
+| `LEARNING_HALF_LIFE` | `336h` | How fast old feedback counts less |
+| `LEARNING_TRAIN_EVERY` | `0` | How often a learning run starts by itself. `0` means only when an admin starts one with `POST /api/learning/runs`. With two services on one database, set `0` on one |
+
+## Accounts and sign-in
+
+The API key keeps working alongside accounts.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | none | Creates the first admin, together, only when no account exists |
+| `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. A sign-up gets no session or data until an admin approves it |
+| `AUTH_SESSION_TTL` | `12h` | Session length |
+| `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false` |
+| `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Use `none` when the console and the service are on different sites (it forces `Secure`) |
+| `AUTH_SECRET` | random at each start | Signs single sign-on state. Set it when single sign-on is on, or a sign-in in progress fails across a restart or between replicas |
+| `PUBLIC_URL` | none | The service's own address, for single sign-on redirects |
+| `CONSOLE_URL` | none | Where single sign-on returns the person to |
+| `ENTRA_TENANT_ID` or `OIDC_ISSUER` | none | Single sign-on with Microsoft Entra ID or any OpenID Connect provider |
+| `OIDC_NAME`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_DOMAINS` | none | The provider's label, client, secret and the email domains allowed in |
+
+## App integrations (`/v1/`, Go only)
+
+These are for the [tenant API](app-integration.md). Each secret is at least 32 bytes and is never logged.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ACTIONS_CALLBACK_ALLOWED_HOSTS` | empty (refuses every URL) | Hosts an app's callback URL may use, exact or `*.suffix`. Separate from `NOTIFY_ALLOWED_WEBHOOK_HOSTS` |
+| `ACTIONS_CALLBACK_SECRET` | none | Shared with the app; signs callbacks (`X-AgentPulse-Signature`). Unset means no callback is sent. Needs the Go dispatcher on |
+| `ACTIONS_CALLBACK_ALLOW_INSECURE` | `false` | Tests only. Allows http and turns off the private-address block, so a callback could reach internal hosts. Leave unset |
+| `ACTIONS_PUBLIC_BASE_URL` | none | Where action links point, for example `https://attention.example.com`. Unset means emails carry no action links |
+| `ACTIONS_SIGNING_SECRET` | none | Required with `ACTIONS_PUBLIC_BASE_URL` and different from `ACTIONS_CALLBACK_SECRET`. Signs link tokens. **Rotating it voids every open link** |
+
+## Observability and process
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8080` | Listen port |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stdout |
+| `APP_VERSION` | `dev` | Release returned by `/health`. The image build sets it from `VERSION` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | none (no export) | Collector base URL; spans go to `/v1/traces` as OTLP/HTTP JSON |
+| `OTEL_EXPORTER_OTLP_HEADERS` | none | `name=value,...`, URL-encoded. A secret: never logged |
+| `OTEL_SERVICE_NAME` | `notification-service` | Service name on spans |
+| `OTEL_EXPORT_BATCH` | `100` | Spans per export request (at most `1000`) |
+| `OTEL_EXPORT_BUFFER` | `2048` | Spans waiting; when full, new spans are dropped, never waited for |
+
+## MCP server (`cmd/mcp-server`)
+
+The stdio MCP server is a separate binary that calls the service over HTTP.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AGENTPULSE_URL` | none | The service address, Go or Java |
+| `AGENTPULSE_API_KEY` | none | The service's API key |
+
+## Tests only
+
+| Variable | Purpose |
+|---|---|
+| `TEST_DATABASE_URL` | PostgreSQL for `go test -tags integration`; integration tests skip without it |
+| `TEST_REDIS_URL` | Redis for the integration tests that need it |

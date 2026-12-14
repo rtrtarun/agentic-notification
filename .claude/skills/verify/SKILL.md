@@ -1,6 +1,6 @@
 ---
 name: verify
-description: The exact local commands that mirror CI for this repo (Go format, vet, lint, race tests, coverage gate, govulncheck; Vitest and the web build; Java Maven in Docker; Python SDK tests). Use before committing, before opening a PR, or when asked to check that everything passes.
+description: The exact local commands that mirror CI for this repo (Go format, vet, lint, race tests, coverage gate, govulncheck; Vitest and the web build; Java Maven in Docker; Python SDK tests; the strict docs site build). Use before committing, before opening a PR, or when asked to check that everything passes.
 ---
 
 # Verify like CI
@@ -49,7 +49,16 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v m2cache:/root/.m2 \
 cd sdk/python && python -m unittest -v
 ```
 
+## Documentation site (`mkdocs.yml`, `docs/`)
+
+Run whenever `docs/` or `mkdocs.yml` changes. Strict mode fails on any broken link or anchor, a page missing from the `nav`, or a warning.
+
+```bash
+pip install -r docs/requirements.txt          # once; a virtual environment keeps it apart
+NO_MKDOCS_2_WARNING=1 mkdocs build --strict   # from the repository root; output in site/ (git-ignored)
+```
+
 ## Before committing
 
-- `git status` shows no build output (`dist/`, `*.tsbuildinfo`, `coverage.out`, binaries).
+- `git status` shows no build output (`dist/`, `site/`, `*.tsbuildinfo`, `coverage.out`, binaries).
 - `docs/CHANGELOG.md` has an entry for the change.

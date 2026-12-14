@@ -18,13 +18,14 @@ What is running, where, and how to check it. No secrets here: values live in the
 
 | Part | Where | Address | Notes |
 |---|---|---|---|
-| Console | GitHub Pages, from [pages.yml](../.github/workflows/pages.yml) | https://rtrtarun.github.io/agentic-notification/ | Built with the repository variable `BACKEND_URL` set to the service below, so it is not in demo mode; **Try the demo** still works from the welcome screen |
+| Documentation site | GitHub Pages, from [pages.yml](../.github/workflows/pages.yml) (MkDocs, `mkdocs.yml`) | https://rtrtarun.github.io/agentic-notification/ | Built from `docs/` on every push to `master` that touches `docs/**` or `mkdocs.yml` |
+| Console | GitHub Pages, from the same [pages.yml](../.github/workflows/pages.yml) | https://rtrtarun.github.io/agentic-notification/console/ (it was at the site root before the documentation site moved there; old `#/` console links are forwarded) | Built with the repository variable `BACKEND_URL` set to the service below, so it is not in demo mode; **Try the demo** still works from the welcome screen |
 | Go service | Render web service, image `ghcr.io/rtrtarun/agentic-notification/notification-service` (set to `:latest` on 2026-11-07) | https://agentpulse-rpyb.onrender.com | Environment variables set: `PORT`, `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS`, `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`; Slack is configured only in the local `env.txt`, not yet on Render |
 | Database | Neon PostgreSQL (AWS `us-east-2`), **direct** host (no `-pooler`) with `binary_parameters=yes` | project in the Neon dashboard | The pooler broke prepared statements; see the Neon note below |
 | Image registry | GitHub Container Registry (public packages) | `ghcr.io/rtrtarun/agentic-notification/` | Two images, see "Releases and images" |
 | Java service | **Not deployed anywhere** | none | Images are published from milestone 36; no host runs one |
 | Releases | GitHub Releases, created by `publish-image.yml` | https://github.com/rtrtarun/agentic-notification/releases | One per version (`v0.36.0` once milestone 36 is merged); none exist yet |
-| CI | GitHub Actions | the repository's Actions tab | `ci.yml` (all four jobs), `pages.yml`, `publish-image.yml` (versioned images, then the GitHub Release) |
+| CI | GitHub Actions | the repository's Actions tab | `ci.yml` (all five jobs, `docs` included), `pages.yml`, `publish-image.yml` (versioned images, then the GitHub Release) |
 
 **What the live service is running.** `GET https://agentpulse-rpyb.onrender.com/health` returns the release in `version` once it runs `0.36.0` or later. Before that it returns no `version` field, which means a release older than milestone 36 (the one deployed on 2026-11-07 predates it). Webhooks are not connected to a repository yet.
 
@@ -88,7 +89,7 @@ Every release publishes **two images** to GitHub Container Registry, built by [p
 
 GitHub can host the **console** (GitHub Pages) and store the **service image** (GitHub Container Registry). It cannot run the Go service, which needs a server and PostgreSQL. So a fully live system is two steps: Pages for the console, then any container host for the service.
 
-### Step 1: publish the console (live in minutes, no other account)
+### Step 1: publish the docs and the console (live in minutes, no other account)
 
 Workflow: [.github/workflows/pages.yml](../.github/workflows/pages.yml).
 
@@ -97,11 +98,11 @@ Workflow: [.github/workflows/pages.yml](../.github/workflows/pages.yml).
    git push origin feature-impl
    # then open a pull request into master on GitHub and merge it
    ```
-   The workflow runs on pushes to `main` or `master` that touch `apps/web/**`, or by hand from the Actions tab (Run workflow).
+   The workflow runs on pushes to `main` or `master` that touch `apps/web/**`, `docs/**` or `mkdocs.yml`, or by hand from the Actions tab (Run workflow).
 2. In the repository open **Settings, then Pages**, and set **Source** to **GitHub Actions**.
-3. Open the **Actions** tab, wait for "Deploy console to GitHub Pages", and open the address it prints: `https://<user>.github.io/<repository>/`.
+3. Open the **Actions** tab, wait for "Deploy docs and console to GitHub Pages", and open the address it prints: `https://<user>.github.io/<repository>/` is the documentation, and `https://<user>.github.io/<repository>/console/` is the console.
 
-With nothing else configured the site opens in **demo mode** (sample data, nothing sent or saved), so it is live and explorable at once. The workflow runs the unit tests and builds with `VITE_BASE=/<repository>/` (a project site lives under a sub-path). Nothing is stored on a server; settings stay in the visitor's browser.
+With nothing else configured the console opens in **demo mode** (sample data, nothing sent or saved), so it is live and explorable at once. The workflow runs the console's unit tests, builds it with `VITE_BASE=/<repository>/console/` (a project site lives under a sub-path), builds the documentation with `mkdocs build --strict` and publishes both as one site. Nothing is stored on a server; settings stay in the visitor's browser.
 
 The Pages environment may only deploy from the default branch. If a run from another branch is refused, merge to `main` or change the rule under Settings, then Environments, then github-pages.
 
@@ -130,14 +131,14 @@ Check it with `https://<service>/health` (expect 200). It must be served over **
 ### Step 4: connect the live console to the live service
 
 1. In the repository open **Settings, then Secrets and variables, then Actions, then Variables**, and add a variable `BACKEND_URL` with the service address, for example `https://notifications.example.com`.
-2. Re-run "Deploy console to GitHub Pages". The console is now built without demo mode and with that address pre-filled; visitors choose **Connect your service** and enter the API key. (Remove the variable to go back to demo mode.)
+2. Re-run "Deploy docs and console to GitHub Pages". The console is now built without demo mode and with that address pre-filled; visitors choose **Connect your service** and enter the API key. (Remove the variable to go back to demo mode.)
 3. In your GitHub repository's webhook settings, set the payload URL to `https://<service>/webhooks/github`, content type `application/json`, and the same secret as `GITHUB_WEBHOOK_SECRET`.
 
 Build the console locally the way the workflow does:
 
 ```bash
 cd apps/web
-VITE_BASE=/agentic-notification/ VITE_DEFAULT_DEMO=true npm run build
+VITE_BASE=/agentic-notification/console/ VITE_DEFAULT_DEMO=true npm run build   # Git Bash: prefix MSYS_NO_PATHCONV=1
 npx vite preview     # serves dist/
 ```
 
@@ -179,7 +180,7 @@ On a server: build the service image from `go-server/notification-service/Docker
 
 ## Production reference
 
-Everything in the earlier steps, as one checklist for going live at `https://rtrtarun.github.io/agentic-notification/` (console) and your own HTTPS service address (API). Variables marked **planned** belong to a milestone that is not built yet; setting them today does nothing.
+Everything in the earlier steps, as one checklist for going live at `https://rtrtarun.github.io/agentic-notification/console/` (console) and your own HTTPS service address (API). Variables marked **planned** belong to a milestone that is not built yet; setting them today does nothing.
 
 ### Order of work
 1. Settings, then Pages, source **GitHub Actions**; merge to `main`. The console is live in demo mode.
@@ -296,7 +297,7 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 
    Leave `ALLOW_UNAUTHENTICATED_API` and `ALLOW_UNSIGNED_WEBHOOKS` unset.
 4. **Check:** `/health` returns 200; `/events` without a key returns 401 and with `X-API-Key` returns 200; `/api/attention/status` shows the provider.
-5. **Console:** add the repository variable `BACKEND_URL` (the Render address) and re-run "Deploy console to GitHub Pages"; choose Connect your service and enter the key, or sign in with the bootstrap account.
+5. **Console:** add the repository variable `BACKEND_URL` (the Render address) and re-run "Deploy docs and console to GitHub Pages"; choose Connect your service and enter the key, or sign in with the bootstrap account.
 6. **Webhook:** in the monitored repository add `https://<service>/webhooks/github`, `application/json`, the same secret. The ping shows 202; Redeliver answers 200 `duplicate`.
 
 **Neon note (found deploying 2026-11-07).** With a `-pooler` host the service logged `bind message has 15 result formats but query has 18 columns` (the delivery dispatcher) and `bind message supplies 1 parameters, but prepared statement "" requires 3` (the retention purge) every few seconds. Neon's pooler is PgBouncer in transaction mode: the Go driver's two-step queries from two background workers (the dispatcher's 15-column job query and the attention worker's 18-column event query) landed on one backend connection and clashed. The fix that worked: the direct host and `binary_parameters=yes` on `DATABASE_URL`; after the redeploy the start-up log was clean. Not tested: the direct host alone, or `binary_parameters=yes` alone. The service also takes a lock while migrating, which a pooler can break.
