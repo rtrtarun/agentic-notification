@@ -8,6 +8,7 @@ import (
 
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/feedback"
+	"github.com/agentpulse/notification-service/pkg/insights"
 	"github.com/agentpulse/notification-service/pkg/overrides"
 	"github.com/agentpulse/notification-service/pkg/util"
 )
@@ -29,7 +30,10 @@ func (s *Server) initFeedback(ctx context.Context) error {
 	}
 	s.overrides, s.feedbackStore = ov, fbStore
 	s.feedback = feedback.NewService(fbStore, s.lookupEvent, ov)
-	return s.initTenantFeedback(fbStore)
+	if err := s.initTenantFeedback(fbStore); err != nil {
+		return err
+	}
+	return s.initTenantAnalytics(fbStore)
 }
 
 // initTenantFeedback wires POST /v1/feedback. The memory and PostgreSQL feedback stores and the
@@ -216,4 +220,25 @@ func (s *Server) overrideFailure(w http.ResponseWriter, r *http.Request, err err
 		s.logFor(r.Context()).Error("override request failed", "error", err)
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 	}
+}
+
+// initTenantAnalytics wires GET /v1/analytics/feedback: one SQL statement with a database, a loop over
+// the memory event and feedback stores without one.
+func (s *Server) initTenantAnalytics(fbStore feedback.Store) error {
+	var store insights.TenantFeedbackStore
+	if s.sqlDB != nil {
+		store = insights.NewPostgresTenantFeedbackStore(s.sqlDB)
+	} else {
+		events, ok := s.eventRepo.(insights.TenantEventReader)
+		if !ok {
+			return errors.New("event repository cannot list a tenant's events")
+		}
+		tenantStore, ok := fbStore.(feedback.TenantStore)
+		if !ok {
+			return errors.New("feedback store has no tenant support")
+		}
+		store = insights.NewMemoryTenantFeedbackStore(events, tenantStore)
+	}
+	s.tenantAnalytics = insights.NewTenantFeedback(store)
+	return nil
 }
