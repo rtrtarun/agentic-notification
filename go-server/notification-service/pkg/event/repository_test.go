@@ -148,6 +148,10 @@ var (
 	_ Purger     = (*PostgresRepository)(nil)
 )
 
+func TestInMemoryFeedContract(t *testing.T) {
+	feedContract(t, NewInMemoryRepository())
+}
+
 func TestInMemoryListTenantSince(t *testing.T) {
 	ctx := context.Background()
 	r := NewInMemoryRepository()

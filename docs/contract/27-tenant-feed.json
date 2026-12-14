@@ -1,0 +1,514 @@
+{
+  "name": "GET /v1/tenants/{tenantId}/users/{userId}/in-app-feed (milestone 40d-1): auth, statuses, newest-first keyset paging, muted items kept with their status, action links that open without a key, other people and tenants never visible, and a critical item shown first as critical and sent",
+  "goOnly": true,
+  "env": {
+    "ACTIONS_SIGNING_SECRET": "contract-actions-signing-secret-0123456789abcdef",
+    "ACTIONS_PUBLIC_BASE_URL": "https://actions.contract.test"
+  },
+  "steps": [
+    {
+      "name": "the feed needs the key",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed"
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "a wrong key is 401",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed",
+        "headers": {
+          "X-API-Key": "wrong"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "a person with nothing has an empty feed (an empty list, not null)",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "items": []
+        },
+        "absent": [
+          "nextCursor"
+        ]
+      }
+    },
+    {
+      "name": "tenant default is refused in any letter case",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/DeFaUlT/users/u1/in-app-feed",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 400
+      }
+    },
+    {
+      "name": "a bad user id is 400",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/-u/in-app-feed",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 400
+      }
+    },
+    {
+      "name": "limit must be 1 to 100",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed?limit=0",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "invalid feed query: limit must be a whole number from 1 to 100"
+        }
+      }
+    },
+    {
+      "name": "limit 101 is refused",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed?limit=101",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 400
+      }
+    },
+    {
+      "name": "a bad cursor has the same message as /events",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed?cursor=garbage",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "invalid feed query: cursor is not valid; use the nextCursor from a previous page"
+        }
+      }
+    },
+    {
+      "name": "only GET is allowed",
+      "request": {
+        "method": "POST",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {}
+      },
+      "expect": {
+        "status": 405
+      }
+    },
+    {
+      "name": "a rule makes p1 events critical",
+      "request": {
+        "method": "POST",
+        "path": "/v1/rules",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "name": "crit-p1",
+          "attentionClass": "critical",
+          "matchAny": [
+            {
+              "payloadMatch": {
+                "priority": "p1_critical"
+              }
+            }
+          ],
+          "channels": [
+            "digest"
+          ]
+        }
+      },
+      "expect": {
+        "status": 201,
+        "present": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "the person mutes comment.added",
+      "request": {
+        "method": "PUT",
+        "path": "/v1/tenants/tenant_dev/users/u1/preferences",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "mutedEventTypes": [
+            "comment.added"
+          ]
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "first item, with action links",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "f-1",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Title f-1",
+          "body": "Body f-1",
+          "payload": {
+            "taskId": "T-1",
+            "actionUrls": {
+              "snooze_2h": "https://taskify.example/ignored",
+              "view": "https://taskify.example/t/1"
+            },
+            "actionLabels": {
+              "view": "Open task"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "attentionClass": "standard",
+          "decisionStatus": "sent"
+        }
+      }
+    },
+    {
+      "name": "second item, a muted type",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "f-2",
+          "source": "taskify",
+          "eventType": "comment.added",
+          "title": "Title f-2",
+          "body": "Body f-2",
+          "payload": {
+            "taskId": "T-2"
+          }
+        }
+      },
+      "expect": {
+        "status": 202,
+        "present": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "third item",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "f-3",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Title f-3",
+          "body": "Body f-3",
+          "payload": {
+            "taskId": "T-3"
+          }
+        }
+      },
+      "expect": {
+        "status": 202,
+        "present": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "another person's item",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u2",
+          "idempotencyKey": "f-u2",
+          "source": "taskify",
+          "eventType": "task.assigned",
+          "title": "Title f-u2",
+          "body": "Body f-u2",
+          "payload": {
+            "taskId": "T-9"
+          }
+        }
+      },
+      "expect": {
+        "status": 202,
+        "present": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "a critical item",
+      "request": {
+        "method": "POST",
+        "path": "/v1/notify",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        },
+        "body": {
+          "tenantId": "tenant_dev",
+          "userId": "u1",
+          "idempotencyKey": "f-crit",
+          "source": "taskify",
+          "eventType": "task.updated",
+          "title": "Title f-crit",
+          "body": "Body f-crit",
+          "payload": {
+            "taskId": "T-4",
+            "priority": "p1_critical"
+          }
+        }
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "attentionClass": "critical",
+          "decisionStatus": "sent"
+        }
+      }
+    },
+    {
+      "name": "page 1 of 2: newest first, the critical item is first and still critical and sent",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed?limit=2",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "items": [
+            {
+              "title": "Title f-crit",
+              "attentionClass": "critical",
+              "decisionStatus": "sent",
+              "actions": []
+            },
+            {
+              "title": "Title f-3",
+              "attentionClass": "standard",
+              "decisionStatus": "sent"
+            }
+          ]
+        },
+        "present": [
+          "nextCursor"
+        ]
+      },
+      "save": {
+        "cursor": "nextCursor"
+      }
+    },
+    {
+      "name": "page 2 of 2: the muted item stays visible with its status, and the first item has its links",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed?limit=2&cursor={{cursor}}",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "items": [
+            {
+              "title": "Title f-2",
+              "eventType": "comment.added",
+              "attentionClass": "background",
+              "decisionStatus": "digest",
+              "payload": {
+                "taskId": "T-2"
+              }
+            },
+            {
+              "title": "Title f-1",
+              "eventType": "task.assigned",
+              "payload": {
+                "taskId": "T-1"
+              },
+              "actions": [
+                {
+                  "key": "snooze_2h",
+                  "label": "Snooze 2h"
+                },
+                {
+                  "key": "view",
+                  "label": "Open task",
+                  "url": "https://taskify.example/t/1"
+                }
+              ]
+            }
+          ]
+        },
+        "absent": [
+          "nextCursor"
+        ]
+      },
+      "save": {
+        "snoozeUrl": "items.1.actions.0.url"
+      }
+    },
+    {
+      "name": "the default page shows the four items of this person and no one else's",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u1/in-app-feed",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "items": [
+            {
+              "title": "Title f-crit"
+            },
+            {
+              "title": "Title f-3"
+            },
+            {
+              "title": "Title f-2"
+            },
+            {
+              "title": "Title f-1"
+            }
+          ]
+        },
+        "absent": [
+          "nextCursor"
+        ]
+      }
+    },
+    {
+      "name": "another person sees only their own",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/tenant_dev/users/u2/in-app-feed",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "items": [
+            {
+              "title": "Title f-u2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "another tenant sees nothing",
+      "request": {
+        "method": "GET",
+        "path": "/v1/tenants/other_tenant/users/u1/in-app-feed",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "items": []
+        }
+      }
+    },
+    {
+      "name": "a feed item's action link opens its confirmation page without a key",
+      "request": {
+        "method": "GET",
+        "path": "{{snoozeUrl}}"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "the confirmation POST without a csrf value is refused",
+      "request": {
+        "method": "POST",
+        "path": "{{snoozeUrl}}"
+      },
+      "expect": {
+        "status": 403
+      }
+    }
+  ]
+}

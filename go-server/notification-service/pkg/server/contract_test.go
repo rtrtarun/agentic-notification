@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -136,6 +137,7 @@ func runContractFile(t *testing.T, file contractFile) {
 		for k, v := range vars {
 			path = strings.ReplaceAll(path, "{{"+k+"}}", v)
 		}
+		path = requestTarget(t, path)
 		var body []byte
 		switch {
 		case step.Request.RawBody != nil:
@@ -296,4 +298,19 @@ func lookup(v any, path string) any {
 		}
 	}
 	return v
+}
+
+// requestTarget returns the path and query a request is sent to. A step may name an absolute URL
+// saved from an earlier answer (an action link); the in-process handler has no host, so only the
+// path and query are used.
+func requestTarget(t *testing.T, path string) string {
+	t.Helper()
+	if !strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "https://") {
+		return path
+	}
+	u, err := url.Parse(path)
+	if err != nil {
+		t.Fatalf("bad absolute url in a contract step: %v", err)
+	}
+	return u.RequestURI()
 }

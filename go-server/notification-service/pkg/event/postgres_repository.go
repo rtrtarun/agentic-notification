@@ -119,6 +119,12 @@ func (r *PostgresRepository) List(ctx context.Context) ([]Event, error) {
 
 // scanEvents reads every row and closes them.
 func scanEvents(rows *sql.Rows) ([]Event, error) {
+	return scanEventsWith(rows, nil)
+}
+
+// scanEventsWith is scanEvents for a query that selects more columns after eventColumns: extra
+// returns the scan targets of those columns for one event.
+func scanEventsWith(rows *sql.Rows, extra func(*Event) []any) ([]Event, error) {
 	defer rows.Close()
 	var results []Event
 	for rows.Next() {
@@ -128,12 +134,16 @@ func scanEvents(rows *sql.Rows) ([]Event, error) {
 		var decisionConfidence sql.NullFloat64
 		var repository, dedupKey, threadID, mergedInto, traceID, parentEventID, agentName sql.NullString
 
-		if err := rows.Scan(
+		dest := []any{
 			&evt.ID, &evt.Source, &evt.EventType, &repository,
 			&evt.AttentionClass, &decisionStatus, &decisionReason,
 			&decisionModelVersion, &decisionConfidence, &decisionMatchedRule,
 			&payload, &dedupKey, &threadID, &mergedInto, &evt.CreatedAt, &traceID, &parentEventID, &agentName,
-		); err != nil {
+		}
+		if extra != nil {
+			dest = append(dest, extra(&evt)...)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 
