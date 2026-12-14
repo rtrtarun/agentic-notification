@@ -222,7 +222,10 @@ func newTenantRig(t *testing.T) *tenantRig {
 	logs := &bytes.Buffer{}
 	rig := &tenantRig{
 		provider: provider, repo: repo, store: store, logs: logs,
-		outbox:   &spyOutbox{inner: delivery.NewOutbox(store, workspaceTargets, map[string][]string{"standard": {delivery.ChannelSlack, delivery.ChannelEmail}, "critical": {delivery.ChannelSlack}})},
+		// The outbox and the pipeline share the fixed clock tenantNow, so a job's due time (and so
+		// which jobs tenantJobs finds) never depends on the day the tests run.
+		outbox: &spyOutbox{inner: delivery.NewOutbox(store, workspaceTargets, map[string][]string{"standard": {delivery.ChannelSlack, delivery.ChannelEmail}, "critical": {delivery.ChannelSlack}}).
+			WithClock(func() time.Time { return tenantNow })},
 		rules:    &fakeTenantRules{},
 		prefs:    &fakeTenantPrefs{},
 		contacts: &fakeContacts{addr: map[string]string{"u1": tenantAddr, "u2": tenantOther}},
@@ -244,7 +247,8 @@ func newTenantRig(t *testing.T) *tenantRig {
 		SMSRecipients: []string{"+14155550100"},
 	}).WithOutbox(rig.outbox).WithDeduper(rig.deduper).WithBudget(rig.budget).
 		WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))).
-		WithTenants(Tenants{Rules: rig.rules, Preferences: rig.prefs, Contacts: rig.contacts, EmailConfigured: true})
+		WithTenants(Tenants{Rules: rig.rules, Preferences: rig.prefs, Contacts: rig.contacts, EmailConfigured: true,
+			Now: func() time.Time { return tenantNow }})
 	return rig
 }
 
