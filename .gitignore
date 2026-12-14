@@ -46,3 +46,6 @@ __pycache__/
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# Documentation site (mkdocs build)
+/site/

@@ -1,0 +1,154 @@
+# The documentation site, built from docs/ with Material for MkDocs.
+#   pip install -r docs/requirements.txt
+#   mkdocs serve            # http://127.0.0.1:8000, reloads on save
+#   mkdocs build --strict   # what CI and the Pages workflow run; any warning fails
+# The Pages workflow publishes it at the site root and the console under /console/.
+
+site_name: Attention Orchestration Platform
+site_description: Decides when, where, whether and how someone is interrupted. Sits above delivery providers such as email, Slack, SMS and Novu.
+site_url: https://rtrtarun.github.io/agentic-notification/
+repo_url: https://github.com/rtrtarun/agentic-notification
+repo_name: rtrtarun/agentic-notification
+edit_uri: edit/master/docs/
+
+docs_dir: docs
+site_dir: site
+
+# Build helpers live beside the pages but are not pages.
+exclude_docs: |
+  /hooks/
+  /requirements.txt
+
+# Finished milestones and old design notes: built and searchable, reached from
+# the Archive page, but kept out of the side navigation.
+not_in_nav: |
+  /archived/
+
+hooks:
+  # Links to files outside docs/ (../go-server/..., ../README.md) become GitHub links.
+  - docs/hooks/links.py
+
+theme:
+  name: material
+  language: en
+  icon:
+    logo: material/bell-badge-outline
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  features:
+    - navigation.indexes        # a folder's README.md is its section page
+    - navigation.top            # back to top
+    - navigation.footer         # previous and next links
+    - navigation.tracking
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra_javascript:
+  # Old console links (/agentic-notification/#/inbox) now land here; send them to /console/.
+  - javascripts/console-redirect.js
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - footnotes
+  - def_list
+  - pymdownx.details
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  # The docs are written for GitHub too: nested lists indented by two spaces,
+  # and heading anchors the way GitHub makes them (emoji dropped, spaces kept as dashes).
+  - mdx_truly_sane_lists:
+      nested_indent: 2
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+
+plugins:
+  - search
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: README.md
+  - Getting started:
+      - Quickstart: getting-started/quickstart.md
+      - Your first events: getting-started/first-events.md
+  - Configuration reference: configuration.md
+  - Integrating an app: app-integration.md
+  - Architecture:
+      - Overview: architecture.md
+      - Java service: java-service.md
+      - Web console: frontend.md
+      - Shared HTTP contract: contract/README.md
+  - Operations:
+      - Deployment: deployment.md
+      - Runbook: runbook.md
+  - API reference: api-reference.md
+  - Changelog: CHANGELOG.md
+  - Project:
+      - Status: implementation-sync.md
+      - Roadmap: roadmap.md
+      - Releases:
+          - releases/0.40.0.md
+          - releases/0.39.0.md
+          - releases/0.36.0.md
+      - Coding standards: rules/coding-standards.md
+      - Working with Claude Code: claude-code.md
+      - Milestones:
+          - milestones/README.md
+          - Milestone 40: milestones/milestone-40.md
+          - Tenant API plan: milestones/tenant-api-plan.md
+          - Milestone 39: milestones/milestone-39.md
+          - Milestone 39 plan: milestones/milestone-39-plan.md
+          - Plans 41 to 50:
+              - milestones/milestone-41-plan.md
+              - milestones/milestone-42-plan.md
+              - milestones/milestone-43-plan.md
+              - milestones/milestone-44-plan.md
+              - milestones/milestone-45-plan.md
+              - milestones/milestone-46-plan.md
+              - milestones/milestone-47-plan.md
+              - milestones/milestone-48-plan.md
+              - milestones/milestone-49-plan.md
+              - milestones/milestone-50-plan.md
+      - Archive: archived/README.md
