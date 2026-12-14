@@ -18,9 +18,6 @@ Plan: [tenant-api-plan.md](tenant-api-plan.md) (approved 2026-11-23). Slices 40a
 | 40c | 40c-1 | `GET /v1/analytics/feedback` | built, awaiting review |
 | 40c | 40c-2 | App-submitted learning suggestions | not started |
 | 40d | 40d-1 | In-app feed | built, awaiting review |
-| 40d | 40d-2 | Slack direct messages | not started |
-
-| 40d | 40d-1 | In-app feed | not started |
 | 40d | 40d-2 | Slack direct messages | built, awaiting review |
 
 ## Phase 40a-1: foundation
