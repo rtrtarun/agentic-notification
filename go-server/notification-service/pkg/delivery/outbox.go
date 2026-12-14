@@ -126,6 +126,13 @@ func NewOutbox(store Store, targets Targets, routes map[string][]string) *Outbox
 	return &Outbox{store: store, targets: targets, routes: routes, now: time.Now}
 }
 
+// WithClock replaces the clock that stamps a job's creation and due times. Tests use it so
+// that a job's due time does not depend on the wall clock.
+func (o *Outbox) WithClock(now func() time.Time) *Outbox {
+	o.now = now
+	return o
+}
+
 // Enqueue creates one job per routed, configured channel and returns how many
 // were newly created. Calling it again for the same event creates none.
 func (o *Outbox) Enqueue(ctx context.Context, m Message) (int, error) {
