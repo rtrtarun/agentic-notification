@@ -1,0 +1,202 @@
+{
+  "name": "/v1/learning/suggestions: propose, list, approve, reject and retire a bounded score shift; nothing changes until approval; critical events and other tenants are never shifted; protected types are refused; the console never sees app suggestions",
+  "goOnly": true,
+  "steps": [
+    {
+      "name": "suggestions need the key",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -20, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 401, "json": {"error": "missing or invalid api key"}}
+    },
+    {
+      "name": "listing needs the key too",
+      "request": {"method": "GET", "path": "/v1/learning/suggestions?tenantId=tenant_dev"},
+      "expect": {"status": 401, "json": {"error": "missing or invalid api key"}}
+    },
+    {
+      "name": "a rule makes p1 events critical (it depends on a payload value, so it does not protect the event type)",
+      "request": {"method": "POST", "path": "/v1/rules", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "name": "crit-p1", "attentionClass": "critical", "matchAny": [{"payloadMatch": {"priority": "p1_critical"}}]}},
+      "expect": {"status": 201, "present": ["id"]}
+    },
+    {
+      "name": "a standard task.assigned notification, before any suggestion",
+      "request": {"method": "POST", "path": "/v1/notify", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-before", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-before", "body": "Fix the login page (k-before)", "payload": {"taskId": "k-before"}}},
+      "expect": {"status": 202, "json": {"attentionClass": "standard"}}
+    },
+    {
+      "name": "a suggestion is proposed: pending, the source defaults, the claim is labelled, nothing is counted yet",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -20, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 201, "json": {"suggestion": {"tenantId": "tenant_dev", "eventPattern": {"source": "taskify", "eventType": "task.assigned"}, "delta": -20, "status": "PENDING_APPROVAL", "claimedEvidence": {"signalCount": 40, "rationale": "people dismiss these quickly", "note": "claimed by the app"}, "countedEvidence": {"positive": 0, "negative": 0, "snoozed": 0, "signals": 0, "people": 0, "windowDays": 30}}}},
+      "save": {"sugId": "suggestion.id"}
+    },
+    {
+      "name": "the same suggestion again is 201 and adds nothing",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -20, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 201, "json": {"suggestion": {"status": "PENDING_APPROVAL"}}}
+    },
+    {
+      "name": "a different suggestion for the same pattern while one is pending is 409",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -10, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 409}
+    },
+    {
+      "name": "the list holds the one pending suggestion",
+      "request": {"method": "GET", "path": "/v1/learning/suggestions?tenantId=tenant_dev", "headers": {"Authorization": "Bearer contract-key"}},
+      "expect": {"status": 200, "json": {"suggestions": [{"status": "PENDING_APPROVAL", "delta": -20}]}}
+    },
+    {
+      "name": "a pending suggestion changes nothing: the next event scores as before",
+      "request": {"method": "POST", "path": "/v1/notify", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-pending", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-pending", "body": "Fix the login page (k-pending)", "payload": {"taskId": "k-pending"}}},
+      "expect": {"status": 202, "json": {"attentionClass": "standard"}}
+    },
+    {
+      "name": "a zero delta is 400",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": 0, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "a delta above 20 is 400",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": 21, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "a delta below -20 is 400",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -21, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "a missing event type is 400",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {}, "delta": -5}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "tenant default is refused",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "Default", "eventPattern": {"eventType": "task.assigned"}, "delta": -5, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "a negative signalCount is 400",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -5, "signalCount": -1, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "an unknown key is 400",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -5, "signalCount": 40, "rationale": "people dismiss these quickly", "priority": "high"}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "a critical rule for every event of a type protects that type",
+      "request": {"method": "POST", "path": "/v1/rules", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "name": "outage-critical", "attentionClass": "critical", "matchAny": [{"eventTypes": ["task.outage"]}]}},
+      "expect": {"status": 201, "present": ["id"]}
+    },
+    {
+      "name": "a suggestion for a protected type is refused (403)",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.outage"}, "delta": -5, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 403, "json": {"error": "critical and locked rules can never be adjusted by learning"}}
+    },
+    {
+      "name": "another tenant cannot decide this suggestion (404, as for an unknown id)",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/{{sugId}}/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_other", "decision": "approve", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 404}
+    },
+    {
+      "name": "an unknown id is 404",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/ta-000000000000000000000000/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "decision": "approve", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 404}
+    },
+    {
+      "name": "an unknown decision is 400",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/{{sugId}}/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "decision": "delete", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "approve: the suggestion is approved by the named admin",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/{{sugId}}/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "decision": "approve", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 200, "json": {"suggestion": {"status": "APPROVED", "decidedBy": "Asha (admin)"}}}
+    },
+    {
+      "name": "a second approve is 409",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/{{sugId}}/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "decision": "approve", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 409}
+    },
+    {
+      "name": "reject of an approved suggestion is 409",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/{{sugId}}/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "decision": "reject", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 409}
+    },
+    {
+      "name": "a new suggestion for an approved pattern is 409",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -20, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 409}
+    },
+    {
+      "name": "after approval a matching standard event is shifted: background, held for the digest",
+      "request": {"method": "POST", "path": "/v1/notify", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-after", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-after", "body": "Fix the login page (k-after)", "payload": {"taskId": "k-after"}}},
+      "expect": {"status": 202, "json": {"attentionClass": "background", "decisionStatus": "digest"}}
+    },
+    {
+      "name": "a critical event of the same type is still critical and sent, whatever was approved",
+      "request": {"method": "POST", "path": "/v1/notify", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-crit", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-crit", "body": "Fix the login page (k-crit)", "payload": {"taskId": "k-crit", "priority": "p1_critical"}}},
+      "expect": {"status": 202, "json": {"attentionClass": "critical", "decisionStatus": "sent"}}
+    },
+    {
+      "name": "another tenant's event of the same type is not shifted",
+      "request": {"method": "POST", "path": "/v1/notify", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_other", "userId": "u1", "idempotencyKey": "k-other", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-other", "body": "Fix the login page (k-other)", "payload": {"taskId": "k-other"}}},
+      "expect": {"status": 202, "json": {"attentionClass": "standard"}}
+    },
+    {
+      "name": "the approved filter lists it",
+      "request": {"method": "GET", "path": "/v1/learning/suggestions?tenantId=tenant_dev&status=APPROVED", "headers": {"Authorization": "Bearer contract-key"}},
+      "expect": {"status": 200, "json": {"suggestions": [{"status": "APPROVED"}]}}
+    },
+    {
+      "name": "another tenant lists nothing",
+      "request": {"method": "GET", "path": "/v1/learning/suggestions?tenantId=tenant_other", "headers": {"Authorization": "Bearer contract-key"}},
+      "expect": {"status": 200, "json": {"suggestions": []}}
+    },
+    {
+      "name": "a stored status name is not an app status (400)",
+      "request": {"method": "GET", "path": "/v1/learning/suggestions?tenantId=tenant_dev&status=active", "headers": {"Authorization": "Bearer contract-key"}},
+      "expect": {"status": 400}
+    },
+    {
+      "name": "the console's adjustments never show an app suggestion",
+      "request": {"method": "GET", "path": "/api/learning/adjustments", "headers": {"X-API-Key": "contract-key"}},
+      "expect": {"status": 200, "json": {"adjustments": []}}
+    },
+    {
+      "name": "the console cannot decide an app suggestion (404)",
+      "request": {"method": "POST", "path": "/api/learning/adjustments/{{sugId}}/approve", "headers": {"X-API-Key": "contract-key"}},
+      "expect": {"status": 404}
+    },
+    {
+      "name": "retire: the suggestion is retired",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/{{sugId}}/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "decision": "retire", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 200, "json": {"suggestion": {"status": "RETIRED"}}}
+    },
+    {
+      "name": "a second retire is 409",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/{{sugId}}/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "decision": "retire", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 409}
+    },
+    {
+      "name": "after retire the score is back: the event is standard again",
+      "request": {"method": "POST", "path": "/v1/notify", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "userId": "u1", "idempotencyKey": "k-retired", "source": "taskify", "eventType": "task.assigned", "title": "Asha assigned you k-retired", "body": "Fix the login page (k-retired)", "payload": {"taskId": "k-retired"}}},
+      "expect": {"status": 202, "json": {"attentionClass": "standard"}}
+    },
+    {
+      "name": "a retired suggestion can be proposed again with new values",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": 5, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 201, "json": {"suggestion": {"status": "PENDING_APPROVAL", "delta": 5}}}
+    },
+    {
+      "name": "reject: the suggestion is rejected",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions/{{sugId}}/decision", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "decision": "reject", "decidedBy": "Asha (admin)"}},
+      "expect": {"status": 200, "json": {"suggestion": {"status": "REJECTED"}}}
+    },
+    {
+      "name": "a rejected suggestion can be proposed again",
+      "request": {"method": "POST", "path": "/v1/learning/suggestions", "headers": {"Authorization": "Bearer contract-key"}, "body": {"tenantId": "tenant_dev", "eventPattern": {"eventType": "task.assigned"}, "delta": -3, "signalCount": 40, "rationale": "people dismiss these quickly"}},
+      "expect": {"status": 201, "json": {"suggestion": {"status": "PENDING_APPROVAL", "delta": -3}}}
+    }
+  ]
+}
