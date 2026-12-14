@@ -154,6 +154,11 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v m2cache:/root/.m2 \
 # Python SDK
 cd sdk/python && python -m unittest -v
 
+# Documentation site (Material for MkDocs; nav in mkdocs.yml)
+pip install -r docs/requirements.txt
+mkdocs serve                                    # http://127.0.0.1:8000
+NO_MKDOCS_2_WARNING=1 mkdocs build --strict     # what CI runs
+
 # Call the API (local key is local-dev-key; see the api-requests skill)
 curl -s localhost:8080/health
 curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
@@ -167,8 +172,8 @@ curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
 - **Repo:** `github.com/rtrtarun/agentic-notification`, default branch `master`. Released version `0.40.0` (`VERSION`).
 - **Roadmap position:** milestones 1–39 done. Milestone 40 (tenant API for app integrations such as Taskify): 40a-1, 40a-2, 40a-3 merged; 40a-4a, 40a-4b, 40a-4c (`POST /v1/notify`), 40a-5 (contract files 19 to 23, roadmap renumbered, `docs/app-integration.md`), 40b-1 (`POST /v1/feedback`) and 40b-2 (tenant callback API) are built and awaiting review. The roadmap is renumbered: the old milestones 40–49 are now 41–50. Tenant email needs an email provider and a Go dispatcher (`DISPATCHER_ENABLED=true`); layer 2 for tenant events is the heuristic only. Plans for the rest of 40 and for milestones 41 to 50 are approved (`docs/milestones/`). 40b-3 onward not started. Java parity for `/v1` is not scheduled; contract files marked `goOnly` are skipped by Java.
 - **Go:** module `go 1.21`, toolchain pinned `go1.26.11` (security fix GO-2026-6859). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
-- **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `python-sdk`; PostgreSQL 16 and Redis 7 service containers; Node 20; Java 17. Coverage gate 80%.
-- **Publishing:** console on GitHub Pages (`pages.yml`, demo mode); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).
+- **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `python-sdk`, `docs` (strict MkDocs build); PostgreSQL 16 and Redis 7 service containers; Node 20; Java 17. Coverage gate 80%.
+- **Publishing:** one GitHub Pages site from `pages.yml`: the documentation (MkDocs, `mkdocs.yml`, `docs/`) at `https://rtrtarun.github.io/agentic-notification/` and the console at `/console/`; Material for MkDocs reaches end of life on 2027-05-05 (successor: Zensical, which reads `mkdocs.yml`); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).
 - **Local defaults (Compose):** `API_KEY=local-dev-key`, `GITHUB_WEBHOOK_SECRET=local-dev-webhook-secret`, `DATABASE_URL=postgres://attention:attention@postgres:5432/attention`.
 - **Not in use despite the intended stack:** NATS (workers poll PostgreSQL), AWS (SNS SMS is the only AWS touchpoint).
 - **Java gaps vs Go:** single sign-on, layer 2 AI, SMS, Novu, metrics, retention, agent traces, MCP. Tracked in [docs/java-service.md](docs/java-service.md).
@@ -202,6 +207,7 @@ These hold until the owner withdraws them.
 | Milestones and their records | [docs/milestones/README.md](docs/milestones/README.md), [docs/roadmap.md](docs/roadmap.md) |
 | Current milestone | [docs/milestones/milestone-40.md](docs/milestones/milestone-40.md), [tenant-api-plan.md](docs/milestones/tenant-api-plan.md) |
 | Docs vs code status | [docs/implementation-sync.md](docs/implementation-sync.md) |
+| Every environment variable, every endpoint | [docs/configuration.md](docs/configuration.md), [docs/api-reference.md](docs/api-reference.md) |
 | Shared HTTP contract | [docs/contract/](docs/contract/README.md) |
 | Deploying, settings, smoke checks | [docs/deployment.md](docs/deployment.md), [docs/runbook.md](docs/runbook.md) |
 | Java service | [docs/java-service.md](docs/java-service.md) |

@@ -13,7 +13,7 @@
 
 Status: built through **milestone 39b**, all merged to `master` (2026-11-21). The Go service, console and Python SDK are complete through milestone 33, with offline learning score tuning added in milestone 38; the **Java service** (milestones 34 to 39b) now matches Go for the deterministic core, `/notify`, rules, the durable delivery queue, Redis dedup, accounts with sign-up, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and the MCP server, and passes the same 17-file shared HTTP contract. What Java still lacks (SMS, Novu, metrics, inbox, retention, single sign-on, a language model) and the order it arrives in are in the [roadmap](docs/roadmap.md). Both services are published as versioned images (see [deployment](docs/deployment.md#releases-and-images)); where it runs today is in [deployment](docs/deployment.md#where-we-have-deployed). Several parts have so far run only against local fakes; [what is proven and what is not](docs/implementation-sync.md) is written down, not hidden.
 
-> **Screenshots:** none are committed yet. The console has a complete **demo mode** that needs no backend: run it locally (see [Running the console](#running-the-console)) or, once GitHub Pages is enabled ([deployment guide](docs/deployment.md)), open `https://rtrtarun.github.io/agentic-notification/`.
+> **Documentation site:** <https://rtrtarun.github.io/agentic-notification/>, built from [`docs/`](docs/README.md). **Console:** <https://rtrtarun.github.io/agentic-notification/console/>, with a complete **demo mode** that needs no backend (or run it locally, see [Running the console](#running-the-console)). Screenshots are not committed yet.
 
 ---
 
@@ -221,7 +221,7 @@ The service reads **environment variables** (there is no `.env` loader, so expor
 | `ATTENTION_PROVIDER` | `heuristic` (default), `ollama` or `claude` (with `ANTHROPIC_API_KEY`) |
 | `ATTENTION_BUDGET_PER_HOUR` | Default `10`; `0` turns the budget off |
 
-Every variable, with defaults, is documented in [the service README](go-server/notification-service/README.md); production values are in the [deployment guide](docs/deployment.md#production-reference).
+Every variable, with defaults, is in the [configuration reference](docs/configuration.md); production values are in the [deployment guide](docs/deployment.md#production-reference).
 
 ### Running the service
 
@@ -366,10 +366,12 @@ Status: locally (Windows, no C compiler) everything above except `-race` passes,
 
 ## Documentation map
 
-Everything lives in [`docs/`](docs/), grouped by what you want to do. **[docs/README.md](docs/README.md) is the full index**; the short version:
+Everything lives in [`docs/`](docs/), grouped by what you want to do, and is published as the **[documentation site](https://rtrtarun.github.io/agentic-notification/)**. **[docs/README.md](docs/README.md) is the full index** (and the site's home page); the short version:
 
 | I want to… | Read |
 |---|---|
+| Run it for the first time | [Quickstart](docs/getting-started/quickstart.md), [Your first events](docs/getting-started/first-events.md) |
+| Look up a setting or an endpoint | [Configuration reference](docs/configuration.md), [API reference](docs/api-reference.md) |
 | Understand what this is and how it works | [Architecture](docs/architecture.md), [Roadmap](docs/roadmap.md) |
 | Run it, deploy it, or run it in production | [Deployment](docs/deployment.md), [Runbook](docs/runbook.md) |
 | Know what is built and what is proven | [Implementation status](docs/implementation-sync.md), [Changelog](docs/CHANGELOG.md) |
@@ -378,7 +380,7 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do. **[docs/RE
 | Work on the console | [Frontend](docs/frontend.md) |
 | Work on the Java service | [Java service](docs/java-service.md), [HTTP contract](docs/contract/README.md) |
 | Integrate an app (tenant API: contacts, rules, notify, feedback, callbacks) | [App integration guide](docs/app-integration.md), [HTTP contract](docs/contract/README.md) |
-| Build an AI agent integration | [Python SDK](sdk/python/README.md), [API endpoints](docs/architecture.md#19--key-api-endpoints), [MCP client set-up](docs/deployment.md), [Milestone 31](docs/archived/milestones/milestone-31.md) |
+| Build an AI agent integration | [Python SDK](sdk/python/README.md), [API endpoints](docs/api-reference.md#agents), [MCP client set-up](docs/deployment.md), [Milestone 31](docs/archived/milestones/milestone-31.md) |
 | Contribute code | [CONTRIBUTING](CONTRIBUTING.md), [Coding standards](docs/rules/coding-standards.md) |
 
 ---
