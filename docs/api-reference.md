@@ -1,0 +1,97 @@
+# API reference
+
+Every HTTP route of the service, grouped by who calls it. Each response carries `X-Request-ID` and `traceparent`. Routes marked **Go only** are not served by the Java service; the rest behave the same in both, as the [shared HTTP contract](contract/README.md) proves.
+
+**Auth**, as used below:
+
+- **none**: open.
+- **key**: the API key (`X-API-Key`) or a signed-in session.
+- **admin**: an admin session or the API key.
+- **API key only**: `X-API-Key` or `Authorization: Bearer`; a session is refused.
+- **HMAC**: the webhook's signature.
+
+The request and response details of each route are in its milestone record and, for the `/v1/` API, in the [app integration guide](app-integration.md). Request examples are in [your first events](getting-started/first-events.md).
+
+## Health and metrics
+
+| Method and path | Auth | Purpose |
+|---|---|---|
+| `GET /health`, `GET /healthz` | none | Liveness and readiness (`/healthz` is the same answer, for app integrations that probe it) |
+| `GET /metrics` | key | Prometheus metrics |
+
+## Sending events in
+
+| Method and path | Auth | Purpose |
+|---|---|---|
+| `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event; 202 with the decision, 200 `duplicate` on redelivery |
+| `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata); same pipeline as a webhook |
+| `POST /notify` | key | Send a validated notification |
+| `POST /feedback` | key | Record opened, dismissed, undo, always, never or reply |
+
+### `POST /notify`
+
+```json
+{
+  "agent": {"name":"agent1","owner":"dev","group":"ops"},
+  "title":"Alert",
+  "message":"Hello",
+  "emailRecipients":["user@example.com"],
+  "slackWebhookUrls":["https://hooks.slack.com/services/..."],
+  "teamsWebhookUrls":["https://example.webhook.office.com/..."]
+}
+```
+
+Rejected with `400`: non-`https` or non-allow-listed webhook hosts, recipients that are not plain addresses (or outside the allowed domains), titles with line breaks or over 200 characters, messages over 20,000 characters, more than 20 recipients or 10 webhooks. Every channel is attempted even if one fails.
+
+## App integrations (`/v1/`)
+
+For an app (such as Taskify) that sends notifications for its own users. Tenant `default` is refused on every `/v1/` route, and an object of another tenant answers `404`, the same as an unknown id. The guide for app developers is [app-integration.md](app-integration.md).
+
+| Method and path | Auth | Purpose |
+|---|---|---|
+| `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/contact` | API key only (`X-API-Key` or `Authorization: Bearer`; a session is refused) | Milestone 40a-1, Go only: how an app integration's person can be reached. PUT replaces the whole contact. Tenant `default` is refused on every `/v1/` route |
+| `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/preferences` | API key only | Milestone 40a-4a, Go only: one person's quiet hours and muted event types for an app tenant. PUT replaces the whole object (nothing set deletes it); GET 404 when none; DELETE 204. `/v1/notify` applies them to non-critical events only |
+| `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Evaluated by `POST /v1/notify` (40a-4c) |
+| `POST /v1/notify` | API key only | Milestone 40a-4c, Go only: one notification for one person of an app tenant, through the attention pipeline (section 10.7). 202 `{id, duplicate:false, attentionClass, decisionStatus}`, 200 `duplicate:true` with the stored values, 400 names the field, 503 + `Retry-After: 5` for every other failure. Route label `/v1/notify` |
+| `POST /v1/feedback` | API key only | Milestone 40b-1, Go only: one person's signal (`opened`, `acted`, `dismissed`, `snoozed` with `snoozeDuration`, `muted`) about a notification or task. 202 `{"status":"recorded"}`; 404 for another tenant's or person's notification; optional `idempotencyKey`. Stored in `feedback` with the tenant; never changes routing and never reaches the console or learning |
+| `PUT\|GET\|DELETE /v1/tenants/{tenantId}/callback` | API key only | Milestone 40b-2, Go only: where an app is called back (https, host on `ACTIONS_CALLBACK_ALLOWED_HOSTS`). `PUT` answers `{url, updatedAt}`; `GET` 404 `callback not set`; `DELETE` 204. Callbacks are signed and retried on the delivery queue (12 attempts, about 5 hours) |
+| `GET\|POST /v1/actions/{token}` | **none** (the signed token is the authority) | Milestone 40b-3, Go only: the click flow of an action link. `GET` shows a confirmation page and changes nothing (200, 404, 410); `POST` with the page's csrf value acts once: one signed callback and one feedback signal in one transaction with the single-use mark (200 done or already done, 400, 403, 404, 410, 413, 503 callbacks not ready, 500). Answers are HTML. Route label, log path and span name are the template `/v1/actions/{token}`: the token is a secret in a URL path. Exempt from the API key and service-only checks, with no CORS. Milestone 40b-4 puts the links in the email: a queued tenant email gets its `Actions` block at send time (`delivery.MessageDecorator`, so no stored job holds a token), a critical tenant event's inline email gets it from `pipeline.Tenants.Links`, a pure call that cannot delay or fail the send; `POST /v1/notify` refuses unknown action keys, missing ids and bad `view` or label text with 400 |
+| `GET /v1/analytics/feedback` | API key only | Milestone 40c-1, Go only: read-only report for one tenant (`?tenantId=` required and never `default`, `?since=` RFC 3339, default 30 days ago, at most 366 days back): per event type and `payload.labels` string (or `null`), distinct notifications `delivered` (decision `sent` or `queued`), `acted`, `dismissed`, `muted`, `snoozed` (each at most once per notification, attributed feedback only) and distinct `users`. At most 1000 rows, then `truncated`. 400 for a bad tenant or `since`, 405 with `Allow: GET`. One SQL statement on PostgreSQL (`pkg/insights`), a loop in memory. Route label `/v1/analytics`; tenant ids are never in logs, metrics or spans. Never reaches the console analytics or the pipeline |
+
+## Console
+
+What the web console reads and changes.
+
+| Method and path | Auth | Purpose |
+|---|---|---|
+| `GET /events`, `GET /api/events` | key | Recent events, newest first; `?limit=`, `?cursor=`, `?traceId=` (`/api/events`) |
+| `GET /api/notifications` and `/api/notifications/{id}` and actions | key | The inbox: filters, sort, `?cursor=` or `page`, state changes, bulk actions |
+| `GET /api/analytics`, `GET /api/activity` | key | Overview, analytics and activity data |
+| `/api/rules` (list, create, update, delete, `reorder`, `test`), `GET /api/policies` | key to read, admin to change | Rules, with payload predicates and per-rule channels; dry runs accept a sample payload |
+| `GET /api/channels`, `POST /api/channels/{id}/test`, `GET /api/integrations` | key, admin to test | Channel and integration status; rate-limited test sends |
+| `GET /api/deliveries`, `POST /api/deliveries/{id}/retry` | key, admin to retry | The delivery queue and dead letters |
+| `GET`/`PUT /api/preferences` | key to read, admin to change | Workspace quiet hours and mutes |
+| `GET`/`PUT /api/me/preferences` | signed-in person | Personal preferences with workspace fallback |
+| `GET`/`POST`/`DELETE /api/overrides` | key | Always and never notify choices |
+| `GET /api/digests`, `GET /api/digests/{id}`, `POST /api/digests/generate` | key; admin to generate | Workspace digests; `?scope=me` for the signed-in person's own (any person may make theirs) |
+| `GET /api/explain/{eventId}` | key | Plain-language reason for a decision, labelled heuristic or model |
+| `GET /api/attention/status` | admin | Which engine is active, breaker state, fallbacks |
+| `GET /api/learning/suggestions`, `POST .../{id}/apply`, `POST .../{id}/dismiss` | key to read, admin to resolve | Suggestions from feedback |
+| `GET /api/learning/adjustments?status=`, `POST .../{id}/approve`, `.../reject`, `.../retire` | key to read, admin to decide | Learned score adjustments (milestone 38b) |
+| `GET /api/learning/runs`, `POST /api/learning/runs` (`?wait=true` waits) | key to read, admin to start | Learning runs (milestone 38b) |
+| `GET /api/stream` | key | Server-sent events for live updates |
+
+## Agents
+
+| Method and path | Auth | Purpose |
+|---|---|---|
+| `GET /api/traces`, `GET /api/traces/{id}` | key | Agent runs and their ordered steps with decisions |
+| `POST /api/mcp` | key | Model Context Protocol over HTTP (one JSON-RPC message per request) |
+
+The stdio MCP server (`cmd/mcp-server`) offers the same tools as `POST /api/mcp`; setting it up is in [deployment](deployment.md#mcp-clients-built-in-milestone-31-checked-with-real-clients-in-slice-39d).
+
+## Accounts
+
+| Method and path | Auth | Purpose |
+|---|---|---|
+| `/api/auth/*`, `/api/users`, `GET /api/audit` | public sign-in routes; admin for users and audit | Accounts, sessions, single sign-on (Go), audit trail; milestone 36 adds public `POST /api/auth/signup` (a pending account, off unless `AUTH_SIGNUP=approval`), `status` in the auth status answer and on users, a `403` with `code` `pending` or `rejected` at sign-in, and `PATCH /api/users/{id}` with `status` to approve or reject. `GET /health` returns `version`. The Java service has the same routes except single sign-on |

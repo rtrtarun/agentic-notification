@@ -1,0 +1,4 @@
+# Builds the documentation site (mkdocs.yml at the repository root).
+# pip install -r docs/requirements.txt && mkdocs serve
+mkdocs-material==9.8.2
+mdx-truly-sane-lists==1.3
