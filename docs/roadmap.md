@@ -16,7 +16,7 @@ What is **not** built yet, as one numbered sequence of milestones. What exists i
 | 37 Java parity part 3 (rule fields, feedback and overrides, heuristic Attention Intelligence) | **Done and merged** (PR #14, 2026-11-10; [record](archived/milestones/milestone-37.md)) |
 | 38 Learning | **Done and merged** (PRs #17, #18, #19; [plan](archived/milestones/milestone-38-plan.md), [record](archived/milestones/milestone-38.md)) |
 | 39 Observability and MCP | **Plan approved 2026-11-21** ([plan](milestones/milestone-39-plan.md)); 39a (Java agent events and traces) and 39b (Java MCP) merged 2026-11-21 (PR #20, PR #21; [record](milestones/milestone-39.md)); 39c (OTLP span export) merged 2026-11-21 (PR #24); 39d (real MCP clients and Jaeger) done 2026-11-21, awaiting the final milestone review ([record](milestones/milestone-39.md)) |
-| 40 Tenant API for app integrations | **In progress** ([record](milestones/milestone-40.md)): 40a-1 to 40a-3 merged; 40a-4a to 40a-5 and 40b-1, 40b-2 built, awaiting review; 40b-3 to 40d-2 plans approved 2026-12-05, not started |
+| 40 Tenant API for app integrations | **Done and merged** ([record](milestones/milestone-40.md)): all thirteen phases, 40a-1 to 40d-2 (PRs #27 to #49, the last three on 2026-12-14); the owner's milestone review is open |
 | 41 to 50 | Plans approved by the owner 2026-12-05 ([milestones/](milestones/README.md)); not started. These are the old 40 to 49, renumbered (see the table at the end) |
 
 `DISPATCHER_ENABLED` (a setting in both services that turns a process's queue dispatcher off, so one service can own the queue when two share a database) is also merged (PR #13).
@@ -28,7 +28,7 @@ Traces, an OpenTelemetry exporter and MCP integration.
 - Verify against a real MCP client (Claude Code and the MCP Inspector) and a real trace viewer (Jaeger), slice 39d: done 2026-11-21; it found and fixed Java's agent-run threading (F15).
 
 ## Milestone 40: Tenant API for app integrations (Taskify)
-Plan: [milestones/tenant-api-plan.md](milestones/tenant-api-plan.md) (approved 2026-11-23), record: [milestones/milestone-40.md](milestones/milestone-40.md). Go only. Built as slices 40a to 40d, one PR per phase.
+Plan: [milestones/tenant-api-plan.md](milestones/tenant-api-plan.md) (approved 2026-11-23), record: [milestones/milestone-40.md](milestones/milestone-40.md). Go only. Built as slices 40a to 40d, one PR per phase. **Done: every phase is merged (2026-12-14).** It stays here until the owner's milestone review, then moves out of this list.
 - 40a: tenant ids and the tenant column on every shared table, per-tenant rules, per-person contacts and preferences, isolation of the console and both dispatchers, `POST /v1/notify` through the attention pipeline, contract files 19 to 23 (Go only) and [app-integration.md](app-integration.md).
 - 40b: `POST /v1/feedback`, a signed callback to the app, action links in messages. 40c: feedback analytics and app-submitted learning suggestions. 40d: an in-app feed and Slack direct messages.
 - Critical events keep every guarantee: they never touch AI, merging, muting, delay or budgets, and are delivered inline.

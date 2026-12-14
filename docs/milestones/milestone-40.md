@@ -2,23 +2,25 @@
 
 Plan: [tenant-api-plan.md](tenant-api-plan.md) (approved 2026-11-23). Slices 40a to 40d; slice 40a is built in five phases so each one is small enough to review.
 
+**State (2026-12-14): every phase is merged to `master`.** The owner's milestone review (the checklists at the end of each phase) is still open; once it is done, this record and the plan move to `../archived/milestones/`.
+
 | Slice | Phase | Scope | Status |
 |---|---|---|---|
 | 40a | 40a-1 | Foundation: tenant ids, the additive migration, contacts API, Bearer auth, `/healthz` | merged (PR #29) |
 | 40a | 40a-2 | Per-tenant rules (`matchAny`, rule order, critical-condition check) and `/v1/rules` | merged (PR #28) |
 | 40a | 40a-3 | Isolation: console reads and both queue dispatchers limited to tenant `default`, Go and Java | merged (PR #30) |
-| 40a | 40a-4a | `tenant_preferences` table and `/v1/tenants/{tenantId}/users/{userId}/preferences` | built, awaiting review |
-| 40a | 40a-4b | Tenant rows in the shared stores; Go dispatcher sends tenant email | built, awaiting review |
-| 40a | 40a-4c | `POST /v1/notify` through the attention pipeline for one recipient | built, awaiting review |
-| 40a | 40a-5 | Contract files 19 to 23, Java skip, renumbering the roadmap, `docs/app-integration.md` | built, awaiting review |
-| 40b | 40b-1 | `POST /v1/feedback`: per-user feedback | built, awaiting review |
-| 40b | 40b-2 | Tenant callback URL and the signed callback sender | built, awaiting review |
-| 40b | 40b-3 | Action tokens and `/v1/actions/{token}` | built, awaiting review |
-| 40b | 40b-4 | Action links in messages | built, awaiting review |
-| 40c | 40c-1 | `GET /v1/analytics/feedback` | built, awaiting review |
-| 40c | 40c-2 | App-submitted learning suggestions | built, awaiting review |
-| 40d | 40d-1 | In-app feed | built, awaiting review |
-| 40d | 40d-2 | Slack direct messages | built, awaiting review |
+| 40a | 40a-4a | `tenant_preferences` table and `/v1/tenants/{tenantId}/users/{userId}/preferences` | merged (PR #33, 2026-12-06) |
+| 40a | 40a-4b | Tenant rows in the shared stores; Go dispatcher sends tenant email | merged (PR #38, 2026-12-06) |
+| 40a | 40a-4c | `POST /v1/notify` through the attention pipeline for one recipient | merged (PR #43, 2026-12-06) |
+| 40a | 40a-5 | Contract files 19 to 23, Java skip, renumbering the roadmap, `docs/app-integration.md` | merged (PR #41, 2026-12-06) |
+| 40b | 40b-1 | `POST /v1/feedback`: per-user feedback | merged (PR #39, 2026-12-06) |
+| 40b | 40b-2 | Tenant callback URL and the signed callback sender | merged (PR #40, 2026-12-06) |
+| 40b | 40b-3 | Action tokens and `/v1/actions/{token}` | merged (PR #42, 2026-12-06) |
+| 40b | 40b-4 | Action links in messages | merged (PR #44, 2026-12-06) |
+| 40c | 40c-1 | `GET /v1/analytics/feedback` | merged (PR #45, 2026-12-07) |
+| 40c | 40c-2 | App-submitted learning suggestions | merged (PR #46, 2026-12-14) |
+| 40d | 40d-1 | In-app feed | merged (PR #47, 2026-12-14) |
+| 40d | 40d-2 | Slack direct messages | merged (PR #49, 2026-12-14) |
 
 ## Phase 40a-1: foundation
 

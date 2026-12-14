@@ -2,7 +2,7 @@
 
 For developers of an app (such as Taskify) that sends its people's notifications through this service. You decide **what happened and to whom**; this service decides **whether, when, where and how** to interrupt that person. The service sits above delivery: it never replaces your own screens, it only protects people's attention.
 
-This guide covers what is built today: the `/v1` API of milestone 40, slices 40a (contacts, rules, preferences, notify), 40b-1 (feedback), 40b-2 (callback registration), 40b-3 (the click flow) and 40b-4 (action links in email) and 40d-1 (the in-app feed). Everything else is listed under [Coming next](#coming-next) and is **not available yet**. The HTTP behaviour described here is pinned by the contract files `docs/contract/19` to `24` and `27` ([contract/README.md](contract/README.md)); the service is Go only (the Java service does not serve `/v1`).
+This guide covers the whole `/v1` API of milestone 40: contacts, rules, preferences and notify (40a), feedback, callbacks and action links (40b), feedback analytics and learning suggestions (40c), and the in-app feed and Slack direct messages (40d). The HTTP behaviour described here is pinned by the contract files `docs/contract/19` to `27` ([contract/README.md](contract/README.md)); the service is Go only (the Java service does not serve `/v1`).
 
 ## Contents
 1. [Base URL and authentication](#1-base-url-and-authentication)
