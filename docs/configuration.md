@@ -118,6 +118,8 @@ These are for the [tenant API](app-integration.md). Each secret is at least 32 b
 | `ACTIONS_CALLBACK_ALLOW_INSECURE` | `false` | Tests only. Allows http and turns off the private-address block, so a callback could reach internal hosts. Leave unset |
 | `ACTIONS_PUBLIC_BASE_URL` | none | Where action links point, for example `https://attention.example.com`. Unset means emails carry no action links |
 | `ACTIONS_SIGNING_SECRET` | none | Required with `ACTIONS_PUBLIC_BASE_URL` and different from `ACTIONS_CALLBACK_SECRET`. Signs link tokens. **Rotating it voids every open link** |
+| `SLACK_BOT_TOKEN` | none (Slack direct messages off) | A Slack bot token (`xoxb-...`) of an app with the `chat:write` scope, installed in the deployment's one Slack workspace. Sends app users direct messages at their contact's `slackUserId`. Must start with `xoxb-` or start fails. A secret: never logged |
+| `SLACK_API_URL` | `https://slack.com/api` | Tests only; leave unset. Only https on `slack.com`, or `localhost` and `127.0.0.1` for a fake Slack, are accepted |
 
 ## Observability and process
 

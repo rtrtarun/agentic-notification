@@ -76,6 +76,7 @@ func (f *fakeTenantPrefs) callCount() int {
 type fakeContacts struct {
 	mu    sync.Mutex
 	addr  map[string]string
+	slack map[string]string // user -> Slack user id
 	err   error
 	calls int
 }
@@ -86,6 +87,9 @@ func (f *fakeContacts) Address(_ context.Context, _, userID, channel string) (st
 	f.calls++
 	if f.err != nil {
 		return "", f.err
+	}
+	if channel == "slack" {
+		return f.slack[userID], nil
 	}
 	if channel != "email" {
 		return "", nil
@@ -218,7 +222,10 @@ func newTenantRig(t *testing.T) *tenantRig {
 	logs := &bytes.Buffer{}
 	rig := &tenantRig{
 		provider: provider, repo: repo, store: store, logs: logs,
-		outbox:   &spyOutbox{inner: delivery.NewOutbox(store, workspaceTargets, map[string][]string{"standard": {delivery.ChannelSlack, delivery.ChannelEmail}, "critical": {delivery.ChannelSlack}})},
+		// The outbox and the pipeline share the fixed clock tenantNow, so a job's due time (and so
+		// which jobs tenantJobs finds) never depends on the day the tests run.
+		outbox: &spyOutbox{inner: delivery.NewOutbox(store, workspaceTargets, map[string][]string{"standard": {delivery.ChannelSlack, delivery.ChannelEmail}, "critical": {delivery.ChannelSlack}}).
+			WithClock(func() time.Time { return tenantNow })},
 		rules:    &fakeTenantRules{},
 		prefs:    &fakeTenantPrefs{},
 		contacts: &fakeContacts{addr: map[string]string{"u1": tenantAddr, "u2": tenantOther}},
@@ -240,7 +247,8 @@ func newTenantRig(t *testing.T) *tenantRig {
 		SMSRecipients: []string{"+14155550100"},
 	}).WithOutbox(rig.outbox).WithDeduper(rig.deduper).WithBudget(rig.budget).
 		WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))).
-		WithTenants(Tenants{Rules: rig.rules, Preferences: rig.prefs, Contacts: rig.contacts, EmailConfigured: true})
+		WithTenants(Tenants{Rules: rig.rules, Preferences: rig.prefs, Contacts: rig.contacts, EmailConfigured: true,
+			Now: func() time.Time { return tenantNow }})
 	return rig
 }
 
@@ -452,7 +460,7 @@ func TestRouteTenantSlackOrWebhookOnlyIsHeld(t *testing.T) {
 	if out.DecisionState.Status != event.DecisionDigest || out.InApp || len(r.tenantJobs(t)) != 0 {
 		t.Fatalf("decision = %s inApp=%v", out.DecisionState.Status, out.InApp)
 	}
-	if !strings.Contains(out.DecisionState.Reason, "slack and webhook") {
+	if !strings.Contains(out.DecisionState.Reason, "webhook is not delivered") {
 		t.Errorf("the reason must say why: %q", out.DecisionState.Reason)
 	}
 }

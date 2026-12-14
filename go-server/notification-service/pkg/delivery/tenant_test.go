@@ -35,7 +35,7 @@ func tenantSetup(p Provider, dir Recipients) (*Dispatcher, *Outbox, *MemoryStore
 	}
 	clk := &clock{t: t0}
 	out := NewOutbox(store, targets, map[string][]string{"standard": {ChannelSlack}})
-	out.now = clk.now
+	out.WithClock(clk.now)
 	d := NewDispatcher(store, targets, map[string]Provider{ChannelEmail: p, ChannelSlack: p, ChannelSMS: p}, nil).
 		WithClock(clk.now).WithRetryPolicy(3, time.Minute)
 	if dir != nil {
@@ -144,7 +144,7 @@ func TestTenantLookupErrorRetriesWithBackoff(t *testing.T) {
 }
 
 func TestTenantJobOnAnotherChannelIsPermanentFailure(t *testing.T) {
-	for _, channel := range []string{ChannelSlack, ChannelSMS, ChannelTeams, "webhook"} {
+	for _, channel := range []string{ChannelSMS, ChannelTeams, "webhook"} {
 		t.Run(channel, func(t *testing.T) {
 			p := &scriptedProvider{}
 			d, out, store, _ := tenantSetup(p, &fakeDirectory{addr: map[string]string{"acme|u1|" + channel: "x"}})
@@ -152,7 +152,7 @@ func TestTenantJobOnAnotherChannelIsPermanentFailure(t *testing.T) {
 			out.Enqueue(context.Background(), tenantMsg("n-1", channel))
 			d.RunOnce(context.Background())
 			j := onlyTenantJob(t, store)
-			if j.Status != StatusDead || j.Attempts != 1 || !strings.Contains(j.LastError, "email only") {
+			if j.Status != StatusDead || j.Attempts != 1 || !strings.Contains(j.LastError, "email and slack only") {
 				t.Fatalf("job = %+v", j)
 			}
 			if p.calls != 0 {
