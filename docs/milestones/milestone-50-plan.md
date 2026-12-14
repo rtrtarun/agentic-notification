@@ -234,6 +234,7 @@ For organisation `default`, tenants stay implicit, with no rows required. **Java
 - **A key or tenant leak across organisations.** Mitigation: two organisations using the same external tenant id get separate data (isolation tests on every `/v1` route), and another organisation's tenant answers 404.
 - **Key theft from the database.** Mitigation: hashes only, the key shown once, revocation.
 - **Java on a hosted database.** Mitigation: the refusal and its test.
+- **One shared Slack bot and workspace (from 40d-2).** `contacts.slackUserId` is app-supplied and unverified, so on a hosted service an app could make the shared bot DM any member of the operator's workspace. Mitigation: a per-tenant bot or workspace binding (and verification of the id) before hosted multi-tenant use; see the 40d-2 known limits in `milestone-40.md`.
 
 ### 7. Tests
 - **Unit:** the id mapping (identity for `default`, generated for hosted, never a valid external id); key creation, lookup, revocation and scope; `HOSTED_MODE` off.

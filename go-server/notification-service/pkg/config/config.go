@@ -168,11 +168,16 @@ type Config struct {
 	// base URL, never logged, different from ActionsCallbackSecret).
 	ActionsPublicBaseURL string
 	ActionsSigningSecret string
-	EventRetention       time.Duration
-	DBMaxOpenConns       int
-	DBMaxIdleConns       int
-	DBConnMaxLifetime    time.Duration
-	LogLevel             slog.Level
+	// SlackBotToken is the bot token (xoxb-..., never logged) that sends direct messages to app
+	// users; unset means no Slack direct messages. SlackAPIURL is Slack's API base, only ever
+	// changed in tests (milestone 40d-2).
+	SlackBotToken     string
+	SlackAPIURL       string
+	EventRetention    time.Duration
+	DBMaxOpenConns    int
+	DBMaxIdleConns    int
+	DBConnMaxLifetime time.Duration
+	LogLevel          slog.Level
 }
 
 // LoadConfig reads configuration from the environment and validates it.
@@ -397,6 +402,9 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("ACTIONS_CALLBACK_SECRET must be at least %d bytes", MinActionsCallbackSecretLen)
 	}
 	if err := loadActionLinks(&cfg); err != nil {
+		return nil, err
+	}
+	if err := loadSlackBot(&cfg); err != nil {
 		return nil, err
 	}
 

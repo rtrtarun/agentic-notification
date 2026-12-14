@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/event"
+	"github.com/agentpulse/notification-service/pkg/notification"
 )
 
 const (
@@ -105,6 +106,16 @@ func (l *Linker) Decorate(evt event.Event, body string) string {
 	return strings.TrimRight(body, "\r\n") + "\n\n" + actionsHead + "\n" + strings.Join(lines, "\n")
 }
 
+// ActionLinks returns the links of evt as message buttons, in the same order and with the same
+// tokens as Links. Like Links it never fails and does no I/O.
+func (l *Linker) ActionLinks(evt event.Event) []notification.ActionLink {
+	var out []notification.ActionLink
+	for _, link := range l.Links(evt) {
+		out = append(out, notification.ActionLink{Key: link.Key, Label: link.Label, URL: link.URL})
+	}
+	return out
+}
+
 // hasID reports whether the payload holds the id the action's callback needs.
 func hasID(payload map[string]any, act Action) bool {
 	id, ok := payload[act.IDField].(string)
@@ -143,4 +154,18 @@ func (d *Decorator) Decorate(ctx context.Context, j delivery.Job, body string) (
 		return body, nil
 	}
 	return d.linker.Decorate(evt, body), nil
+}
+
+// ActionLinks returns the buttons of the notification that job j is about, for a Slack message.
+// A notification that cannot be found has none; a failed read is an error (the job is retried).
+// The error never carries a link or a token.
+func (d *Decorator) ActionLinks(ctx context.Context, j delivery.Job) ([]notification.ActionLink, error) {
+	evt, ok, err := d.events.GetForRecipient(ctx, j.TenantID, j.RecipientID, j.EventID)
+	if err != nil {
+		return nil, fmt.Errorf("look up notification for its links: %w", err)
+	}
+	if !ok {
+		return nil, nil
+	}
+	return d.linker.ActionLinks(evt), nil
 }
