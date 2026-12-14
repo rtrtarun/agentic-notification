@@ -28,11 +28,13 @@ type fakePipeline struct {
 }
 
 func (f *fakePipeline) Handle(ctx context.Context, evt event.Event) (event.Event, error) {
+	// Count this call as active before announcing it: a test that has seen N entered signals
+	// reads active and must find all N counted.
+	n := atomic.AddInt32(&f.active, 1)
+	defer atomic.AddInt32(&f.active, -1)
 	if f.entered != nil {
 		f.entered <- struct{}{}
 	}
-	n := atomic.AddInt32(&f.active, 1)
-	defer atomic.AddInt32(&f.active, -1)
 	for {
 		p := atomic.LoadInt32(&f.peak)
 		if n <= p || atomic.CompareAndSwapInt32(&f.peak, p, n) {
