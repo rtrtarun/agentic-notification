@@ -158,3 +158,84 @@ func TestAZeroOffsetIsNotKept(t *testing.T) {
 		t.Fatalf("len = %d", snap.Len())
 	}
 }
+
+func tenantTask(tenantID string) event.Event {
+	return event.Event{ID: "t1", TenantID: tenantID, Source: "taskify", EventType: "task.assigned", AttentionClass: event.AttentionStandard, Payload: map[string]any{}}
+}
+
+func TestATenantAdjustmentOnlyShiftsThatTenantsEvents(t *testing.T) {
+	h := NewHeuristic().WithTuning(tuned(4,
+		Adjustment{TenantID: "acme", Source: "taskify", EventType: "task.assigned", Delta: -20, Version: 2, Summary: "approved by the app's admin"},
+		Adjustment{Source: "taskify", EventType: "task.assigned", Delta: 10, Summary: "workspace"},
+		Adjustment{TenantID: "globex", Source: "taskify", EventType: "task.assigned", Delta: 7, Version: 9, Summary: "globex"},
+	))
+	for name, c := range map[string]struct {
+		tenantID string
+		score    int
+		model    string
+	}{
+		"the app's tenant":   {"acme", 30, "heuristic-v1+tuned-2"},
+		"another tenant":     {"globex", 57, "heuristic-v1+tuned-9"},
+		"a tenant with none": {"initech", 50, "heuristic-v1"},
+		"case matters":       {"ACME", 50, "heuristic-v1"},
+		"the console":        {"", 60, "heuristic-v1+tuned-4"},
+		"the default tenant": {"default", 60, "heuristic-v1+tuned-4"},
+	} {
+		got, err := h.Classify(context.Background(), tenantTask(c.tenantID))
+		if err != nil || got.Score != c.score || got.Model != c.model {
+			t.Errorf("%s: score %d model %q (%v), want %d %q", name, got.Score, got.Model, err, c.score, c.model)
+		}
+	}
+}
+
+func TestATenantAdjustmentNeverReachesTheWorkspaceEvenWithoutAWorkspaceOne(t *testing.T) {
+	h := NewHeuristic().WithTuning(tuned(1, Adjustment{TenantID: "acme", Source: "taskify", EventType: "task.assigned", Delta: -20, Version: 1, Summary: "x"}))
+	for _, tenantID := range []string{"", "default"} {
+		if got, _ := h.Classify(context.Background(), tenantTask(tenantID)); got.Score != 50 || got.Model != ModelHeuristic {
+			t.Errorf("tenant %q: %+v", tenantID, got)
+		}
+	}
+	// A repository on a tenant event never selects a repository-scoped key: tenant adjustments have none.
+	evt := tenantTask("acme")
+	evt.Repository = "board"
+	if got, _ := h.Classify(context.Background(), evt); got.Score != 30 {
+		t.Errorf("a tenant event with a repository: %+v", got)
+	}
+}
+
+func TestATenantAdjustmentIsClampedAndNeverMakesAnEventCritical(t *testing.T) {
+	h := NewHeuristic().WithTuning(tuned(1, Adjustment{TenantID: "acme", Source: "taskify", EventType: "task.assigned", Delta: 1_000_000, Version: 1, Summary: "x"}))
+	got, err := h.Classify(context.Background(), tenantTask("acme"))
+	if err != nil || got.Score != 100 || got.Class == event.AttentionCritical || got.Class != event.AttentionStandard {
+		t.Fatalf("+huge = %+v (%v), want score 100 and standard", got, err)
+	}
+	plus20 := NewHeuristic().WithTuning(tuned(1, Adjustment{TenantID: "acme", Source: "taskify", EventType: "task.assigned", Delta: 20, Version: 1, Summary: "x"}))
+	got, _ = plus20.Classify(context.Background(), tenantTask("acme"))
+	if got.Score != 70 || got.Class != event.AttentionStandard {
+		t.Fatalf("+20 = %+v", got)
+	}
+	crit := tenantTask("acme")
+	crit.AttentionClass = event.AttentionCritical
+	if _, err := h.Classify(context.Background(), crit); !errors.Is(err, ErrCritical) {
+		t.Fatalf("a critical tenant event = %v, want ErrCritical", err)
+	}
+	if _, err := Guarded(h).Classify(context.Background(), crit); !errors.Is(err, ErrCritical) {
+		t.Fatalf("guarded: %v", err)
+	}
+}
+
+func TestTenantAdjustmentsGoStaleLikeTheWorkspacesAndTheKeysNeverMeet(t *testing.T) {
+	clock := tuneNow
+	tn := NewTuning(time.Minute).WithClock(func() time.Time { return clock })
+	tn.Set(1, []Adjustment{{TenantID: "acme", Source: "taskify", EventType: "task.assigned", Delta: -20, Version: 1, Summary: "x"}})
+	if tn.Len() != 1 {
+		t.Fatalf("len = %d", tn.Len())
+	}
+	clock = clock.Add(2 * time.Minute)
+	if got, _ := NewHeuristic().WithTuning(tn).Classify(context.Background(), tenantTask("acme")); got.Score != 50 || tn.Len() != 0 {
+		t.Fatalf("a stale snapshot must answer no adjustment: %+v", got)
+	}
+	if tenantTuningKey("t", "a", "b") == tuningKey("t\x1et", "a", "b") || strings.Contains(tuningKey("taskify", "task.assigned", "board"), "\x1e") {
+		t.Fatal("tenant and workspace keys must not meet")
+	}
+}

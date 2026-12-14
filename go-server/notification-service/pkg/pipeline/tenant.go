@@ -82,6 +82,9 @@ type Tenants struct {
 	// Links, when set, adds action links to the body of a critical event's inline email. Queued
 	// emails get theirs at send time from the dispatcher. Nil means no links.
 	Links TenantLinks
+	// Tuning is the snapshot of approved score adjustments the heuristic reads. Only the adjustments
+	// keyed to the event's own tenant ever apply to a tenant event. Nil means none.
+	Tuning *attention.Tuning
 	// Slack, when set, delivers Slack direct messages to app users: queued for standard events
 	// and best-effort inline for critical ones (see sendCriticalSlack). Nil means the slack
 	// channel is not delivered. SlackLinks adds the buttons; nil means none.
@@ -96,7 +99,7 @@ type Tenants struct {
 // heuristic only: a model configured with WithClassifier is never given a tenant event.
 func (p *Pipeline) WithTenants(t Tenants) *Pipeline {
 	p.tenants = &t
-	p.tenantClassifier = attention.Guarded(attention.NewHeuristic())
+	p.tenantClassifier = attention.Guarded(attention.NewHeuristic().WithTuning(t.Tuning))
 	return p
 }
 

@@ -116,6 +116,8 @@ type Server struct {
 	tenantFeedback *feedback.TenantService
 	// tenantAnalytics serves GET /v1/analytics/feedback; it only reads.
 	tenantAnalytics *insights.TenantFeedback
+	// tenantLearning serves /v1/learning/suggestions: app-submitted score suggestions.
+	tenantLearning  *learning.AppSuggestions
 	learning        *learning.Service
 	tuner           *learning.Tuner
 	tuning          *attention.Tuning
@@ -552,6 +554,7 @@ func (s *Server) initTenantNotify(repo event.Repository, cfg *config.Config) {
 		Preferences:     s.tenantPreferences,
 		Contacts:        s.contacts,
 		EmailConfigured: emailProvider(cfg) != nil,
+		Tuning:          s.tuning,
 	}
 	if s.actionLinker != nil {
 		tenants.Links = s.actionLinker
