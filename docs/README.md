@@ -29,7 +29,10 @@ flowchart LR
 | Set an environment variable | [Configuration reference](configuration.md) |
 | Find an endpoint | [API reference](api-reference.md) |
 | Integrate an app with the `/v1` API | [App integration](app-integration.md) |
-| Understand the design | [Architecture](architecture.md) |
+| Understand the design | [Technical manual](manual/README.md): [HLD](manual/hld.md), [LLD](manual/lld.md), [flows](manual/flows.md), [features](manual/features.md); [Architecture](architecture.md) |
+| Know why it is built this way | [Architecture decision records](adr/README.md) |
+| Review security and difficult cases | [Threat model](THREAT_MODEL.md), [edge cases](EDGE_CASES.md) |
+| Try the API in a browser | `/docs` on the Go service, with `API_DOCS_ENABLED=true` ([API reference](api-reference.md#interactive-reference)) |
 | Report an agent run | [Python SDK](../sdk/python/README.md), [API reference: agents](api-reference.md#agents), [MCP client set-up](deployment.md#mcp-clients-built-in-milestone-31-checked-with-real-clients-in-slice-39d) |
 | Go live, and see what is deployed, where, with which secrets and release | [Deployment](deployment.md), [deploy/](../deploy/README.md) |
 | Fix a problem | [Runbook](runbook.md) |
@@ -56,6 +59,10 @@ The side navigation is set in `mkdocs.yml` at the repository root: add a new pag
 docs/
 ├── README.md                this page: the home page of the site
 ├── getting-started/         quickstart and first events
+├── manual/                  technical manual in ASD-STE100: HLD, LLD, flows, features, settings
+├── adr/                     architecture decision records
+├── THREAT_MODEL.md          threats, mitigations, evidence and residual risk
+├── EDGE_CASES.md            difficult cases and the tests that prove them
 ├── configuration.md         every environment variable of the Go service
 ├── api-reference.md         every HTTP route, grouped by caller
 ├── app-integration.md       guide for app developers: the /v1 tenant API

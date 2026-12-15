@@ -207,7 +207,8 @@ These hold until the owner withdraws them.
 | Milestones and their records | [docs/milestones/README.md](docs/milestones/README.md), [docs/roadmap.md](docs/roadmap.md) |
 | Current milestone | [docs/milestones/milestone-40.md](docs/milestones/milestone-40.md), [tenant-api-plan.md](docs/milestones/tenant-api-plan.md) |
 | Docs vs code status | [docs/implementation-sync.md](docs/implementation-sync.md) |
-| Every environment variable, every endpoint | [docs/configuration.md](docs/configuration.md), [docs/api-reference.md](docs/api-reference.md) |
+| Every environment variable, every endpoint | [docs/configuration.md](docs/configuration.md), [docs/api-reference.md](docs/api-reference.md); `/docs` on the Go service with `API_DOCS_ENABLED=true` (spec in `pkg/apidocs/openapi.yaml`: add every new route there, a test fails otherwise) |
+| Design in depth, decisions, threats, edge cases | [docs/manual/](docs/manual/README.md) (ASD-STE100), [docs/adr/](docs/adr/README.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/EDGE_CASES.md](docs/EDGE_CASES.md) |
 | Shared HTTP contract | [docs/contract/](docs/contract/README.md) |
 | Deploying, settings, smoke checks | [docs/deployment.md](docs/deployment.md), [docs/runbook.md](docs/runbook.md) |
 | Java service | [docs/java-service.md](docs/java-service.md) |

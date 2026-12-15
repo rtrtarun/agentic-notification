@@ -21,6 +21,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `MAX_BODY_BYTES` | `1048576` | Request body limit on every route (`413` when exceeded) |
 | `REQUEST_TIMEOUT` | `25s` | Per-request deadline covering queries and delivery |
 | `OVERRIDES_ADMIN_ONLY` | `false` | Limits creating always and never notify overrides to admins |
+| `API_DOCS_ENABLED` | `false` | `true` serves the interactive API reference at `/docs` and the OpenAPI description at `/openapi.json`, with no key. Docker Compose turns it on. The pages describe the API and hold no data; leave it off on a public production service |
 
 ## Storage and scaling
 

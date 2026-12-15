@@ -10,6 +10,17 @@ Every HTTP route of the service, grouped by who calls it. Each response carries 
 - **API key only**: `X-API-Key` or `Authorization: Bearer`; a session is refused.
 - **HMAC**: the webhook's signature.
 
+## Interactive reference
+
+The Go service can serve this reference itself, like the `/docs` page of a FastAPI service:
+
+- `GET /docs`: an interactive page (Swagger UI). Select **Authorize**, enter the API key, then **Try it out** on any route.
+- `GET /openapi.json`: the OpenAPI 3.1 description of every route.
+
+Both are off unless `API_DOCS_ENABLED=true`. Docker Compose turns them on, so locally open <http://localhost:8080/docs>. They need no key and hold no data. The description lives in [`pkg/apidocs/openapi.yaml`](../go-server/notification-service/pkg/apidocs/openapi.yaml); two tests fail when a route and the description disagree. The Java service does not serve them.
+
+## Details
+
 The request and response details of each route are in its milestone record and, for the `/v1/` API, in the [app integration guide](app-integration.md). Request examples are in [your first events](getting-started/first-events.md).
 
 ## Health and metrics
@@ -18,6 +29,7 @@ The request and response details of each route are in its milestone record and, 
 |---|---|---|
 | `GET /health`, `GET /healthz` | none | Liveness and readiness (`/healthz` is the same answer, for app integrations that probe it) |
 | `GET /metrics` | key | Prometheus metrics |
+| `GET /docs`, `GET /openapi.json` | none | Interactive API reference and the OpenAPI description, when `API_DOCS_ENABLED=true` (Go only) |
 
 ## Sending events in
 

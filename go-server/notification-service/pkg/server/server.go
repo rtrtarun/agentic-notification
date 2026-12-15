@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/agentpulse/notification-service/pkg/actions"
+	"github.com/agentpulse/notification-service/pkg/apidocs"
 	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/attention"
 	"github.com/agentpulse/notification-service/pkg/attention/llm"
@@ -96,6 +97,8 @@ type Server struct {
 	appNotify *appnotify.Service
 	// inAppFeed serves GET /v1/tenants/{tenantId}/users/{userId}/in-app-feed; it only reads.
 	inAppFeed *feed.Service
+	// apiDocs serves /docs and /openapi.json; nil unless API_DOCS_ENABLED is true.
+	apiDocs *apidocs.Handler
 
 	// callbacks holds each tenant's callback URL; the signed sender is registered on the dispatcher.
 	callbacks *callbacks.Service
@@ -238,6 +241,12 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	if err := s.initSlackBot(); err != nil {
 		s.releaseOnStartupFailure()
 		return nil, err
+	}
+	if cfg.APIDocsEnabled {
+		if s.apiDocs, err = apidocs.New(); err != nil {
+			s.releaseOnStartupFailure()
+			return nil, fmt.Errorf("init api docs: %w", err)
+		}
 	}
 	s.initLearning()
 	s.initTuning(ctx)
