@@ -13,6 +13,8 @@ The API fails closed: with no `API_KEY` every protected route returns 503. Set `
 
 - **Environment variables:** every one, with its default, is in the [configuration reference](../../docs/configuration.md) (published at <https://rtrtarun.github.io/agentic-notification/configuration/>).
 - **Endpoints:** every route, its auth and its answers are in the [API reference](../../docs/api-reference.md); the `/v1/` tenant API is explained in the [app integration guide](../../docs/app-integration.md).
+- **Interactive reference:** with `API_DOCS_ENABLED=true` the service serves Swagger UI at `/docs` and the OpenAPI description at `/openapi.json` ([pkg/apidocs](pkg/apidocs/README.md)).
+- **How it works inside:** the [technical manual](../../docs/manual/README.md) (high-level and low-level design, every flow and feature, every setting) and the [architecture decision records](../../docs/adr/README.md).
 
 ## Testing
 

@@ -115,8 +115,32 @@ nav:
       - Your first events: getting-started/first-events.md
   - Configuration reference: configuration.md
   - Integrating an app: app-integration.md
+  - Technical manual:
+      - manual/README.md
+      - High-level design: manual/hld.md
+      - Low-level design: manual/lld.md
+      - Flows: manual/flows.md
+      - Features: manual/features.md
+      - Environment variables: manual/environment.md
   - Architecture:
       - Overview: architecture.md
+      - Decisions (ADR):
+          - adr/README.md
+          - 0001 Critical events bypass everything: adr/0001-critical-events-bypass-everything.md
+          - 0002 AI only in layer 2: adr/0002-ai-only-in-layer-2-with-heuristic-fallback.md
+          - 0003 Go owns the schema: adr/0003-go-owns-the-schema.md
+          - 0004 Tenant isolation: adr/0004-tenant-isolation-by-column.md
+          - 0005 Workers poll PostgreSQL: adr/0005-workers-poll-postgresql.md
+          - 0006 Providers behind an interface: adr/0006-providers-behind-an-interface.md
+          - 0007 Shared HTTP contract: adr/0007-shared-http-contract.md
+          - 0008 Action tokens out of logs: adr/0008-action-tokens-stay-out-of-logs.md
+          - 0009 Tenant rules table: adr/0009-tenant-rules-in-their-own-table.md
+          - 0010 One store contract: adr/0010-one-store-contract-for-memory-and-postgresql.md
+          - 0011 No vendor SDKs: adr/0011-standard-library-and-no-vendor-sdks.md
+          - 0012 Learning needs approval: adr/0012-learning-needs-admin-approval.md
+          - 0013 Embedded API reference: adr/0013-api-reference-embedded-and-off-by-default.md
+      - Threat model: THREAT_MODEL.md
+      - Edge cases: EDGE_CASES.md
       - Java service: java-service.md
       - Web console: frontend.md
       - Shared HTTP contract: contract/README.md

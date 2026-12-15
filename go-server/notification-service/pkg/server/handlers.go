@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentpulse/notification-service/pkg/apidocs"
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/notification"
 	"github.com/agentpulse/notification-service/pkg/pagination"
@@ -94,6 +95,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(v1ActionsPrefix, s.loggingMiddleware(s.timeoutMiddleware(http.HandlerFunc(s.actionsHandler))))
 	mux.Handle("/webhooks/github", s.corsMiddleware(s.loggingMiddleware(
 		s.webhookAuthMiddleware(s.timeoutMiddleware(http.HandlerFunc(s.githubWebhookHandler))))))
+	// The API reference has no key: it describes the API and holds no data. It is off by default,
+	// and with no CORS, so only a same-origin page reads it.
+	if s.apiDocs != nil {
+		docs := s.loggingMiddleware(s.timeoutMiddleware(s.apiDocs))
+		mux.Handle(apidocs.DocsPath, docs)
+		mux.Handle(apidocs.DocsPath+"/", docs)
+		mux.Handle(apidocs.SpecPath, docs)
+	}
 	return requestIDMiddleware(s.tracer.Middleware(traceRoute, mux))
 }
 

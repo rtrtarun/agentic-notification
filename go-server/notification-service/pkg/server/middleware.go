@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentpulse/notification-service/pkg/apidocs"
 	"github.com/agentpulse/notification-service/pkg/auth"
 	"github.com/agentpulse/notification-service/pkg/config"
 	"github.com/agentpulse/notification-service/pkg/util"
@@ -54,6 +55,7 @@ var knownRoutes = map[string]bool{
 	inboxPrefix:      true,
 	"/api/analytics": true, "/api/activity": true, "/api/rules": true, "/api/policies": true,
 	"/api/channels": true, "/api/deliveries": true, "/api/auth": true, "/api/users": true, "/api/audit": true, "/api/overrides": true, "/api/digests": true, "/api/explain": true, "/api/attention": true, "/api/learning": true, "/api/events": true, "/api/mcp": true, "/api/traces": true, "/api/me": true, "/api/integrations": true, "/api/preferences": true, "/api/stream": true,
+	apidocs.DocsPath: true, apidocs.SpecPath: true,
 }
 
 // v1ActionsPrefix is the route of the action links, and actionsRouteLabel the only name it has in
@@ -73,6 +75,10 @@ func routeLabel(path string) string {
 	}
 	if knownRoutes[path] {
 		return path
+	}
+	// The files of the API reference page share its label.
+	if strings.HasPrefix(path, apidocs.DocsPath+"/") {
+		return apidocs.DocsPath
 	}
 	// /v1/tenants/{tenantId}/... collapses to its collection: tenant and user ids are unbounded.
 	if rest, ok := strings.CutPrefix(path, "/v1/"); ok {

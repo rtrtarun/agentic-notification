@@ -33,6 +33,7 @@ type Config struct {
 	Address              string
 	APIKey               string
 	AllowUnauthenticated bool
+	APIDocsEnabled       bool // serve /openapi.json and Swagger UI at /docs, with no auth; off by default
 	DatabaseURL          string
 	RedisURL             string
 	RulesPath            string
@@ -233,6 +234,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if cfg.AllowUnauthenticated, err = envBool("ALLOW_UNAUTHENTICATED_API"); err != nil {
+		return nil, err
+	}
+	if cfg.APIDocsEnabled, err = envBool("API_DOCS_ENABLED"); err != nil {
 		return nil, err
 	}
 	dispatcherOn := true

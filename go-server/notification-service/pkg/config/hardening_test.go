@@ -85,6 +85,7 @@ func TestEmptyListVariablesOverrideDefaults(t *testing.T) {
 func TestHardeningRejectsInvalidValues(t *testing.T) {
 	tests := []struct{ env, value string }{
 		{"ALLOW_UNAUTHENTICATED_API", "maybe"},
+		{"API_DOCS_ENABLED", "maybe"},
 		{"REQUEST_TIMEOUT", "0"},
 		{"REQUEST_TIMEOUT", "soon"},
 		{"EVENT_RETENTION", "-1h"},

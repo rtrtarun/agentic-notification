@@ -1,0 +1,1189 @@
+openapi: 3.1.0
+info:
+  title: Attention Orchestration Platform API
+  version: 0.40.0
+  summary: The service decides when, where, whether and how to interrupt a person.
+  description: |
+    This document describes every HTTP route of the Go service.
+    The service serves this document at `/openapi.json` and an interactive page at `/docs`.
+    Both are available only when `API_DOCS_ENABLED=true`.
+
+    Critical events never go to AI. The service never merges, mutes, delays or holds a critical event.
+    The service delivers a critical event immediately, in the request.
+
+    The Java service serves the same routes, but not the `/v1/` routes, single sign-on or `/metrics`.
+  license:
+    name: Not chosen yet
+servers:
+  - url: /
+    description: This service
+tags:
+  - name: Health and metrics
+  - name: Ingest
+    description: Routes that send events and feedback into the service.
+  - name: App integrations
+    description: The `/v1/` API for app backends, such as Taskify. Go only. The API key is necessary; a session is refused.
+  - name: Console
+    description: Routes that the web console reads and changes.
+  - name: Learning
+    description: Suggestions and score adjustments made from feedback. An admin approves every change.
+  - name: Agents
+    description: Agent runs, traces and the Model Context Protocol.
+  - name: Accounts
+    description: Sign-in, sessions, users and the audit log.
+
+security:
+  - apiKey: []
+  - session: []
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: The service key. The service compares it in constant time.
+    bearer:
+      type: http
+      scheme: bearer
+      description: The same service key, sent as `Authorization Bearer`. The `/v1/` routes accept it.
+    session:
+      type: apiKey
+      in: cookie
+      name: attn_session
+      description: A signed-in person. A request that changes data must also send `X-CSRF-Token`.
+    githubSignature:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: The HMAC SHA-256 signature of the body, made with `GITHUB_WEBHOOK_SECRET`.
+
+  parameters:
+    tenantId:
+      name: tenantId
+      in: path
+      required: true
+      description: The app's tenant id. The service refuses `default` in every letter case.
+      schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'}
+    userId:
+      name: userId
+      in: path
+      required: true
+      description: The person's id in the app.
+      schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$'}
+    tenantIdQuery:
+      name: tenantId
+      in: query
+      required: true
+      description: The app's tenant id. The service refuses `default` in every letter case.
+      schema: {type: string}
+    id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+    limit:
+      name: limit
+      in: query
+      description: The maximum number of items to return.
+      schema: {type: integer, minimum: 1}
+    cursor:
+      name: cursor
+      in: query
+      description: The `nextCursor` value from the previous page.
+      schema: {type: string}
+
+  responses:
+    BadRequest:
+      description: The request is not correct. The message names the field.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthorized:
+      description: The key or the session is missing or not correct.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: The caller does not have the necessary role.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: The object does not exist, or it belongs to a different tenant.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    MethodNotAllowed:
+      description: The route does not accept this method. The `Allow` header names the methods.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    TooLarge:
+      description: The body is larger than `MAX_BODY_BYTES`.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: The service cannot do the request now. For `/v1/notify`, retry after `Retry-After` seconds.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: {type: string}
+      required: [error]
+    AttentionClass:
+      type: string
+      enum: [critical, standard, background]
+    Channel:
+      type: string
+      enum: [slack, email, in_app, webhook, digest]
+    Health:
+      type: object
+      properties:
+        status: {type: string, example: ok}
+        version: {type: string, example: 0.40.0}
+    NotificationRequest:
+      type: object
+      required: [agent, title]
+      properties:
+        agent:
+          type: object
+          required: [name]
+          properties:
+            name: {type: string}
+            owner: {type: string}
+            group: {type: string}
+        title: {type: string, maxLength: 200, description: One line. No line breaks.}
+        message: {type: string, maxLength: 20000}
+        emailRecipients: {type: array, maxItems: 20, items: {type: string, format: email}}
+        slackWebhookUrls: {type: array, maxItems: 10, items: {type: string, format: uri}}
+        teamsWebhookUrls: {type: array, maxItems: 10, items: {type: string, format: uri}}
+    AgentEvent:
+      type: object
+      required: [eventType]
+      properties:
+        id: {type: string, description: Optional. The same id sent two times stores one event.}
+        source: {type: string, default: agent}
+        eventType: {type: string, example: tool.call.failed}
+        repository: {type: string}
+        traceId: {type: string, description: The run. All steps of one run have the same trace id.}
+        parentEventId: {type: string, description: The step that started this step.}
+        agentName: {type: string}
+        severity: {type: string, description: Information only. A severity never makes an event critical.}
+        metadata: {type: object, additionalProperties: true}
+        payload: {type: object, additionalProperties: true}
+    Feedback:
+      type: object
+      required: [eventId, action]
+      properties:
+        eventId: {type: string}
+        action: {type: string, enum: [opened, dismissed, undo, always, never, reply]}
+        scope: {type: string, description: For always and never, what the override applies to.}
+        reason: {type: string}
+    Override:
+      type: object
+      required: [mode]
+      properties:
+        id: {type: string, readOnly: true}
+        source: {type: string}
+        eventType: {type: string}
+        repository: {type: string, description: 'Can contain * (for example acme/*).'}
+        mode: {type: string, enum: [always, never]}
+        createdBy: {type: string, readOnly: true}
+        note: {type: string}
+        createdAt: {type: string, format: date-time, readOnly: true}
+    Predicate:
+      type: object
+      required: [field]
+      properties:
+        field: {type: string, example: metadata.attempt}
+        op: {type: string, enum: [eq, ne, gt, gte, lt, lte, exists], default: eq}
+        value: {description: A string, a number or a boolean.}
+    Rule:
+      type: object
+      required: [name, when, then]
+      properties:
+        id: {type: string, readOnly: true}
+        name: {type: string}
+        description: {type: string}
+        when:
+          type: object
+          properties:
+            source: {type: string}
+            eventType: {type: string, description: 'Can contain *.'}
+            repository: {type: string, description: 'Can contain *.'}
+            payloadMatch: {type: array, items: {$ref: '#/components/schemas/Predicate'}}
+        then:
+          type: object
+          required: [attentionClass, reason]
+          properties:
+            attentionClass: {$ref: '#/components/schemas/AttentionClass'}
+            reason: {type: string}
+            adaptive: {type: boolean, description: Attention intelligence can move a standard event to background. Never on a critical rule.}
+            channels: {type: array, items: {type: string}, description: Never on a critical rule.}
+        disabled: {type: boolean}
+        locked: {type: boolean, readOnly: true, description: A locked rule cannot be changed, disabled or removed through the API.}
+    RuleSample:
+      type: object
+      properties:
+        source: {type: string}
+        eventType: {type: string}
+        repository: {type: string}
+        payload: {type: object, additionalProperties: true}
+    Preferences:
+      type: object
+      properties:
+        quietHours:
+          type: object
+          properties:
+            enabled: {type: boolean}
+            start: {type: string, example: '22:00'}
+            end: {type: string, example: '07:00'}
+            timezone: {type: string, example: Europe/London}
+        mutedSources: {type: array, items: {type: string}}
+        mutedRepositories: {type: array, items: {type: string}}
+    Contact:
+      type: object
+      description: PUT replaces the whole contact.
+      properties:
+        email: {type: string, format: email}
+        slackUserId: {type: string, example: U0123ABCD}
+        phone: {type: string, description: E.164 form.}
+    TenantPreferences:
+      type: object
+      description: PUT replaces the whole object. An empty object deletes it.
+      properties:
+        quietHours:
+          type: object
+          properties:
+            start: {type: string, example: '22:00'}
+            end: {type: string, example: '07:00'}
+            timezone: {type: string, example: Asia/Kolkata}
+        mutedEventTypes: {type: array, items: {type: string}}
+    TenantRule:
+      type: object
+      required: [tenantId, name, matchAny]
+      properties:
+        id: {type: string, readOnly: true}
+        tenantId: {type: string}
+        name: {type: string}
+        attentionClass: {$ref: '#/components/schemas/AttentionClass'}
+        matchAny:
+          type: array
+          items:
+            type: object
+            properties:
+              eventTypes: {type: array, items: {type: string}}
+              payloadMatch: {type: object, additionalProperties: true, description: A dotted payload path and the exact value it must equal.}
+        channels: {type: array, items: {$ref: '#/components/schemas/Channel'}, description: Narrows non-critical delivery only.}
+        bypassDigest: {type: boolean}
+    AppNotifyRequest:
+      type: object
+      required: [tenantId, userId, idempotencyKey, eventType, title]
+      properties:
+        tenantId: {type: string}
+        userId: {type: string}
+        idempotencyKey: {type: string, description: The same key sent again returns the first answer with duplicate true.}
+        source: {type: string, default: taskify}
+        eventType: {type: string, example: task.assigned}
+        title: {type: string}
+        body: {type: string}
+        channels: {type: array, items: {$ref: '#/components/schemas/Channel'}, description: Narrows non-critical delivery only.}
+        priorityHint: {type: string, description: A hint only. A hint never makes an event critical.}
+        payload:
+          type: object
+          additionalProperties: true
+          description: App data. `actionUrls` and `actionLabels` add action links (see the app integration guide).
+    AppNotifyResponse:
+      type: object
+      properties:
+        id: {type: string}
+        duplicate: {type: boolean}
+        attentionClass: {$ref: '#/components/schemas/AttentionClass'}
+        decisionStatus: {type: string, example: queued}
+    TenantFeedback:
+      type: object
+      required: [tenantId, userId, signal]
+      properties:
+        tenantId: {type: string}
+        userId: {type: string}
+        notificationId: {type: string}
+        taskId: {type: string}
+        signal: {type: string, enum: [opened, acted, dismissed, snoozed, muted]}
+        snoozeDuration: {type: string, description: Necessary when the signal is snoozed. For example 2h.}
+        reason: {type: string}
+        idempotencyKey: {type: string}
+    Callback:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string, format: uri, description: 'Must be https, and its host must be on ACTIONS_CALLBACK_ALLOWED_HOSTS.'}
+    TenantSuggestion:
+      type: object
+      required: [tenantId, eventPattern, delta]
+      properties:
+        tenantId: {type: string}
+        eventPattern:
+          type: object
+          properties:
+            source: {type: string}
+            eventType: {type: string}
+        delta: {type: integer, description: The score shift. At most LEARNING_MAX_ADJUSTMENT either way.}
+        signalCount: {type: integer, description: The evidence the app claims. The service counts its own evidence too.}
+        rationale: {type: string}
+    TenantDecision:
+      type: object
+      required: [tenantId, decision, decidedBy]
+      properties:
+        tenantId: {type: string}
+        decision: {type: string, enum: [approve, reject, retire]}
+        decidedBy: {type: string, maxLength: 128}
+    Credentials:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, format: password}
+
+paths:
+  /health:
+    get:
+      tags: [Health and metrics]
+      summary: Liveness and readiness
+      security: []
+      responses:
+        '200': {description: The service is ready., content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+  /healthz:
+    get:
+      tags: [Health and metrics]
+      summary: The same answer as /health, for app integrations that probe /healthz
+      security: []
+      responses:
+        '200': {description: The service is ready., content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+  /metrics:
+    get:
+      tags: [Health and metrics]
+      summary: Prometheus metrics (Go only)
+      description: Request counts and latency per route. Route labels come from a closed set.
+      responses:
+        '200': {description: Prometheus text format., content: {text/plain: {schema: {type: string}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /webhooks/github:
+    post:
+      tags: [Ingest]
+      summary: Ingest a GitHub event
+      description: |
+        The service checks the signature, normalizes the event and sends it through the pipeline.
+        A repeated `X-GitHub-Delivery` returns 200 with status duplicate and notifies nobody.
+      security: [{githubSignature: []}]
+      parameters:
+        - {name: X-GitHub-Event, in: header, required: true, schema: {type: string}, example: security_advisory}
+        - {name: X-GitHub-Delivery, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, additionalProperties: true}}}
+      responses:
+        '202': {description: The event is accepted. The body has the decision.}
+        '200': {description: The delivery id was seen before. Nothing is notified.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {description: The signature is missing or not correct.}
+        '503': {description: GITHUB_WEBHOOK_SECRET is not set.}
+  /notify:
+    post:
+      tags: [Ingest]
+      summary: Send a validated notification
+      description: The service tries every channel, also when one channel fails.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/NotificationRequest'}}}
+      responses:
+        '202': {description: The notification is accepted.}
+        '400': {description: 'The request is not correct, for example a webhook host that is not allowed.'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+  /feedback:
+    post:
+      tags: [Ingest]
+      summary: Record feedback on a workspace event
+      description: Always and never create an override.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Feedback'}}}
+      responses:
+        '201': {description: The feedback is recorded.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /events:
+    get:
+      tags: [Console]
+      summary: Recent events, newest first, without raw payloads
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+      responses:
+        '200': {description: A page of events and `nextCursor`.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /v1/tenants/{tenantId}/users/{userId}/contact:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/userId'
+    put:
+      tags: [App integrations]
+      summary: Set how a person can be reached
+      security: [{apiKey: []}, {bearer: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Contact'}}}}
+      responses:
+        '200': {description: The contact is stored.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    get:
+      tags: [App integrations]
+      summary: Read a person's contact
+      security: [{apiKey: []}, {bearer: []}]
+      responses:
+        '200': {description: The contact., content: {application/json: {schema: {$ref: '#/components/schemas/Contact'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [App integrations]
+      summary: Delete a person's contact
+      security: [{apiKey: []}, {bearer: []}]
+      responses:
+        '204': {description: The contact is deleted.}
+  /v1/tenants/{tenantId}/users/{userId}/preferences:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/userId'
+    put:
+      tags: [App integrations]
+      summary: Set a person's quiet hours and muted event types
+      description: The service applies them to non-critical events only.
+      security: [{apiKey: []}, {bearer: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TenantPreferences'}}}}
+      responses:
+        '200': {description: The preferences are stored.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+    get:
+      tags: [App integrations]
+      summary: Read a person's preferences
+      security: [{apiKey: []}, {bearer: []}]
+      responses:
+        '200': {description: The preferences., content: {application/json: {schema: {$ref: '#/components/schemas/TenantPreferences'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [App integrations]
+      summary: Delete a person's preferences
+      security: [{apiKey: []}, {bearer: []}]
+      responses:
+        '204': {description: The preferences are deleted.}
+  /v1/tenants/{tenantId}/users/{userId}/in-app-feed:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [App integrations]
+      summary: A person's in-app items, newest first
+      description: Held items stay in the feed with their `decisionStatus`. Merged duplicates do not show.
+      security: [{apiKey: []}, {bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+      responses:
+        '200': {description: A page of items and `nextCursor`.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+  /v1/tenants/{tenantId}/callback:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+    put:
+      tags: [App integrations]
+      summary: Set where the service calls the app back
+      description: The service signs each callback with `ACTIONS_CALLBACK_SECRET` and retries it on the delivery queue.
+      security: [{apiKey: []}, {bearer: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Callback'}}}}
+      responses:
+        '200': {description: 'The callback is stored. The body has url and updatedAt.'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+    get:
+      tags: [App integrations]
+      summary: Read the callback URL
+      security: [{apiKey: []}, {bearer: []}]
+      responses:
+        '200': {description: The callback.}
+        '404': {description: The callback is not set.}
+    delete:
+      tags: [App integrations]
+      summary: Delete the callback URL
+      security: [{apiKey: []}, {bearer: []}]
+      responses:
+        '204': {description: The callback is deleted.}
+  /v1/rules:
+    post:
+      tags: [App integrations]
+      summary: Create a tenant rule
+      description: The workspace's locked critical rules always run before tenant rules. An identical repeat returns the same id.
+      security: [{apiKey: []}, {bearer: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TenantRule'}}}}
+      responses:
+        '201': {description: The rule is created.}
+        '200': {description: An identical rule exists. The body has its id.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {description: A different rule with this name exists.}
+    get:
+      tags: [App integrations]
+      summary: List a tenant's rules
+      security: [{apiKey: []}, {bearer: []}]
+      parameters: [{$ref: '#/components/parameters/tenantIdQuery'}]
+      responses:
+        '200': {description: The rules.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /v1/rules/{id}:
+    delete:
+      tags: [App integrations]
+      summary: Delete a tenant rule
+      security: [{apiKey: []}, {bearer: []}]
+      parameters: [{$ref: '#/components/parameters/id'}, {$ref: '#/components/parameters/tenantIdQuery'}]
+      responses:
+        '204': {description: The rule is deleted.}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /v1/notify:
+    post:
+      tags: [App integrations]
+      summary: Send one notification to one person of an app
+      description: |
+        The service decides the event one time, when it arrives.
+        A critical event goes by email immediately, in the request, to that person's address only.
+        The service never gives a tenant event to a language model.
+      security: [{apiKey: []}, {bearer: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AppNotifyRequest'}}}}
+      responses:
+        '202': {description: The event is accepted., content: {application/json: {schema: {$ref: '#/components/schemas/AppNotifyResponse'}}}}
+        '200': {description: The idempotency key was seen before. The body has the stored values and duplicate true.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/feedback:
+    post:
+      tags: [App integrations]
+      summary: Record one person's signal about a notification or a task
+      description: The service stores the signal. It never changes routing.
+      security: [{apiKey: []}, {bearer: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TenantFeedback'}}}}
+      responses:
+        '202': {description: The signal is recorded.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {description: The notification belongs to a different tenant or person.}
+  /v1/analytics/feedback:
+    get:
+      tags: [App integrations]
+      summary: Read a feedback report for one tenant
+      description: Counts per event type and label. At most 1000 rows, then `truncated` is true.
+      security: [{apiKey: []}, {bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/tenantIdQuery'
+        - {name: since, in: query, description: 'RFC 3339. The default is 30 days ago. At most 366 days back.', schema: {type: string, format: date-time}}
+      responses:
+        '200': {description: The report.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+  /v1/learning/suggestions:
+    post:
+      tags: [App integrations]
+      summary: Propose a score shift for one event pattern
+      description: Nothing changes until a decision approves it. The service refuses patterns that a locked or critical rule covers.
+      security: [{apiKey: []}, {bearer: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TenantSuggestion'}}}}
+      responses:
+        '201': {description: The suggestion is stored. An identical repeat also returns 201.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {description: A critical or locked rule covers this pattern.}
+        '409': {description: The tenant has too many open suggestions.}
+    get:
+      tags: [App integrations]
+      summary: List a tenant's suggestions
+      security: [{apiKey: []}, {bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/tenantIdQuery'
+        - {name: status, in: query, schema: {type: string}}
+      responses:
+        '200': {description: The suggestions, with claimed and counted evidence.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /v1/learning/suggestions/{id}/decision:
+    post:
+      tags: [App integrations]
+      summary: Approve, reject or retire a suggestion
+      security: [{apiKey: []}, {bearer: []}]
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TenantDecision'}}}}
+      responses:
+        '200': {description: The decision is recorded.}
+        '403': {description: A critical or locked rule now covers this pattern.}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: The suggestion is not in a state that accepts this decision.}
+  /v1/actions/{token}:
+    parameters:
+      - {name: token, in: path, required: true, description: A signed, single-use token. It is a secret. Logs show only the route template., schema: {type: string}}
+    get:
+      tags: [App integrations]
+      summary: Show the confirmation page of an action link
+      description: This changes nothing. The token is the authority, so no key is necessary.
+      security: []
+      responses:
+        '200': {description: The confirmation page., content: {text/html: {schema: {type: string}}}}
+        '404': {description: The link is not valid.}
+        '410': {description: The link expired or was used.}
+    post:
+      tags: [App integrations]
+      summary: Do the action of the link one time
+      description: The service sends one signed callback and records one feedback signal, in one transaction.
+      security: []
+      requestBody:
+        required: true
+        content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {csrf: {type: string}}}}}
+      responses:
+        '200': {description: The action is done, or it was done before., content: {text/html: {schema: {type: string}}}}
+        '400': {description: The form is not correct.}
+        '403': {description: The csrf value is not correct.}
+        '404': {description: The link is not valid.}
+        '410': {description: The link expired.}
+        '503': {description: Callbacks are not ready for this tenant. The link stays valid.}
+
+  /api/events:
+    get:
+      tags: [Agents]
+      summary: Recent events, with a filter for one run
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+        - {name: traceId, in: query, schema: {type: string}}
+      responses:
+        '200': {description: A page of events.}
+    post:
+      tags: [Agents]
+      summary: Ingest one agent step
+      description: The step goes through the same pipeline as a webhook. An agent cannot make its own event critical.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AgentEvent'}}}}
+      responses:
+        '202': {description: The step is accepted. The body has the decision.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/traces:
+    get:
+      tags: [Agents]
+      summary: List agent runs
+      responses:
+        '200': {description: The runs.}
+  /api/traces/{id}:
+    get:
+      tags: [Agents]
+      summary: One run and its ordered steps, with the decision of each step
+      parameters: [{$ref: '#/components/parameters/id'}]
+      responses:
+        '200': {description: The run.}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/mcp:
+    post:
+      tags: [Agents]
+      summary: Model Context Protocol over HTTP
+      description: One JSON-RPC message for each request. Tools are publish_event, get_recent_events, notify_user and explain_decision.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+      responses:
+        '200': {description: The JSON-RPC answer.}
+
+  /api/notifications:
+    get:
+      tags: [Console]
+      summary: The inbox
+      parameters:
+        - {name: q, in: query, schema: {type: string}}
+        - {name: source, in: query, schema: {type: string}}
+        - {name: repo, in: query, schema: {type: string}}
+        - {name: priority, in: query, schema: {type: string}}
+        - {name: outcome, in: query, schema: {type: string}}
+        - {name: read, in: query, schema: {type: boolean}}
+        - {name: archived, in: query, schema: {type: boolean}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: sort, in: query, schema: {type: string, enum: [newest, oldest, priority, lowest, updated]}}
+        - $ref: '#/components/parameters/cursor'
+        - {name: page, in: query, schema: {type: integer}}
+        - {name: pageSize, in: query, schema: {type: integer}}
+      responses:
+        '200': {description: A page of notifications.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/notifications/mark-all-read:
+    post:
+      tags: [Console]
+      summary: Mark every notification as read
+      responses:
+        '200': {description: The notifications are marked.}
+  /api/notifications/bulk-actions:
+    post:
+      tags: [Console]
+      summary: Do one action on many notifications
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, action]
+              properties:
+                ids: {type: array, items: {type: string}}
+                action: {type: string}
+                minutes: {type: integer}
+                priority: {type: string}
+      responses:
+        '200': {description: The action is done.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/notifications/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [Console]
+      summary: One notification, with its rule, decision and timeline
+      responses:
+        '200': {description: The notification.}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Console]
+      summary: Change read, archived or priority
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                read: {type: boolean}
+                archived: {type: boolean}
+                priority: {type: string}
+      responses:
+        '200': {description: The notification is changed.}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [Console]
+      summary: Delete a notification from the inbox
+      responses:
+        '204': {description: The notification is deleted.}
+  /api/notifications/{id}/{action}:
+    post:
+      tags: [Console]
+      summary: Acknowledge, resolve or snooze a notification
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - {name: action, in: path, required: true, schema: {type: string, enum: [acknowledge, resolve, snooze]}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: For snooze only. Send minutes or until.
+              properties:
+                minutes: {type: integer}
+                until: {type: string, format: date-time}
+      responses:
+        '200': {description: The action is done.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/analytics:
+    get:
+      tags: [Console]
+      summary: Overview and analytics data
+      parameters: [{name: range, in: query, schema: {type: string, enum: [24h, 7d, 30d]}}]
+      responses:
+        '200': {description: The analytics.}
+  /api/activity:
+    get:
+      tags: [Console]
+      summary: Recent activity
+      parameters: [{$ref: '#/components/parameters/limit'}]
+      responses:
+        '200': {description: The activity.}
+  /api/rules:
+    get:
+      tags: [Console]
+      summary: List the workspace rules
+      responses:
+        '200': {description: The rules.}
+    post:
+      tags: [Console]
+      summary: Create a rule (admin)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Rule'}}}}
+      responses:
+        '201': {description: The rule is created.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/rules/reorder:
+    post:
+      tags: [Console]
+      summary: Change the order of the unlocked rules (admin)
+      description: Locked rules always run first.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {ids: {type: array, items: {type: string}}}}}}
+      responses:
+        '200': {description: The order is changed.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/rules/test:
+    post:
+      tags: [Console]
+      summary: Dry-run the rules on a sample event
+      description: This changes nothing. Every signed-in person can use it.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RuleSample'}}}}
+      responses:
+        '200': {description: The steps and the rule that decided.}
+  /api/rules/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [Console]
+      summary: Read one rule
+      responses:
+        '200': {description: The rule.}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Console]
+      summary: Change a rule (admin)
+      description: A locked rule cannot be changed.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Rule'}}}}
+      responses:
+        '200': {description: The rule is changed.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    delete:
+      tags: [Console]
+      summary: Delete a rule (admin)
+      description: A locked rule cannot be deleted.
+      responses:
+        '204': {description: The rule is deleted.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/policies:
+    get:
+      tags: [Console]
+      summary: The guardrails, the classes and the policy summary
+      responses:
+        '200': {description: The summary.}
+  /api/channels:
+    get:
+      tags: [Console]
+      summary: Every channel, with a masked target and whether it is configured
+      responses:
+        '200': {description: The channels.}
+  /api/channels/{id}/test:
+    post:
+      tags: [Console]
+      summary: Send one labelled test message through one channel (admin)
+      parameters: [{$ref: '#/components/parameters/id'}]
+      responses:
+        '200': {description: The test message is sent.}
+        '404': {description: The channel does not exist.}
+        '409': {description: The channel is not configured.}
+        '429': {description: A test was sent too recently. Retry after Retry-After seconds.}
+        '502': {description: The channel did not accept the message.}
+  /api/integrations:
+    get:
+      tags: [Console]
+      summary: The status of each integration
+      responses:
+        '200': {description: The integrations.}
+  /api/deliveries:
+    get:
+      tags: [Console]
+      summary: The delivery log and queue, with counts by status
+      description: The answer has no targets and no message text.
+      parameters: [{$ref: '#/components/parameters/limit'}]
+      responses:
+        '200': {description: The deliveries.}
+  /api/deliveries/{id}/retry:
+    post:
+      tags: [Console]
+      summary: Send a dead delivery again (admin)
+      parameters: [{$ref: '#/components/parameters/id'}]
+      responses:
+        '200': {description: The delivery is queued again.}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: The delivery is not dead.}
+  /api/preferences:
+    get:
+      tags: [Console]
+      summary: Workspace quiet hours and mutes
+      responses:
+        '200': {description: The preferences.}
+    put:
+      tags: [Console]
+      summary: Change the workspace preferences (admin)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Preferences'}}}}
+      responses:
+        '200': {description: The preferences are changed.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/me/preferences:
+    get:
+      tags: [Console]
+      summary: The signed-in person's preferences, with the workspace preferences
+      security: [{session: []}]
+      responses:
+        '200': {description: The preferences and the personal flag.}
+    put:
+      tags: [Console]
+      summary: Change the signed-in person's preferences
+      security: [{session: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Preferences'}}}}
+      responses:
+        '200': {description: The preferences are changed.}
+  /api/overrides:
+    get:
+      tags: [Console]
+      summary: List always and never notify choices
+      responses:
+        '200': {description: The overrides.}
+    post:
+      tags: [Console]
+      summary: Create an always or never notify choice
+      description: With OVERRIDES_ADMIN_ONLY=true, only an admin can create one. An override never applies to a critical event.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Override'}}}}
+      responses:
+        '201': {description: The override is created.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/overrides/{id}:
+    delete:
+      tags: [Console]
+      summary: Delete an override
+      parameters: [{$ref: '#/components/parameters/id'}]
+      responses:
+        '204': {description: The override is deleted.}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/digests:
+    get:
+      tags: [Console]
+      summary: List digests
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - {name: scope, in: query, description: Use me for the signed-in person's own digests., schema: {type: string, enum: [me]}}
+      responses:
+        '200': {description: The digests.}
+  /api/digests/generate:
+    post:
+      tags: [Console]
+      summary: Make a digest now
+      description: An admin can make the workspace digest. Each person can make their own with scope me.
+      parameters:
+        - {name: scope, in: query, schema: {type: string, enum: [me]}}
+      responses:
+        '201': {description: The digest is made.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/digests/{id}:
+    get:
+      tags: [Console]
+      summary: Read one digest
+      parameters: [{$ref: '#/components/parameters/id'}]
+      responses:
+        '200': {description: The digest.}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/explain/{eventId}:
+    get:
+      tags: [Console]
+      summary: The plain-language reason for a decision
+      description: The answer says whether the heuristic or a model wrote the wording.
+      parameters: [{name: eventId, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: The explanation.}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/attention/status:
+    get:
+      tags: [Console]
+      summary: The active engine, the breaker state and the fallbacks (admin)
+      responses:
+        '200': {description: The status.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/stream:
+    get:
+      tags: [Console]
+      summary: Server-sent events for live updates
+      responses:
+        '200': {description: An event stream., content: {text/event-stream: {schema: {type: string}}}}
+
+  /api/learning/suggestions:
+    get:
+      tags: [Learning]
+      summary: Suggestions made from feedback
+      responses:
+        '200': {description: The suggestions.}
+  /api/learning/suggestions/{id}/{action}:
+    post:
+      tags: [Learning]
+      summary: Apply or dismiss a suggestion (admin)
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - {name: action, in: path, required: true, schema: {type: string, enum: [apply, dismiss]}}
+      responses:
+        '200': {description: The suggestion is resolved.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/learning/adjustments:
+    get:
+      tags: [Learning]
+      summary: Learned score adjustments
+      parameters: [{name: status, in: query, schema: {type: string, enum: [proposed, active, rejected, retired]}}]
+      responses:
+        '200': {description: The adjustments.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/learning/adjustments/{id}/{action}:
+    post:
+      tags: [Learning]
+      summary: Approve, reject or retire an adjustment (admin)
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - {name: action, in: path, required: true, schema: {type: string, enum: [approve, reject, retire]}}
+      responses:
+        '200': {description: The decision is recorded.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: The adjustment is not in a state that accepts this decision.}
+  /api/learning/runs:
+    get:
+      tags: [Learning]
+      summary: Learning runs
+      responses:
+        '200': {description: The runs.}
+    post:
+      tags: [Learning]
+      summary: Start a learning run (admin)
+      parameters: [{name: wait, in: query, description: true waits for the run to end., schema: {type: boolean}}]
+      responses:
+        '202': {description: The run started.}
+        '200': {description: The run ended (with wait=true).}
+        '409': {description: A run is already in progress.}
+
+  /api/auth/status:
+    get:
+      tags: [Accounts]
+      summary: Sign-in options and whether sign-up is open
+      security: []
+      responses:
+        '200': {description: The status.}
+  /api/auth/login:
+    post:
+      tags: [Accounts]
+      summary: Sign in with email and password
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Credentials'}}}}
+      responses:
+        '200': {description: Signed in. The session cookie is set.}
+        '401': {description: The email or the password is not correct.}
+        '403': {description: 'The account is pending or rejected. The body has code pending or rejected.'}
+  /api/auth/signup:
+    post:
+      tags: [Accounts]
+      summary: Ask for an account
+      description: Available only with AUTH_SIGNUP=approval. The account is pending until an admin approves it.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                name: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '201': {description: The account is pending.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {description: Sign-up is off.}
+  /api/auth/oidc/start:
+    get:
+      tags: [Accounts]
+      summary: Start single sign-on (Go only)
+      security: []
+      responses:
+        '302': {description: Go to the identity provider.}
+        '404': {description: Single sign-on is not configured.}
+  /api/auth/oidc/callback:
+    get:
+      tags: [Accounts]
+      summary: The identity provider returns here (Go only)
+      security: []
+      responses:
+        '302': {description: Signed in. Go to the console.}
+        '400': {description: The sign-in state is not correct.}
+  /api/auth/logout:
+    post:
+      tags: [Accounts]
+      summary: Sign out
+      responses:
+        '204': {description: Signed out. The session is deleted.}
+  /api/auth/me:
+    get:
+      tags: [Accounts]
+      summary: The signed-in person
+      responses:
+        '200': {description: The person.}
+  /api/auth/password:
+    post:
+      tags: [Accounts]
+      summary: Change the signed-in person's password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current, next]
+              properties:
+                current: {type: string, format: password}
+                next: {type: string, format: password}
+      responses:
+        '204': {description: The password is changed.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/users:
+    get:
+      tags: [Accounts]
+      summary: List users (admin)
+      responses:
+        '200': {description: The users.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Accounts]
+      summary: Create a user (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                name: {type: string}
+                role: {type: string, enum: [admin, member]}
+                password: {type: string, format: password}
+      responses:
+        '201': {description: The user is created.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/users/{id}:
+    patch:
+      tags: [Accounts]
+      summary: Change a user, or approve or reject a pending account (admin)
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                role: {type: string}
+                disabled: {type: boolean}
+                password: {type: string, format: password}
+                status: {type: string, enum: [active, rejected]}
+      responses:
+        '200': {description: The user is changed.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/audit:
+    get:
+      tags: [Accounts]
+      summary: The security log (admin)
+      responses:
+        '200': {description: The audit entries.}
+        '403': {$ref: '#/components/responses/Forbidden'}

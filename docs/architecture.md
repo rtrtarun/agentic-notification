@@ -1,6 +1,6 @@
 # Attention Orchestration Platform: Architecture
 
-*Status as of 2026-12-14, `master` after milestone 40. The `/v1` tenant API of milestone 40 (Go only) is described in section 10.7, the [app integration guide](app-integration.md) and the [API reference](api-reference.md). The Go backend and console are described as of milestone 33, with learning score tuning (milestone 38) in the endpoint list; the Java service, which now matches Go for everything in [java-service.md](java-service.md) "What it does today", is described there, and the live status of both is [implementation-sync.md](implementation-sync.md). Sections 3, 5, 12, 13, 14, 19 and 22 and the terminology table in section 4 are current. The flows, contracts and diagrams in sections 6 to 11 and 15 to 18 describe the original pipeline; later milestones extended them and the milestone records (in [archived/milestones/](archived/milestones/)) are the detailed record, so check one before relying on a detail there.*
+*Status as of 2026-12-15, `master` after milestone 40. **For the current design in depth, read the [technical manual](manual/README.md)** (HLD, LLD, every flow, feature and setting, checked against the code on 2026-12-15), the [decision records](adr/README.md), the [threat model](THREAT_MODEL.md) and the [edge cases](EDGE_CASES.md). Sections 15 to 17 of this page were redrawn from the code on the same date. The `/v1` tenant API of milestone 40 (Go only) is described in section 10.7, the [app integration guide](app-integration.md) and the [API reference](api-reference.md). The Go backend and console are described as of milestone 33, with learning score tuning (milestone 38) in the endpoint list; the Java service, which now matches Go for everything in [java-service.md](java-service.md) "What it does today", is described there, and the live status of both is [implementation-sync.md](implementation-sync.md). Sections 3, 5, 12, 13, 14, 19 and 22 and the terminology table in section 4 are current. The flows, contracts and diagrams in sections 6 to 11 and 15 to 18 describe the original pipeline; later milestones extended them and the milestone records (in [archived/milestones/](archived/milestones/)) are the detailed record, so check one before relying on a detail there.*
 *Scope of this document: the Go backend (`go-server/notification-service`) and the web console (`apps/web`), with the Java service and the deployment files described where they touch them.*
 
 > **Notifications are cheap. Human attention is expensive.**
@@ -133,7 +133,7 @@ The product is **four layers around one invariant**.
 
 **The invariant, "never suppress" bucket:** security alerts, P1 incidents, payment failures and outages are `critical`. They skip Layer 2 entirely, are never merged by deduplication, are never muted, delayed, budgeted, deferred to a worker or changed by a suggestion, and are delivered synchronously, to every configured channel, before being recorded. An AI agent reporting its own step cannot make that step critical: only a rule decides the class. Each milestone from 25 on carries tests that pin this.
 
-### What exists (as of Milestone 33)
+### What exists (milestone 33, plus 34 to 40 below)
 
 - **Ingestion:** GitHub webhooks (HMAC, replay-safe IDs) and agent events (`POST /api/events`), both through the same pipeline; `/notify` for direct messages; an MCP server over stdio and `POST /api/mcp`.
 - **Layer 1:** rules edited at run time (conditions on source, type, repository and payload predicates; optional per-rule channels; locked critical rules; strict YAML), deduplication and threading (in process or Redis; agent runs are one thread), quiet hours and mutes, always and never overrides, a rolling attention budget, an asynchronous worker that can take the attention step off the ingest path and release events held for quiet hours.
@@ -144,15 +144,16 @@ The product is **four layers around one invariant**.
 - **Reading:** an inbox with state, filters and bulk actions, all notifications, activity, analytics, traces, digests, explanations, live updates, cursor pagination.
 - **The console** (`apps/web`, React and TypeScript): 15 screens including Traces, five colour themes, nine languages (the newest screens are English only), and a complete demo mode that powers the hosted site.
 - **Operations:** Prometheus metrics, structured logs with request IDs, `traceparent` propagation and span logs, retention, graceful shutdown, Docker Compose, Kubernetes manifests, GitHub Pages and GHCR workflows.
-- **Size:** 33 Go packages and two commands, about 690 Go test functions (milestone 36 count), 238 Vitest tests, and 376 Java tests offline (milestone 39b).
+- **Since milestone 33:** the Java service at parity for the core (milestones 34 to 39b, an 18-file shared contract); learning score tuning with admin approval (38); OTLP span export (39c); the Go-only `/v1` tenant API for app integrations (40): contacts, per-person preferences and budgets, tenant rules, `POST /v1/notify`, feedback and a feedback report, signed callbacks, single-use action links, the in-app feed, Slack direct messages through a bot, and app-submitted learning suggestions; and an interactive API reference at `/docs` (`API_DOCS_ENABLED`).
+- **Size (milestone 36 count, not updated since):** 33 Go packages and two commands, about 690 Go test functions (milestone 36 count), 238 Vitest tests, and 376 Java tests offline (milestone 39b).
 
 ### What is not as complete as it looks
 
 1. **Several parts have only run against fakes.** The PostgreSQL stores added in milestones 22 to 32, the Redis budget script, the Ollama and Claude adapters, Novu, SNS, OpenID Connect and the MCP server were tested against in-memory stores, local fake servers or recorded shapes. The PostgreSQL and Redis parts are exercised by integration tests that run only in CI, where they passed (section 12.2). What remains unproven is everything that needs a real third-party service: Ollama, Claude, Novu, SNS, an OpenID provider and a real MCP client.
 2. **NATS is not used.** It is named in the intended stack (`AGENTS.md`) but is not in the Compose file and nothing publishes or consumes. The asynchronous worker polls a PostgreSQL queue; delivery polls too.
 3. **A second implementation exists.** `java-server/` is a parallel notification service that this work did not review, and its CI job failed. **Decision (project owner): it is being implemented to the same standard as the Go service**, milestone by milestone. Milestone 34 built the core (rules, dedup, critical delivery, PostgreSQL persistence in the Go schema) and a shared HTTP contract (`docs/contract`); the rest follows.
-4. **Delivery targets are workspace-wide.** Personal digests are stored and readable in the app but not delivered to a person, because jobs deliberately hold no address.
-5. **Tracing is context propagation and span logs**, not an OpenTelemetry exporter.
+4. **Workspace delivery targets are workspace-wide.** Personal digests are stored and readable in the app but not delivered to a person. App tenants (milestone 40) do get per-person delivery: the dispatcher reads each person's address from `contacts` at send time.
+5. **Tracing** is `traceparent` propagation, span logs and, since milestone 39c, an OTLP/HTTP exporter (`OTEL_EXPORTER_OTLP_ENDPOINT`).
 6. **Learning is advisory.** It proposes rule and override changes; an admin applies them. Nothing changes silently.
 7. **Newer console screens are English only**, and have no fields yet for rule predicates, per-rule channels or personal preferences (API only).
 8. **Two overlapping send paths remain:** `POST /notify` and the event pipeline.
@@ -385,7 +386,7 @@ The `pipeline.Pipeline` is the single place where *decide* happens, for three re
 
 ## 9. Component Inventory
 
-Fifteen library packages plus the entry point.
+The table lists the fifteen packages of the original pipeline. The service now has 40 packages and three commands; the full list is in the [LLD, section 1.1](manual/lld.md#11-packages).
 
 | Package | Role | Key types and functions | Layer |
 |---|---|---|---|
@@ -801,9 +802,9 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Item | Detail |
 |---|---|
 | Real services | PostgreSQL stores, Redis budget, Ollama, Claude, Novu, SNS, OpenID Connect and MCP clients were not exercised end to end by the author |
-| Per-person delivery | Personal digests are stored, not delivered; delivery targets are workspace-wide |
+| Per-person delivery | Workspace: personal digests are stored, not delivered. App tenants: delivered per person (milestone 40) |
 | Learning | Suggests; never applies on its own; reads the newest 1000 events |
-| Tracing | `traceparent` and span logs only; no collector export |
+| Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
 | Event window | Digests, traces and learning read the newest 1000 events |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
 | Java service | Matches Go for the core, `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b, 18-file shared contract); SMS, Novu, metrics, inbox, retention, single sign-on and a language model to follow (milestones 41 to 47). The `/v1` tenant API (milestone 40) is Go only; its contract files 19 to 24 are marked `goOnly` and Java reports them as skipped |
@@ -821,7 +822,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | **Per-person delivery** | Resolve a person's address at send time without storing it in jobs; deliver personal digests; per-person schedules and budgets |
 | **Console completeness** | Screens for predicates, per-rule channels, personal preferences and "my digest"; translations for the newer screens; component-level tests |
 | **Queue and scale** | Move the worker and delivery from polling to NATS (or another queue) if polling stops being enough; share the circuit breaker across replicas |
-| **Observability** | An OpenTelemetry exporter for the spans already recorded |
+| **Observability** | Done in milestone 39c (OTLP/HTTP exporter, both services) |
 | **Product** | Event replay, an agent registry, multi-tenancy and billing for the hosted offering |
 | **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Next: span export (39c), then channels, metrics, inbox and retention (milestones 41 to 43), extending the contract each time |
 | **Housekeeping** | Reconcile the two `k8s/` directories; raise packages below 80 percent coverage |
@@ -838,11 +839,11 @@ What the plan and vision say versus what is built.
 | Layer 2 AI | Classify, group, digest, schedule, learn, explain | Heuristic plus optional Ollama and Claude; digests; explanations; budget and worker; suggestions from feedback | Models not exercised against the real services; learning is advisory |
 | Layer 3 delivery | Novu via abstraction; email, Slack, SMS | SMTP, Novu, Slack, Teams, SMS, durable queue | Novu not run against the real service |
 | Layer 4 feedback | Opened, dismissed, undo, always, never, replies; training signals | Stored, attributed, overrides, learning suggestions | None known |
-| Data | PostgreSQL events, decisions, feedback, preferences | 15 tables covering events, inbox state, trail, preferences, personal preferences, rules, delivery jobs, users, identities, sessions, feedback, overrides, digests, suggestions, audit | PostgreSQL paths proven only in CI |
+| Data | PostgreSQL events, decisions, feedback, preferences | 22 tables (section 15): the workspace tables plus learning adjustments and runs, and the tenant tables of milestone 40 (contacts, tenant rules, tenant preferences, callbacks, used action tokens) | PostgreSQL paths proven only in CI |
 | Cache | Redis for dedup keys and budget counters | Redis dedup and budget | Budget script proven only in CI |
 | Messaging | NATS event bus | Not used | Deferred; PostgreSQL queue instead |
 | Security | Auth, hardening | API key, accounts, sessions, CSRF, roles, OIDC, audit, HMAC, SSRF controls, strict STARTTLS option | OIDC not run against a real provider |
-| Observability | Logging, tracing | Logs, request IDs, Prometheus, `traceparent` and span logs | No collector export |
+| Observability | Logging, tracing | Logs, request IDs, Prometheus, `traceparent`, span logs, OTLP export | None known |
 | Integration | MCP server, SDK, agent registry, replay | MCP server (stdio and HTTP), Python SDK, agent events and traces | Agent registry and replay not built; MCP not tried with a real client |
 | UI | Dashboard, digest UI, traces | 15 screens, demo mode, themes, languages | Newer screens English only |
 | Docs | Accurate status | Reconciled in milestone 33 | Keep `implementation-sync.md` current |
@@ -852,199 +853,194 @@ What the plan and vision say versus what is built.
 
 ## 15. 🗃️ ER Diagram (Entity Relationship)
 
-The only table that exists is `events`. Feedback currently lives in memory. The planned tables are shown dashed in the second diagram.
+Redrawn from `pkg/db/migrate.go` on 2026-12-15. The schema has 22 tables. Relations are logical: there are no foreign keys, so retention can delete old events without cascading. Every column and owner package is listed in the [LLD, section 6](manual/lld.md#6-data-model).
 
 ```mermaid
 erDiagram
+    EVENTS ||--o| NOTIFICATION_STATE : "inbox state"
+    EVENTS ||--o{ EVENT_TRAIL : "user actions"
+    EVENTS ||--o{ DELIVERY_JOBS : "queued or logged sends"
+    EVENTS ||--o{ FEEDBACK : "signals"
+    EVENTS ||--o{ EVENTS : "merged_into"
+    OVERRIDES ||--o{ FEEDBACK : "made by always or never"
+    USERS ||--o{ SESSIONS : "signed in"
+    USERS ||--o{ USER_IDENTITIES : "single sign-on"
+    USERS ||--o| USER_PREFERENCES : "personal"
+    USERS ||--o{ AUDIT_LOG : "actor"
+    LEARNING_RUNS ||--o{ LEARNING_ADJUSTMENTS : "proposes"
+    CONTACTS ||--o{ DELIVERY_JOBS : "address read at send time"
+    TENANT_CALLBACKS ||--o{ DELIVERY_JOBS : "callback jobs"
+    ACTION_TOKENS_USED ||--o| DELIVERY_JOBS : "one callback per click"
     EVENTS {
-        text id PK "github-event-delivery id"
-        text source "NOT NULL"
-        text event_type "NOT NULL"
-        text repository
-        text attention_class "NOT NULL default standard"
+        text id PK
+        text tenant_id "default = workspace"
+        text recipient_id
+        text idempotency_key
+        text attention_class
         text decision_status
-        text decision_reason
-        text decision_model_version
-        double decision_confidence
-        text decision_matched_rule
-        jsonb payload "NOT NULL default empty"
         text dedup_key
-        text thread_id "indexed"
-        text merged_into "id of original event"
-        timestamptz created_at "NOT NULL, indexed"
+        text thread_id
+        text merged_into
+        text attention_state
+        text trace_id
+        bool in_app
+        jsonb payload
+        timestamptz created_at
     }
-    EVENTS ||--o{ EVENTS : "merged_into (logical)"
+    DELIVERY_JOBS {
+        text id PK
+        text event_id "UNIQUE with channel"
+        text channel
+        text status "pending sending sent dead"
+        int attempts
+        timestamptz next_attempt_at
+        timestamptz lease_until
+        bool direct
+        text tenant_id
+    }
+    CONTACTS {
+        text tenant_id PK
+        text user_id PK
+        text email
+        text slack_user_id
+        text phone
+    }
 ```
 
-Indexes: primary key on `id`, `events_thread_id_idx`, `events_created_at_idx` (retention and recency queries). Migrations are idempotent and run in one transaction under an advisory lock at start. `merged_into` is a logical reference, not a foreign key, so retention can delete an original without cascading.
-
-**Planned schema (not built):**
-
-```mermaid
-erDiagram
-    EVENTS ||--o{ FEEDBACK : "receives"
-    USERS ||--o{ FEEDBACK : "gives"
-    USERS ||--o{ PREFERENCES : "owns"
-    USERS ||--o{ DIGESTS : "receives"
-    DIGESTS ||--o{ DIGEST_ITEMS : "contains"
-    EVENTS ||--o{ DIGEST_ITEMS : "summarised in"
-    EVENTS { text id PK }
-    FEEDBACK { text id PK
-               text event_id FK
-               text user_id FK
-               text action "enum"
-               text reason
-               timestamptz created_at }
-    USERS { text id PK }
-    PREFERENCES { text user_id FK
-                  text scope
-                  text mode "always or never"
-                  text attention_class }
-    DIGESTS { text id PK
-              text user_id FK
-              timestamptz window_start
-              timestamptz sent_at }
-    DIGEST_ITEMS { text digest_id FK
-                   text event_id FK }
-```
+The other tables: `preferences` (workspace, one row), `policy_rules` (ordered workspace rules), `digests`, `learning_suggestions`, `tenant_rules`, `tenant_preferences`. Workspace-scoped tables carry `tenant_id` (default `'default'`), and every console query filters it ([ADR 0004](adr/0004-tenant-isolation-by-column.md)).
 
 ---
 
 ## 16. 📐 UML: Key Class Relationships
+
+Redrawn from the code on 2026-12-15. Interfaces are next to their consumers; `server.NewServer` wires the implementations.
 
 ```mermaid
 classDiagram
     direction LR
     class Pipeline {
         +Handle(ctx, Event) Event, error
-        +WithDeduper(Deduper) Pipeline
-        +WithLogger(Logger) Pipeline
+        +ProcessPending(ctx, Event)
+        +ReleaseDelayed(ctx, Event)
     }
     class Engine {
-        +Evaluate(Event) PolicyDecision, bool
+        +Evaluate(Event)
+        +EvaluateTenant(Event, rules)
+        +SetRules(rules)
     }
     class Deduper {
         <<interface>>
-        +Check(ctx, Event) Result, error
-        +Forget(ctx, key, id) error
-    }
-    class MemoryDeduper
-    class RedisDeduper
-    class KeyStore {
-        <<interface>>
-        +SetNX() bool
-        +Get() string
-        +DeleteIfEqual()
+        +Check(ctx, Event)
+        +Forget(ctx, key, id)
     }
     class Repository {
         <<interface>>
-        +Save(ctx, Event) error
-        +Exists(ctx, id) bool
-        +List(ctx) Events
+        +Save() Exists() List()
     }
-    class Purger {
+    class WorkQueue {
         <<interface>>
-        +DeleteOlderThan(ctx, time) int64
+        +ClaimPending() ListDelayed() UpdateDecision()
     }
-    class PostgresRepository
-    class InMemoryRepository
+    class Classifier {
+        <<interface>>
+        +Classify(ctx, Event)
+    }
+    class Guarded
+    class Heuristic
+    class Budget {
+        <<interface>>
+        +Take(ctx, scope)
+    }
+    class Overrides
+    class Preferences
+    class Outbox {
+        +Enqueue(ctx, Message)
+    }
+    class Store {
+        <<interface>>
+        +Enqueue() Claim() ClaimTenant() Complete() Fail()
+    }
+    class Dispatcher {
+        +RunOnce(ctx)
+    }
     class Provider {
         <<interface>>
-        +Send(ctx, Request) error
-        +Name() string
+        +Send(ctx, Request)
+        +Name()
     }
-    class SMTPProvider
-    class WebhookProvider
     class MultiProvider
-    class StubProvider
-    class Service {
-        +Send(ctx, Request) error
-    }
-    class NotificationService {
+    class Recipients {
         <<interface>>
-        +Send(ctx, Request) error
+        +Address(tenant, user, channel)
     }
-    class ValidatingService
-    class NotificationServiceImpl
-    class Server {
-        +Handler() Handler
-        +Run(ctx) error
-    }
-    class Recorder {
+    class JobSender {
         <<interface>>
-        +Record(Feedback) error
-        +List() Feedbacks
+        +Send(ctx, Job)
     }
-    Pipeline --> Engine : evaluates
-    Pipeline --> Deduper : checks
-    Pipeline --> Repository : persists
-    Pipeline --> Service : delivers critical
-    Deduper <|.. MemoryDeduper
-    Deduper <|.. RedisDeduper
-    RedisDeduper --> KeyStore
-    Repository <|.. PostgresRepository
-    Repository <|.. InMemoryRepository
-    Purger <|.. PostgresRepository
-    Service --> Provider
-    Provider <|.. SMTPProvider
-    Provider <|.. WebhookProvider
+    class TenantSlack {
+        <<interface>>
+    }
+    class Worker
+    Pipeline --> Engine : rules
+    Pipeline --> Deduper : dedup
+    Pipeline --> Classifier : standard only
+    Pipeline --> Overrides : non-critical only
+    Pipeline --> Preferences : non-critical only
+    Pipeline --> Budget : standard only
+    Pipeline --> MultiProvider : critical, inline
+    Pipeline --> Outbox : queued only
+    Pipeline --> Repository : save
+    Pipeline --> TenantSlack : critical DM, background
+    Classifier <|.. Guarded
+    Classifier <|.. Heuristic
+    Guarded --> Classifier : wraps a model
+    Outbox --> Store
+    Dispatcher --> Store : claim with lease
+    Dispatcher --> Provider : send
+    Dispatcher --> Recipients : tenant address at send time
+    Dispatcher --> JobSender : callbacks
     Provider <|.. MultiProvider
-    Provider <|.. StubProvider
-    MultiProvider o-- Provider : composes
-    NotificationService <|.. ValidatingService
-    NotificationService <|.. NotificationServiceImpl
-    ValidatingService --> NotificationService : wraps
-    NotificationServiceImpl --> Provider
-    Server --> Pipeline
-    Server --> NotificationService
-    Server --> Recorder
-    Server --> Repository : lists events (GET /events)
-    Server --> Purger : retention loop
+    Worker --> WorkQueue
+    Worker --> Pipeline : ProcessPending, ReleaseDelayed
 ```
 
 ---
 
 ## 17. 🔄 Pipeline Lifecycle: State Machine
 
-An event's life through the pipeline. Only `sent`, `queued` and `merged` are stored as `decision_status` today; the other states are transient or planned.
+Redrawn from the code on 2026-12-15. Every status below is reachable and stored in `events.decision_status`. The stage order is in the [LLD, section 4](manual/lld.md#4-the-pipeline).
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Received: webhook accepted
-    Received --> Ignored: same delivery id already stored
-    Ignored --> [*]: 200 duplicate
-    Received --> Classified: policy sets attention class
-    Classified --> Delivering: class is critical
-    Classified --> Queued: standard or background, first occurrence
-    Classified --> Merged: standard or background, duplicate in window
-    Delivering --> Failed: every channel failed
-    Failed --> [*]: 500, dedup entry released, GitHub redelivers
-    Delivering --> Sent: at least one channel succeeded
-    Sent --> Saving
-    Queued --> Saving
-    Merged --> Saving
-    Saving --> Persisted: saved
-    Saving --> SaveFailed: save error
-    SaveFailed --> [*]: 500, dedup entry released
-    Persisted --> [*]: 202 accepted
-    Queued --> Digest: planned, Layer 2
-    Queued --> Delayed: planned, Layer 2
-    Queued --> BudgetExceeded: planned, Layer 2
-    BudgetExceeded --> Delayed: planned
-    Delayed --> Queued: planned, window opens
-    Digest --> [*]: planned
+    [*] --> Received: event accepted
+    Received --> Ignored: id already stored
+    Ignored --> [*]: 200 duplicate, nothing sent
+    Received --> Sent: critical, one or more channels accepted
+    Received --> Failed: critical, every channel failed
+    Failed --> [*]: dedup released, error, the caller retries
+    Received --> Merged: non-critical duplicate in the window
+    Received --> Digest: background, muted or never-notify
+    Received --> Delayed: standard in quiet hours
+    Received --> BudgetExceeded: standard over the hourly budget
+    Received --> Queued: non-critical that will interrupt
+    Delayed --> Queued: worker, when quiet hours end
+    Queued --> [*]: dispatcher sends the jobs
+    Digest --> [*]: next digest
+    BudgetExceeded --> [*]: next digest
+    Sent --> [*]
+    Merged --> [*]
 ```
-
-`Digest`, `Delayed` and `BudgetExceeded` are planned and unreachable today. `Queued` events currently stay queued forever.
 
 | Status | Set by | Meaning |
 |---|---|---|
-| `sent` | pipeline, critical branch | Delivered through the configured channels |
-| `queued` | pipeline, standard/background | Stored, waiting for Layer 2 (**nothing consumes it yet**) |
-| `merged` | pipeline, duplicate | Folded into `merged_into`; not delivered separately |
-| `digest`, `delayed`, `budget_exceeded` | **nobody yet** | Reserved for Layer 2 |
+| `sent` | pipeline, critical branch; tenant in-app only | Delivered inline, or shown in the in-app feed only |
+| `queued` | pipeline or worker | Delivery jobs are in `delivery_jobs` (with `ATTENTION_ASYNC`, also while waiting for the worker) |
+| `merged` | pipeline, duplicate | Folded into `merged_into`; never for critical |
+| `digest` | override "never", mute, background class, tenant routing | Held for the next digest |
+| `delayed` | quiet hours | Released by the worker (workspace) or by the job's `next_attempt_at` (tenant) |
+| `budget_exceeded` | attention budget | Held for the next digest |
 
-Invariants enforced by tests: critical events are never `merged`; a failed delivery or save never leaves a dedup entry that would suppress the retry; a redelivered ID never notifies twice.
+Invariants enforced by tests: a critical event is never merged, delayed, held or deferred; a failed delivery or save never leaves a dedup entry that would suppress the retry; a redelivered id never notifies twice. The catalogue of such cases is [EDGE_CASES.md](EDGE_CASES.md).
 
 ---
 
@@ -1100,8 +1096,8 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 
 - Stateless service; scale by replicas. Set `REDIS_URL` first, or each replica dedups alone.
 - Hot path: one `Exists` read, one dedup check, one insert, and for critical events concurrent sends bounded by `REQUEST_TIMEOUT`.
-- Known ceiling: critical delivery runs inside the webhook request. A slow provider holds the request until the timeout (25 s by default, but GitHub gives up at 10 s and redelivers, which the idempotency check absorbs). Moving delivery to an async worker is the first scaling change.
-- `List` is capped at 1,000 rows; there is no pagination API yet.
+- Known ceiling: critical delivery runs inside the webhook request. A slow provider holds the request until the timeout (25 s by default, but GitHub gives up at 10 s and redelivers, which the idempotency check absorbs). Non-critical delivery already runs on the queue and the attention step can move to a worker (`ATTENTION_ASYNC`); critical delivery stays inline by design ([ADR 0001](adr/0001-critical-events-bypass-everything.md)).
+- `List` reads the newest 1,000 events for the inbox, analytics, digests and traces; `GET /events` and the in-app feed page through older events with a keyset cursor.
 
 ### 20.3 Reliability and failure modes
 
@@ -1117,7 +1113,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 
 ### 20.4 Observability
 
-JSON logs with `request_id`, `event_id`, `thread_id`, `attention_class`, `decision_status`, `http_status`; Prometheus counters and latency histograms (P99 via `histogram_quantile`); alert on burn rate, not raw thresholds. Runbook: [runbook.md](runbook.md). Tracing is deferred.
+JSON logs with `request_id`, `event_id`, `thread_id`, `attention_class`, `decision_status`, `http_status`; Prometheus counters and latency histograms (P99 via `histogram_quantile`); alert on burn rate, not raw thresholds. Runbook: [runbook.md](runbook.md). Tracing: W3C `traceparent`, span logs, and OTLP/HTTP export when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 ### 20.5 Testing strategy
 
@@ -1131,10 +1127,10 @@ Unit tests use in-memory fakes behind the same interfaces as production. Real-in
 |---|---|---|
 | **New backend engineer** | Sections 8, 9, 10.1; the service README | Handlers stay thin. New I/O gets an interface, a fake, a context and a timeout. Add a test for the failure path, not just success |
 | **Operator / SRE** | [runbook.md](runbook.md), sections 19 and 20 | Probe `/health` (no key). Set `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `REDIS_URL` before scaling. Alert on 5xx ratio and P99 of `/webhooks/github` |
-| **Security reviewer** | Sections 10, 11.5, 20.1 | Check fail-closed defaults, allow-lists, constant-time compares. Open items: user auth, STARTTLS, dashboard key |
+| **Security reviewer** | [THREAT_MODEL.md](THREAT_MODEL.md), section 20.1 | Check fail-closed defaults, allow-lists, constant-time compares. Open items are the accepted risks in the threat model, for example the shared API key until milestone 50 |
 | **AI / ML engineer (Layer 2)** | Sections 3, 7, 13 (B and C), 17 | You only ever receive `standard` and `background`. Set `modelVersion` and `confidence`. Never call a model from Layer 1, and never alter a `critical` decision |
 | **Frontend engineer** | [frontend.md](frontend.md), sections 9.1, 10.6, 11.4a, 19 | Logic goes in `lib/` with tests; components only render. Keep meaning in shape and width as well as colour; copy is plain, sentence case, and errors say what to do. Never ship an API key in a bundle |
-| **Product owner** | Sections 3, 5, 12.3, 14 | The product promise lives in Layer 2, which is not built. Standard events are recorded, not yet orchestrated |
+| **Product owner** | Sections 3, 5, 12.3, 14; [features](manual/features.md) | All four layers are built. What remains is proving the parts that have run only against fakes, workspace per-person delivery, and the hosted-product work of milestone 50 |
 | **Integrator (agents, n8n)** | Sections 11.3, 19 | Send over `/notify` with an API key; webhook and email targets must be on the allow-list; expect 400 with a reason |
 
 ---
@@ -1158,10 +1154,12 @@ Unit tests use in-memory fakes behind the same interfaces as production. Real-in
 | PostgreSQL persistence and retention | **Done** | CI |
 | Redis dedup and budget across replicas | **Done** | CI |
 | Security hardening | **Done** | Lint and vulnerability scan passed in CI |
-| Metrics, logs, request IDs, `traceparent` and span logs | **Done** | Locally; no collector export |
+| Metrics, logs, request IDs, `traceparent`, span logs and OTLP export | **Done** | Spans read back from Jaeger (slice 39d) |
 | Console: 15 screens, demo mode, themes, languages | **Done** | 238 Vitest tests, production build; newer screens English only |
 | Docker, compose, Kubernetes, CI | **Done** | The Go and web CI jobs pass the steps that have run; see section 12.2 |
-| Per-person delivery | Not built | Personal digests are stored, not delivered |
+| Per-person delivery | Tenants: **Done** (milestone 40). Workspace: not built | Workspace personal digests are stored, not delivered |
+| `/v1` tenant API (contacts, rules, notify, feedback, callbacks, action links, in-app feed, Slack DMs, app learning) | **Done** (Go only) | CI, including PostgreSQL; contract files 19 to 27 |
+| Interactive API reference (`/docs`, `/openapi.json`) | **Done** (Go only, off by default) | Tests compare the description with the routes; rendered in a headless browser |
 | NATS | Not used | Named in the intended stack only |
 | Java service | Parity through milestone 39b; the rest planned (milestones 41 to 47); `/v1` not scheduled | `java-service` job green on `master` (run 44879871735) |
 | Event replay, agent registry | Not planned | Vision documents only |
