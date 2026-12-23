@@ -36,6 +36,7 @@ public final class Dispatcher {
     private final Clock clock;
     private final int maxAttempts;
     private final Duration backoffBase;
+    private final Map<String, Integer> dailyCaps = new java.util.HashMap<>();
     private ScheduledExecutorService scheduler;
 
     public Dispatcher(DeliveryStore store, Targets targets, Map<String, NotificationProvider> providers, Clock clock,
@@ -47,6 +48,18 @@ public final class Dispatcher {
         this.maxAttempts = maxAttempts > 0 ? maxAttempts : DEFAULT_MAX_ATTEMPTS;
         this.backoffBase = backoffBase == null || backoffBase.isZero() || backoffBase.isNegative()
                 ? DEFAULT_BACKOFF_BASE : backoffBase;
+    }
+
+    /**
+     * Stops queued jobs of a channel once {@code max} of them were sent this UTC day, across every tenant. A job
+     * over the cap is dead-lettered at once. 0 or less means no cap. Critical events never pass through here:
+     * they are delivered inline, so the cap cannot touch them.
+     */
+    public Dispatcher withDailyCap(String channel, int max) {
+        if (max > 0) {
+            dailyCaps.put(channel, max);
+        }
+        return this;
     }
 
     /** Starts polling the queue in the background. */
@@ -113,6 +126,14 @@ public final class Dispatcher {
         Targets only = targets.only(job.channel());
         if (only.forChannel(job.channel()).isEmpty()) {
             throw new Delivery.PermanentException("channel \"" + job.channel() + "\" is not configured");
+        }
+        int cap = dailyCaps.getOrDefault(job.channel(), 0);
+        if (cap > 0) {
+            Instant startOfDay = clock.instant().atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                    .atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+            if (store.countSent(job.channel(), startOfDay) >= cap) {
+                throw new Delivery.PermanentException("daily limit of " + cap + " " + job.channel() + " messages reached");
+            }
         }
         provider.send(new Notification(job.title(), job.message(), "attention-orchestration", "", job.group(), only));
     }

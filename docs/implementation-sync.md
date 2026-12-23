@@ -31,7 +31,8 @@ The single place that says **what is built, what was proven, what is open and wh
 | MCP server (`/api/mcp`; stdio through Go's `cmd/mcp-server`) | Yes | Yes (M39b, contract 17; the stdio server also works against Java) | Protocol `2024-11-05`; Claude Code 2.1.328 and MCP Inspector 2.16.0 call all four tools against both (39d) |
 | `traceparent` propagation, spans and OTLP span export | Yes (M39c export) | Yes (M39c, contract 18) | Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; read back from Jaeger 2.11.0 by `scripts/verify_jaeger.py` (39d) |
 | `/v1` tenant API for app integrations (contacts, rules, notify, preferences, feedback and analytics, callbacks and action links, learning suggestions, in-app feed, Slack direct messages) | Yes (M40a-1 to 40d-2, contract 19 to 27) | **No** (Go only; Java reads and claims only tenant `default` since 40a-3; not scheduled) | [app-integration.md](app-integration.md), [milestones/milestone-40.md](milestones/milestone-40.md) |
-| SMS, Novu, channels API | Yes | **No** (M41) | |
+| SMS (mock and HTTP gateways, daily cap) | Yes | Yes (41a) | Amazon SNS in Java is 41c |
+| Novu, channels API | Yes | **No** (41b, 41d) | |
 | Metrics and analytics | Yes | **No** (M42) | |
 | Inbox, event retention | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |
