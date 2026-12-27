@@ -147,6 +147,19 @@ jobs:
       - name: Test
         run: python -m unittest -v
 
+  k8s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-server/notification-service/go.mod
+          cache-dependency-path: go-server/notification-service/go.sum
+      # Strict mode also fails on unknown or misspelt fields. The kubeconform release and the
+      # Kubernetes schema version are pinned, like the other tools in this workflow.
+      - name: Validate the Kubernetes manifests (kubeconform, strict)
+        run: go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary -kubernetes-version 1.35.0 k8s/
+
   docs:
     runs-on: ubuntu-latest
     steps:
