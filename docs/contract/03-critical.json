@@ -15,6 +15,55 @@
       "name": "a dependabot alert is critical and sent",
       "request": { "method": "POST", "path": "/webhooks/github", "headers": { "X-GitHub-Event": "dependabot_alert", "X-GitHub-Delivery": "crit-3" }, "body": { "action": "created", "repository": { "full_name": "acme/api" } }, "sign": true },
       "expect": { "status": 202, "json": { "attentionClass": "critical", "decisionState": { "status": "sent", "matchedRule": "github-dependabot-alert" } } }
+    },
+    {
+      "name": "a signed webhook carrying U+0000 is verified on the bytes as sent, then stripped, sent and stored",
+      "request": { "method": "POST", "path": "/webhooks/github", "headers": { "X-GitHub-Event": "security_advisory", "X-GitHub-Delivery": "crit-nul" }, "body": { "action": "pub\u0000lished", "repos\u0000itory": { "full_name": "acme/\u0000api" } }, "sign": true },
+      "expect": { "status": 202, "json": { "eventId": "github-security_advisory-crit-nul", "attentionClass": "critical", "decisionState": { "status": "sent", "matchedRule": "github-security-advisory" } } }
+    },
+    {
+      "name": "the stored webhook event has no U+0000 in the repository it took from the payload",
+      "request": { "method": "GET", "path": "/events?limit=1", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 200, "json": { "events": [ { "id": "github-security_advisory-crit-nul", "repository": "acme/api" } ] } }
+    },
+    {
+      "name": "a critical rule that matches payload text",
+      "request": { "method": "POST", "path": "/api/rules", "headers": { "X-API-Key": "contract-key" }, "body": {
+        "name": "database down", "when": { "source": "agent", "payloadMatch": [ { "field": "title", "value": "Database down" } ] },
+        "then": { "attentionClass": "critical", "reason": "the database is down" } } },
+      "expect": { "status": 201, "json": { "name": "database down" } }
+    },
+    {
+      "name": "an agent event carrying U+0000 in its text, payload keys and payload values is stripped before the rules, sent and stored",
+      "request": { "method": "POST", "path": "/api/events", "headers": { "X-API-Key": "contract-key" }, "body": {
+        "id": "nul-agent", "traceId": "run-nul", "eventType": "agent.al\u0000arm", "agentName": "ops\u0000-agent", "repository": "acme/\u0000api",
+        "severity": "crit\u0000ical", "payload": { "ti\u0000tle": "Database\u0000 down", "message": "primary\u0000 is gone" } } },
+      "expect": { "status": 202, "json": { "status": "accepted", "eventId": "nul-agent", "attentionClass": "critical", "decisionState": { "status": "sent", "matchedRule": "database down" } } }
+    },
+    {
+      "name": "the stored agent event has no U+0000",
+      "request": { "method": "GET", "path": "/api/events?traceId=run-nul", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 200, "json": { "events": [ { "id": "nul-agent", "eventType": "agent.alarm", "agentName": "ops-agent", "repository": "acme/api", "attentionClass": "critical" } ] } }
+    },
+    {
+      "name": "an identifier is not stripped, it is refused, so two ids can never become one",
+      "request": { "method": "POST", "path": "/api/events", "headers": { "X-API-Key": "contract-key" }, "body": { "id": "nul-\u0000agent", "eventType": "agent.alarm" } },
+      "expect": { "status": 400, "json": { "error": "invalid agent event: id may only contain letters, digits and . _ : - (at most 200 characters)" } }
+    },
+    {
+      "name": "/notify strips U+0000 before validating, so a title of nothing else is empty",
+      "request": { "method": "POST", "path": "/notify", "headers": { "X-API-Key": "contract-key" }, "body": { "agent": { "name": "bot" }, "title": "\u0000" } },
+      "expect": { "status": 400, "json": { "error": "invalid notification request: title required" } }
+    },
+    {
+      "name": "a lone surrogate escape in the raw bytes is accepted, and becomes U+FFFD",
+      "request": { "method": "POST", "path": "/api/events", "headers": { "X-API-Key": "contract-key" }, "rawBody": "{\"id\":\"sur-1\",\"traceId\":\"run-sur\",\"eventType\":\"agent.alarm\",\"repository\":\"acme/\\ud800api\"}" },
+      "expect": { "status": 202, "json": { "status": "accepted", "eventId": "sur-1" } }
+    },
+    {
+      "name": "the stored event has U+FFFD where the lone surrogate was",
+      "request": { "method": "GET", "path": "/api/events?traceId=run-sur", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 200, "json": { "events": [ { "id": "sur-1", "repository": "acme/\uFFFDapi" } ] } }
     }
   ]
 }

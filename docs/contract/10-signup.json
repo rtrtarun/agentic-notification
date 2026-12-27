@@ -65,6 +65,16 @@
       "name": "now the person can sign in",
       "request": { "method": "POST", "path": "/api/auth/login", "body": { "email": "new@contract.test", "password": "a long contract password" } },
       "expect": { "status": 200, "json": { "user": { "email": "new@contract.test", "status": "active" } }, "present": ["csrfToken", "expiresAt"] }
+    },
+    {
+      "name": "a sign-up with U+0000 in the name is accepted",
+      "request": { "method": "POST", "path": "/api/auth/signup", "body": { "email": "nul@contract.test", "name": "Nu\u0000l", "password": "a long contract password" } },
+      "expect": { "status": 202, "json": { "status": "pending" } }
+    },
+    {
+      "name": "the stored name has no U+0000",
+      "request": { "method": "GET", "path": "/api/users", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 200, "json": { "users": [ { "email": "admin@contract.test" }, { "email": "new@contract.test" }, { "email": "nul@contract.test", "name": "Nul" } ] } }
     }
   ]
 }

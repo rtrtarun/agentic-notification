@@ -6,6 +6,31 @@ Event model and persistence.
 - `Purger` — `DeleteOlderThan`, used by the retention loop (`EVENT_RETENTION`).
 - `InMemoryRepository` for tests and local runs; `PostgresRepository` for production (parameterised SQL only).
 
+**U+0000 (`strip_nul.go`).** PostgreSQL cannot store U+0000 in `TEXT` or `JSONB`. The service removes it before it stores text.
+
+| Function | Input |
+|---|---|
+| `StripNUL` | An event. |
+| `StripNULMap` | A decoded JSON object, with all its keys and string values. |
+| `StripNULStrings` | A list of strings. |
+| `StripNULString` | One string. |
+
+`pipeline.Handle` applies `StripNUL` to each event before the rules and dedup. These callers also clean their own input:
+
+- `agentevents.Normalize`
+- `appnotify`, before it checks the request
+- the GitHub webhook mapping, before it reads the repository
+- `notification.ValidatingService`, for `/notify`
+- `feedback`, `overrides`, `rules`, `preferences` and `auth`, for stored free text
+
+A rule or an override must not become wider because of the removal. `rules` refuses a `when` condition that has only U+0000. `overrides` refuses such a `source`, `eventType` or `repository`.
+
+The functions remove U+0000 from all of a payload. This includes `payload.taskId` and `payload.jobId`. This is accepted behaviour.
+
+The functions do not change the other identifiers, so two ids cannot become one. Event ids do not come from the cleaned text, so the service still finds a redelivery.
+
+Two keys of one object can become equal. The key that was already clean wins. If no key was clean, the first key in code point order wins. A map without U+0000 stays the same map.
+
 PostgreSQL integration tests: `go test -tags integration` with `TEST_DATABASE_URL` set.
 
 `WorkQueue` (milestone 29, optional): `ClaimPending` (FOR UPDATE SKIP LOCKED with leases, never a critical event), `ListDelayed`, `UpdateDecision` (refuses to change a critical event). Implemented by the in-memory and PostgreSQL repositories.

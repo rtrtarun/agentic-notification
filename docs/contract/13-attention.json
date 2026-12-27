@@ -131,6 +131,12 @@
       "name": "the explanation needs the key",
       "request": { "method": "GET", "path": "/api/explain/github-star-att-star-1" },
       "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "U+0000 is stripped from muted sources and repositories",
+      "goOnly": true,
+      "request": { "method": "PUT", "path": "/api/preferences", "headers": { "X-API-Key": "contract-key" }, "body": { "quietHours": { "enabled": false, "start": "22:00", "end": "07:00" }, "mutedSources": [ "Git\u0000Hub" ], "mutedRepositories": [ "acme/\u0000api" ] } },
+      "expect": { "status": 200, "json": { "mutedSources": ["github"], "mutedRepositories": ["acme/api"] } }
     }
   ]
 }

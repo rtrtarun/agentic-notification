@@ -76,7 +76,28 @@ class ContractTest {
                     .sorted().toList();
         }
         assertFalse(files.isEmpty(), "no contract files in " + CONTRACT_DIR.toAbsolutePath());
-        return files.stream().map(f -> DynamicTest.dynamicTest(f.getFileName().toString(), () -> run(f)));
+        List<DynamicTest> tests = new ArrayList<>();
+        for (Path file : files) {
+            String fileName = file.getFileName().toString();
+            tests.add(DynamicTest.dynamicTest(fileName, () -> run(file)));
+            tests.addAll(skippedSteps(fileName, JSON.readTree(Files.readString(file))));
+        }
+        return tests.stream();
+    }
+
+    /** One skipped test for each step marked "goOnly": true in a file this service replays, so none goes unnoticed. */
+    private static List<DynamicTest> skippedSteps(String fileName, JsonNode contract) {
+        List<DynamicTest> skipped = new ArrayList<>();
+        if (contract.path("goOnly").asBoolean(false)) {
+            return skipped; // the whole file is reported as skipped
+        }
+        for (JsonNode step : contract.path("steps")) {
+            if (step.path("goOnly").asBoolean(false)) {
+                skipped.add(DynamicTest.dynamicTest(fileName + ": " + step.path("name").asText(),
+                        () -> Assumptions.abort(GO_ONLY_REASON)));
+            }
+        }
+        return skipped;
     }
 
     private void run(Path file) throws Exception {
@@ -161,6 +182,9 @@ class ContractTest {
         HttpClient client = HttpClient.newHttpClient();
         Map<String, String> vars = new HashMap<>();
         for (JsonNode step : contract.get("steps")) {
+            if (step.path("goOnly").asBoolean(false)) {
+                continue; // reported as its own skipped test
+            }
             String name = step.get("name").asText();
             JsonNode req = step.get("request");
             String path = req.get("path").asText();

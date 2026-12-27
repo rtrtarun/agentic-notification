@@ -88,8 +88,28 @@ func (s *Service) List() []Override {
 	return out
 }
 
+// emptiedByStrip names the first scope field that has text now and would have none without U+0000,
+// or returns "". The name is safe to show; the value is never repeated.
+func emptiedByStrip(o Override) string {
+	for _, f := range []struct{ name, value string }{
+		{"source", o.Source}, {"eventType", o.EventType}, {"repository", o.Repository},
+	} {
+		if strings.TrimSpace(f.value) != "" && strings.TrimSpace(event.StripNULString(f.value)) == "" {
+			return f.name
+		}
+	}
+	return ""
+}
+
 // Upsert validates and saves an override. The same scope replaces the old one.
 func (s *Service) Upsert(ctx context.Context, o Override) (Override, error) {
+	// An empty field matches everything, so the strip must not be what empties one.
+	if field := emptiedByStrip(o); field != "" {
+		return Override{}, fmt.Errorf("%w: %s must contain text other than U+0000", ErrInvalid, field)
+	}
+	// U+0000 cannot be stored, and events never carry it, so it is removed before anything is checked.
+	o.Source, o.EventType, o.Repository, o.Note = event.StripNULString(o.Source), event.StripNULString(o.EventType),
+		event.StripNULString(o.Repository), event.StripNULString(o.Note)
 	o.Source, o.EventType, o.Repository = strings.TrimSpace(o.Source), strings.TrimSpace(o.EventType), strings.TrimSpace(o.Repository)
 	o.Note = strings.TrimSpace(o.Note)
 	if err := validate(o); err != nil {

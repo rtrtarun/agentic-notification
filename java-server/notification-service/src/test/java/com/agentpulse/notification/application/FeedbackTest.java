@@ -54,6 +54,25 @@ class FeedbackTest {
 
     // ---- overrides -----------------------------------------------------------------------------------------
 
+    /** An empty field matches everything, so removing U+0000 must never be what empties one. */
+    @Test
+    void anOverrideFieldThatIsOnlyNulIsRefused() {
+        Map<String, Overrides.Override> cases = Map.of(
+                "source", override("never", "\0", "\0", "\0"),
+                "eventType", override("never", "github", " \0 ", "\0"),
+                "repository", override("never", "github", "", "\0"));
+        cases.forEach((field, wide) -> assertEquals("invalid override: " + field + " must contain text other than U+0000",
+                assertThrows(Overrides.InvalidException.class, () -> overrides.upsert(wide)).getMessage()));
+        assertTrue(overrides.list().isEmpty(), "nothing was saved");
+
+        // A control character is not space to Go, so it stays and the field stays narrow.
+        assertEquals("\u001f", Overrides.describe(new Overrides.Service(new FeedbackStores.MemoryOverrides(), clock)
+                .upsert(override("never", "\0\u001f", "", ""))));
+
+        // The note narrows nothing, so it is only cleaned.
+        assertEquals("", overrides.upsert(new Overrides.Override("", "github", "", "", "never", "sam", "\0", null)).note());
+    }
+
     @Test
     void anOverrideMatchesBySourceTypeAndRepositoryPatternIgnoringCase() {
         overrides.upsert(override("never", "GitHub", "", "Acme/*"));

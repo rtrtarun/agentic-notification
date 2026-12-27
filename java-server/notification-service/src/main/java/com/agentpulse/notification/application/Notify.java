@@ -2,6 +2,7 @@ package com.agentpulse.notification.application;
 
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
+import com.agentpulse.notification.domain.StoredText;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.net.URI;
@@ -43,6 +44,13 @@ public final class Notify {
 
         private static String nz(String s) {
             return s == null ? "" : s;
+        }
+
+        /** This request with its text cleaned as every ingest path does. Recipients and webhook URLs are not rewritten. */
+        Request cleaned() {
+            Agent from = new Agent(StoredText.clean(agent.name()), StoredText.clean(agent.owner()), StoredText.clean(agent.group()));
+            return new Request(from, StoredText.clean(title), StoredText.clean(message), emailRecipients, slackWebhookUrls,
+                    teamsWebhookUrls, smsRecipients);
         }
     }
 
@@ -166,10 +174,13 @@ public final class Notify {
         }
 
         /**
+         * Removes U+0000 from the text, then validates and delivers.
+         *
          * @throws InvalidRequestException when the request breaks a limit
          * @throws Ports.PortException when delivery fails; every channel is still attempted
          */
-        public void send(Request req) {
+        public void send(Request received) {
+            Request req = received.cleaned();
             limits.validate(req);
             provider.send(new Notification(req.title(), req.message(), req.agent().name(), req.agent().owner(),
                     req.agent().group(), new Targets(req.emailRecipients(), req.slackWebhookUrls(), req.teamsWebhookUrls())));

@@ -15,6 +15,7 @@ import com.agentpulse.notification.domain.DecisionState;
 import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.domain.PolicyDecision;
 import com.agentpulse.notification.domain.Status;
+import com.agentpulse.notification.domain.StoredText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -125,7 +126,10 @@ public final class Pipeline {
      * Processes one event as a child span of {@code parent} (the request's span, or null for a new trace). The span
      * records the event's source, type and agent trace, then the class, status and rule it got; never the payload.
      */
-    public Event handle(Event incoming, Telemetry.SpanContext parent) {
+    public Event handle(Event received, Telemetry.SpanContext parent) {
+        // First, so rules, dedup, delivery and storage all see the same text (PostgreSQL refuses U+0000).
+        // Event ids never derive from stripped text, so redelivery is recognised as before.
+        Event incoming = StoredText.clean(received);
         Telemetry.Span span = Telemetry.start(tracer, parent, "pipeline.Handle");
         span.setAttribute(Telemetry.ATTR_EVENT_SOURCE, incoming.getSource());
         span.setAttribute(Telemetry.ATTR_EVENT_TYPE, incoming.getEventType());

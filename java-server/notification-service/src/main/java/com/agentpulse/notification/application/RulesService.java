@@ -5,6 +5,7 @@ import com.agentpulse.notification.domain.Attention;
 import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.domain.Predicate;
 import com.agentpulse.notification.domain.Rule;
+import com.agentpulse.notification.domain.StoredText;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -216,14 +217,42 @@ public final class RulesService {
         return -1;
     }
 
+    /** The name is safe to show; the value is never repeated. */
+    private static void refuseEmptied(String name, String value) {
+        if (StoredText.emptiedByClean(value, v -> AgentEvents.goTrimSpace(v).isEmpty())) {
+            throw new InvalidException(name + " must contain text other than U+0000");
+        }
+    }
+
+    /** The rule with every text cleaned. The id is not cleaned: the service assigns it. */
+    private static Rule stored(Rule r) {
+        List<Predicate> predicates = new ArrayList<>();
+        for (Predicate p : r.when().payloadMatch()) {
+            Object value = p.value() instanceof String s ? StoredText.clean(s) : p.value();
+            predicates.add(new Predicate(StoredText.clean(p.field()), StoredText.clean(p.op()), value));
+        }
+        Rule.Condition when = new Rule.Condition(StoredText.clean(r.when().source()), StoredText.clean(r.when().eventType()),
+                StoredText.clean(r.when().repository()), predicates);
+        Rule.Outcome then = r.then() == null ? null : new Rule.Outcome(StoredText.clean(r.then().attentionClass()),
+                StoredText.clean(r.then().reason()), r.then().adaptive(),
+                r.then().channels().stream().map(StoredText::clean).toList());
+        return new Rule(r.id(), StoredText.clean(r.name()), StoredText.clean(r.description()), when, then, r.disabled(), r.locked());
+    }
+
     /** Validates a rule from the API. {@code ownId} is the id being edited, so a rule may keep its own name. */
-    static Rule normalise(Rule in, List<Rule> existing, String ownId) {
+    static Rule normalise(Rule received, List<Rule> existing, String ownId) {
+        // An empty condition matches everything, so removing U+0000 must not be what empties one.
+        refuseEmptied("when.source", received.when().source());
+        refuseEmptied("when.eventType", received.when().eventType());
+        refuseEmptied("when.repository", received.when().repository());
+        Rule in = stored(received); // U+0000 cannot be stored
         String name = in.name() == null ? "" : in.name().trim();
         String description = in.description().trim();
         String reason = in.then() == null || in.then().reason() == null ? "" : in.then().reason().trim();
-        String source = in.when().source().trim();
-        String eventType = in.when().eventType().trim();
-        String repository = in.when().repository().trim();
+        // Go's idea of space: trim() and strip() also drop some control characters, which would widen the condition.
+        String source = AgentEvents.goTrimSpace(in.when().source());
+        String eventType = AgentEvents.goTrimSpace(in.when().eventType());
+        String repository = AgentEvents.goTrimSpace(in.when().repository());
         String attentionClass = in.then() == null ? null : in.then().attentionClass();
         boolean adaptive = in.then() != null && in.then().adaptive();
         List<Predicate> predicates = new ArrayList<>();
@@ -314,7 +343,9 @@ public final class RulesService {
 
     /** Dry-runs the sample through the current rules. Nothing is stored or delivered. */
     public Result test(Sample in) {
-        return evaluate(store.list(), in);
+        // The sample is cleaned as a real event is, so the dry run shows what would happen.
+        return evaluate(store.list(), new Sample(StoredText.clean(in.source()), StoredText.clean(in.eventType()),
+                StoredText.clean(in.repository()), StoredText.clean(in.payload())));
     }
 
     /** The pure dry run. An unmatched event falls back to standard, exactly as the pipeline does. */

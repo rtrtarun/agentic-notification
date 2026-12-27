@@ -162,6 +162,26 @@
       "name": "feedback refuses other methods",
       "request": { "method": "GET", "path": "/feedback", "headers": { "X-API-Key": "contract-key" } },
       "expect": { "status": 405, "json": { "error": "method not allowed" } }
+    },
+    {
+      "name": "a reply of only U+0000 is empty after the strip",
+      "request": { "method": "POST", "path": "/feedback", "headers": { "X-API-Key": "contract-key" }, "body": { "eventId": "github-pull_request-fb-std", "action": "reply", "reason": "\u0000" } },
+      "expect": { "status": 400, "json": { "error": "invalid feedback: a reply needs text" } }
+    },
+    {
+      "name": "a reply with U+0000 inside its text is accepted",
+      "request": { "method": "POST", "path": "/feedback", "headers": { "X-API-Key": "contract-key" }, "body": { "eventId": "github-pull_request-fb-std", "action": "reply", "reason": "o\u0000k" } },
+      "expect": { "status": 202, "json": { "status": "accepted" } }
+    },
+    {
+      "name": "U+0000 is stripped from an override and its note",
+      "request": { "method": "POST", "path": "/api/overrides", "headers": { "X-API-Key": "contract-key" }, "body": { "mode": "never", "source": "git\u0000lab", "eventType": "pu\u0000sh", "repository": "acme/\u0000*", "note": "noi\u0000sy" } },
+      "expect": { "status": 201, "json": { "source": "gitlab", "eventType": "push", "repository": "acme/*", "note": "noisy" } }
+    },
+    {
+      "name": "an override field that is only U+0000 is refused, so the strip never widens an override",
+      "request": { "method": "POST", "path": "/api/overrides", "headers": { "X-API-Key": "contract-key" }, "body": { "mode": "never", "source": "github", "repository": "\u0000" } },
+      "expect": { "status": 400, "json": { "error": "invalid override: repository must contain text other than U+0000" } }
     }
   ]
 }

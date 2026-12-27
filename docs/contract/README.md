@@ -58,6 +58,7 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 ```
 
 - `goOnly: true` (top level, optional) marks a file that only the Go service passes yet. See [Go-only files](#go-only-files).
+- `goOnly: true` (in a step, optional) marks one step that needs a feature the Java service does not have. Go replays it. Java does not send it, and reports one skipped test with the step name. Put such a step at the end of its file, because a later step must not depend on it. Today: the console preferences step in `13-attention.json`.
 - `env` (top level, optional) is a map of settings applied to that file's fresh service on top of the table above. Go's runner applies it today (`23-tenant-actions.json` sets `ACTIONS_CALLBACK_ALLOWED_HOSTS=callbacks.contract.test` and an `ACTIONS_CALLBACK_SECRET` of at least 32 bytes). Java ignores it; it only matters for files Java replays, and milestone 41a adds `env` support to both runners.
 - `sign: true` adds `X-Hub-Signature-256`, the HMAC-SHA256 of the exact body bytes with `contract-secret`.
 - `json` is a **subset** match: every key written must be present and equal; extra keys in the answer are fine. Arrays must have the same length, and each element is a subset match of the same position.

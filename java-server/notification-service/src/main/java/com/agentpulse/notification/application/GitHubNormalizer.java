@@ -1,6 +1,7 @@
 package com.agentpulse.notification.application;
 
 import com.agentpulse.notification.domain.Event;
+import com.agentpulse.notification.domain.StoredText;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -17,7 +18,9 @@ public final class GitHubNormalizer {
      * usable delivery id a random one is generated.
      */
     public static Event normalize(String eventType, String deliveryId, Map<String, Object> body) {
-        Map<String, Object> payload = body == null ? new LinkedHashMap<>() : body;
+        // Before the repository is read, so a key carrying U+0000 is still found. The signature was already checked
+        // on the original bytes.
+        Map<String, Object> payload = body == null ? new LinkedHashMap<>() : StoredText.clean(body);
         String repository = "";
         if (payload.get("repository") instanceof Map<?, ?> repo && repo.get("full_name") instanceof String name) {
             repository = name;

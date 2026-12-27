@@ -282,6 +282,9 @@ func (s *Server) normalizeGitHubEvent(eventType, deliveryID string, body map[str
 	if body == nil {
 		body = map[string]interface{}{}
 	}
+	// Before the repository is read, so a key carrying U+0000 is still found. The signature was
+	// already checked on the original bytes.
+	body = event.StripNULMap(body)
 
 	repository := ""
 	if repo, ok := body["repository"].(map[string]interface{}); ok {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/agentpulse/notification-service/pkg/event"
@@ -112,7 +113,7 @@ func TestValidation(t *testing.T) {
 		"typo class":  {Name: "x", Then: policy.RuleOutcome{AttentionClass: "critcal"}},
 		"bad pattern": {Name: "y", When: policy.RuleCondition{Repository: "acme/[x"}, Then: policy.RuleOutcome{AttentionClass: "standard"}},
 		"long name":   {Name: string(make([]byte, 81)), Then: policy.RuleOutcome{AttentionClass: "standard"}},
-		"long reason": {Name: "z", Then: policy.RuleOutcome{AttentionClass: "standard", Reason: string(make([]rune, 201))}},
+		"long reason": {Name: "z", Then: policy.RuleOutcome{AttentionClass: "standard", Reason: strings.Repeat("r", 201)}},
 	}
 	for name, r := range bad {
 		if _, err := svc.Create(ctx, r); !errors.Is(err, rules.ErrInvalid) {
@@ -238,5 +239,28 @@ func TestEvaluateWildcards(t *testing.T) {
 	}
 	if rules.Evaluate(list, rules.Sample{Repository: "other/api"}).Matched {
 		t.Fatal("other org matched")
+	}
+}
+
+// A critical rule whose only condition is U+0000 must not become a rule that matches every event.
+func TestARuleConditionEmptiedByTheNULStripIsRefused(t *testing.T) {
+	svc, _, _ := newService(t)
+	ctx := context.Background()
+	before, err := svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, when := range map[string]policy.RuleCondition{
+		"when.source":     {Source: "\x00"},
+		"when.eventType":  {Source: "github", EventType: " \x00\x00 "},
+		"when.repository": {Source: "github", Repository: "\x00"},
+	} {
+		_, err := svc.Create(ctx, policy.Rule{Name: "wide", When: when, Then: policy.RuleOutcome{AttentionClass: "critical"}})
+		if !errors.Is(err, rules.ErrInvalid) || !strings.Contains(err.Error(), field) || strings.ContainsRune(err.Error(), 0) {
+			t.Errorf("%s: err = %q", field, err)
+		}
+	}
+	if after, err := svc.List(ctx); err != nil || len(after) != len(before) {
+		t.Fatalf("a refused rule was stored: %d rules, had %d, %v", len(after), len(before), err)
 	}
 }

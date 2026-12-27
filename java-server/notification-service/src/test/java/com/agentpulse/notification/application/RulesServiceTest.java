@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,6 +61,31 @@ class RulesServiceTest {
         RulesService s2 = new RulesService(other, e2, List.of(seedRule("advisory", "security_advisory", "critical", true)));
         assertEquals(List.of("advisory", "mine"), s2.list().stream().map(Rule::name).toList());
         assertTrue(s2.list().get(0).locked());
+    }
+
+    /** An empty condition matches everything, so removing U+0000 must never be what empties one. */
+    @Test
+    void aConditionThatIsOnlyNulIsRefusedOnCreateAndUpdate() {
+        String id = service.create(input("mine", "push", "standard")).id();
+        List<Rule> before = service.list();
+        Map<String, Rule.Condition> cases = Map.of(
+                "when.source", new Rule.Condition("\0", "push", ""),
+                "when.eventType", new Rule.Condition("github", " \0\0 ", ""),
+                "when.repository", new Rule.Condition("github", "push", "\0"));
+        cases.forEach((field, when) -> {
+            Rule wide = new Rule("", "too wide", "", when, new Rule.Outcome("critical", "", false), false, false);
+            String want = "invalid rule: " + field + " must contain text other than U+0000";
+            assertEquals(want, assertThrows(RulesService.InvalidException.class, () -> service.create(wide)).getMessage());
+            assertEquals(want, assertThrows(RulesService.InvalidException.class, () -> service.update(id, wide)).getMessage());
+        });
+        assertEquals(before, service.list(), "nothing was saved");
+
+        // A control character is not space to Go, so it stays and the condition stays narrow.
+        assertEquals("\u0001", service.create(new Rule("", "ctl", "", new Rule.Condition("\0\u0001", "push", ""),
+                new Rule.Outcome("standard", "", false), false, false)).when().source());
+
+        // A condition that was already blank is still the caller's own choice of "anything".
+        assertEquals("", service.create(input("blank", " ", "standard")).when().eventType());
     }
 
     @Test

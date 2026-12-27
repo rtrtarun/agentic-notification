@@ -6,6 +6,12 @@ The Java implementation of the Attention Orchestration platform (`java-server/no
 Each item works as in Go; the milestone and contract file that prove it are in brackets.
 
 - **Ingestion** (34, 35; files 02, 05, 07): `POST /webhooks/github` (HMAC signature, size limit, event and delivery id validation; a redelivery answers 200 `duplicate`) and `POST /notify` (API key, SSRF host allow-list, one-line title, size limits, no caller-chosen SMS numbers).
+  - The service removes U+0000 from event text and payloads before the rules.
+  - It also removes U+0000 from feedback reasons, override notes, rules and account names.
+  - It refuses a rule condition or an override field that has only U+0000.
+  - It refuses JSON with more than 1,000 nesting levels. The Go service accepts up to 10,000 levels.
+  - It refuses an identifier that contains U+0000.
+  - It stores U+FFFD in place of an unpaired surrogate escape, as the Go service does.
 - **Layer 1, deterministic, no AI** (34, 35, 37a; files 03, 04, 08, 11): normalization; rules from the shared `rules.yaml` (strict decoding, locked critical rules first) and the shared `policy_rules` table (run-time reload); rule `payloadMatch` (up to five predicates: eq, ne, gt, gte, lt, lte, exists over a dotted path, with `branch`, `author` and `severity` aliases) and per-rule `channels` (a critical rule cannot choose channels); deduplication (memory, or Redis shared across replicas and with Go, failing open at run time); threading.
 - **Critical events** are decided by rules alone, delivered inline before they are stored, and never reach AI, merging, muting, delay, budget or the queue. Delivery fails if any channel fails, so the sender retries. Sixteen `SacredInvariantTest` cases prove it.
 - **Delivery** (35; file 09): email (SMTP), Slack and Teams webhooks. Standard and background events go through a durable PostgreSQL queue: retry with doubling backoff, dead letters, manual retry, leases that survive a crashed worker, `FOR UPDATE SKIP LOCKED`.
@@ -64,7 +70,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Offline (milestone 39c): **395 tests, 5 skipped** (the PostgreSQL and Redis ones), 90.7 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (17 cases): a collector that never answers does not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go: 18 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog).
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go: 18 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog). A step with `"goOnly": true` is also reported as skipped. One step has it: the console preferences step in file 13.
 - CI: the `java-service` job is green on PR #20 (39a) and PR #21 (39b).
 
 ## Known behaviours

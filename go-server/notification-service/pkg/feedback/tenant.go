@@ -95,6 +95,7 @@ func (s *TenantService) WithClock(now func() time.Time) *TenantService {
 // event id) when there is none. Errors that wrap ErrInvalid or tenant.ErrInvalid are
 // validation errors whose text names the field and never repeats the value.
 func (s *TenantService) Record(ctx context.Context, in TenantInput) error {
+	in.Reason = event.StripNULString(in.Reason) // cannot be stored; identifiers are refused instead
 	if err := validateTenantInput(in); err != nil {
 		return err
 	}
@@ -154,6 +155,9 @@ func validateTenantInput(in TenantInput) error {
 	}
 	if in.NotificationID == "" && in.TaskID == "" {
 		return fmt.Errorf("%w: notificationId or taskId is required", ErrInvalid)
+	}
+	if strings.ContainsRune(in.NotificationID, 0) {
+		return fmt.Errorf("%w: notificationId must not contain U+0000", ErrInvalid)
 	}
 	if in.TaskID != "" && !validTaskID(in.TaskID) {
 		return fmt.Errorf("%w: taskId must be 1 to %d printable characters", ErrInvalid, MaxTaskIDLength)

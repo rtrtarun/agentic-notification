@@ -125,6 +125,21 @@
       "name": "the policy summary reflects the live rules",
       "request": { "method": "GET", "path": "/api/policies", "headers": { "X-API-Key": "contract-key" } },
       "expect": { "status": 200, "json": { "dedupWindowSeconds": 600, "retentionHours": 2160, "lockedRules": ["github-security-advisory", "github-dependabot-alert"], "ruleCount": 4, "disabledRuleCount": 0, "guardrails": [ { "id": "never-suppress-critical" }, { "id": "no-ai-in-layer-1" }, { "id": "locked-rules-first" }, { "id": "critical-priority-fixed" } ], "classes": [ { "class": "critical", "aiEligible": false }, { "class": "standard", "aiEligible": true }, { "class": "background", "aiEligible": true } ] } }
+    },
+    {
+      "name": "U+0000 is stripped from the text of a rule before it is checked and stored",
+      "request": { "method": "POST", "path": "/api/rules", "headers": { "X-API-Key": "contract-key" }, "body": { "name": "nul\u0000 rule", "description": "de\u0000sc", "when": { "source": "git\u0000lab", "eventType": "pu\u0000sh", "repository": "acme/\u0000*", "payloadMatch": [ { "field": "ti\u0000tle", "op": "e\u0000q", "value": "do\u0000wn" } ] }, "then": { "attentionClass": "stan\u0000dard", "reason": "it is\u0000 down", "channels": [ "sm\u0000s" ] } } },
+      "expect": { "status": 201, "json": { "name": "nul rule", "description": "desc", "when": { "source": "gitlab", "eventType": "push", "repository": "acme/*", "payloadMatch": [ { "field": "title", "value": "down" } ] }, "then": { "attentionClass": "standard", "reason": "it is down", "channels": ["sms"] } } }
+    },
+    {
+      "name": "a dry run strips U+0000 from its sample, as ingest does",
+      "request": { "method": "POST", "path": "/api/rules/test", "headers": { "X-API-Key": "contract-key" }, "body": { "source": "git\u0000lab", "eventType": "pu\u0000sh", "repository": "acme/\u0000api", "payload": { "tit\u0000le": "do\u0000wn" } } },
+      "expect": { "status": 200, "json": { "matched": true, "matchedRule": "nul rule", "reason": "it is down" } }
+    },
+    {
+      "name": "a condition that is only U+0000 is refused, so the strip never widens a rule",
+      "request": { "method": "POST", "path": "/api/rules", "headers": { "X-API-Key": "contract-key" }, "body": { "name": "too wide", "when": { "source": "\u0000" }, "then": { "attentionClass": "critical" } } },
+      "expect": { "status": 400, "json": { "error": "invalid rule: when.source must contain text other than U+0000" } }
     }
   ]
 }

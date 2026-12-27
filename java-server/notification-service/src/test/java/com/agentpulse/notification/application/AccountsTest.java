@@ -242,6 +242,13 @@ class AccountsTest {
     }
 
     @Test
+    void namesLoseNulCharactersOnCreateAndUpdate() {
+        User user = service.createUser("a", "nul@corp.com", " Nu\0l ", Accounts.ROLE_MEMBER, PASSWORD);
+        assertEquals("Nul", user.name());
+        assertEquals("New", service.updateUser("a", user.id(), Accounts.Patch.none().withName("N\0ew")).name());
+    }
+
+    @Test
     void createUserValidatesAndRefusesDuplicates() {
         assertEquals(Kind.INVALID_INPUT, kindOf(() -> service.createUser("a", "nope", "", Accounts.ROLE_MEMBER, PASSWORD)));
         assertEquals(Kind.INVALID_INPUT, kindOf(() -> service.createUser("a", "x@corp.com", "", "owner", PASSWORD)));

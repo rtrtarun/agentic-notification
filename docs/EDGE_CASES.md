@@ -16,6 +16,15 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-06 | No rule matches an event. | The class is `standard`, and the event is adaptive. | `TestPipelineDefaultsToStandardWhenNoRuleMatches` |
 | EC-07 | A rules file has a wrong attention class. | The load fails. A critical rule cannot become standard by a typo. | `TestParseRulesRejectsUnknownAttentionClass` |
 | EC-08 | The webhook body is larger than `MAX_BODY_BYTES`. | `413`. The signature is not checked. | `TestWebhookAuthRejectsOversizedBody` |
+| EC-09 | A critical event has U+0000 in its text or payload. PostgreSQL cannot store it. | The service removes it before the rules. The service sends and stores the event. | `TestACriticalEventWithNULCharactersIsDeliveredAndStored` |
+| EC-90 | An event has an unpaired surrogate escape, such as `\ud800`. | The service stores U+FFFD in its place. | `TestALoneSurrogateEscapeIsStoredAsTheReplacementCharacter` |
+| EC-91 | A rule, override, reply, preference or name has U+0000. | The service removes it, then checks and stores the value. | `TestStoredFreeTextLosesNULCharacters` |
+| EC-92 | An app sends U+0000 in an identifier, such as `userId`. | The service refuses the request. It does not change the identifier. | `TestSubmitStripsNULCharactersBeforeValidating` |
+| EC-93 | A payload has deeply nested keys with U+0000. | The service removes U+0000 quickly, in one pass. | `TestStripNULMapIsLinearInNestedDirtyKeys` |
+| EC-94 | A rule condition has only U+0000, so removal makes it match everything. | The service refuses the rule with `400`. It names the field. | `TestARuleConditionEmptiedByTheNULStripIsRefused` |
+| EC-96 | An override has `source`, `eventType` or `repository` with only U+0000. | The service refuses the override with `400`. It names the field. | `TestAnOverrideFieldEmptiedByTheNULStripIsRefused` |
+| EC-95 | `payload.taskId` or `payload.jobId` has U+0000. | The service removes it, as for all payload text. This is accepted behaviour. | `TestStripNULMapCleansKeysAndValuesAtAnyDepth` |
+| EC-97 | Two critical events differ only by U+0000, so they have the same dedup key after removal. | The service sends both events inline. It does not merge, mute, hold or count them. | `TestCriticalEventsThatDifferOnlyByNULAreBothDelivered` |
 
 ## Critical events
 

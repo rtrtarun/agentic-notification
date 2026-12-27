@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentpulse/notification-service/pkg/actions"
+	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/tenant"
 )
 
@@ -53,8 +54,15 @@ func IsInvalid(err error) bool {
 }
 
 // normalise checks every field and returns the request with the source defaulted. Nothing is
-// trimmed or rewritten: a value is accepted as sent or refused. The first bad field is named.
+// trimmed or rewritten, except that U+0000 is removed from the text and payload (not from the
+// identifiers) before the checks, because it cannot be stored: any other value is accepted as
+// sent or refused. The first bad field is named.
 func normalise(r Request) (Request, error) {
+	r.Source = event.StripNULString(r.Source)
+	r.EventType = event.StripNULString(r.EventType)
+	r.Title = event.StripNULString(r.Title)
+	r.Body = event.StripNULString(r.Body)
+	r.Payload = event.StripNULMap(r.Payload)
 	if err := tenant.ValidateExternal(r.TenantID); err != nil {
 		return r, err
 	}

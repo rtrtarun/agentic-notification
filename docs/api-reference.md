@@ -40,6 +40,19 @@ The request and response details of each route are in its milestone record and, 
 | `POST /notify` | key | Send a validated notification |
 | `POST /feedback` | key | Record opened, dismissed, undo, always, never or reply |
 
+**U+0000.** PostgreSQL cannot store this character. The service removes it from text before it checks the value. It does not refuse the request.
+
+This applies to:
+
+- event titles, messages, bodies and agent fields
+- `source`, `eventType` and `repository`
+- payload and metadata keys and values, at all levels
+- feedback reasons, override notes, rules, console preferences and account names
+
+The service also removes U+0000 from `payload.taskId` and `payload.jobId`. It refuses a rule condition or an override field that has only U+0000.
+
+The service does not change other identifiers, such as `id`, `traceId`, `userId` or `idempotencyKey`. It refuses an event or `/v1/` identifier that contains U+0000.
+
 ### `POST /notify`
 
 ```json
