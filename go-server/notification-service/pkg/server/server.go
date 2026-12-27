@@ -230,7 +230,8 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.preferences = prefService
 	s.tenantPreferences = preferences.NewTenantService(s.initTenantPreferencesStore())
 	s.tenantRules = rules.NewTenantService(s.initTenantRuleStore())
-	s.inbox = inbox.NewService(eventRepo, s.initInboxRepository())
+	inboxState := s.initInboxRepository()
+	s.inbox = inbox.NewService(eventRepo, inboxState, s.initInboxStore(eventRepo, inboxState))
 	s.insights = insights.NewService(s.inbox)
 	s.deliveryService = deliverySvc
 	s.policyEngine = policyEngine
@@ -418,6 +419,14 @@ func (s *Server) initInboxRepository() inbox.Repository {
 		return inbox.NewMemoryRepository()
 	}
 	return inbox.NewPostgresRepository(s.sqlDB)
+}
+
+// initInboxStore answers the inbox queries in SQL, or in memory when the events are kept there.
+func (s *Server) initInboxStore(events event.Repository, state inbox.Repository) inbox.Store {
+	if mem, ok := events.(*event.InMemoryRepository); ok {
+		return inbox.NewMemoryStore(mem, state)
+	}
+	return inbox.NewPostgresStore(s.sqlDB)
 }
 
 // initRulesStore keeps editable rules in PostgreSQL when there is a database, otherwise in memory.
