@@ -28,7 +28,7 @@ The web console (`apps/web`) reads `GET /events` and posts to `/feedback`. Its o
 | "The service has no API key, so it refuses every request." | `API_KEY` is unset on the service | Set `API_KEY` and restart |
 | "Can't reach http://..." | Service down, wrong address, or the browser blocked the call (CORS) | Start the service, or add the console's origin to `CORS_ALLOWED_ORIGINS` |
 | "No events yet." | Healthy service, nothing ingested | Add the GitHub webhook as the screen describes |
-| Events missing that you expect | The list shows only the newest 200 (the service returns at most 500, and keeps the newest 1,000 in memory per call) | Check the database directly; pagination is on the roadmap |
+| Events missing that you expect | The console shows only the first page (200 events). The API returns at most 500 events in one page | Send `GET /events` again with `cursor` set to `nextCursor`. The Java service reaches only the newest 1,000 events |
 
 The API key is entered in the browser and kept per tab. Rotate it by changing `API_KEY` on the service and entering the new value; no console deploy is needed.
 
@@ -201,6 +201,31 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
      - The Go pods use the correct `DATABASE_URL`.
      - Both services read the same Secret.
 5. Verify: `/health` is 200, then send a signed test webhook.
+
+**Upgrade to milestone 43b.** The migration builds the index `events_tenant_created_id_idx`.
+
+- The migration is one transaction. Its `ALTER TABLE events` statements lock the table until the commit.
+- Thus all reads and writes of `events` wait, not only writes. This includes the duplicate check of a critical event on an old replica.
+- The wait lasts for the full migration. The index build adds about 0.7 seconds for each 100,000 events (measured on a test machine). The build occurs one time.
+- A waiting request can reach its time limit and fail. GitHub does not send a failed webhook again automatically.
+
+To prevent the long wait, build the index before the upgrade. The old version continues to work during this build.
+
+1. Run this statement outside a transaction. Do not change the definition:
+
+   ```sql
+   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_tenant_created_id_idx
+     ON events (tenant_id, created_at DESC, id COLLATE "C" DESC);
+   ```
+
+2. Make sure that the index is valid. The result must be `t`:
+
+   ```sql
+   SELECT indisvalid FROM pg_index WHERE indexrelid = 'events_tenant_created_id_idx'::regclass;
+   ```
+
+3. If the result is `f`, the build failed. Run `DROP INDEX CONCURRENTLY events_tenant_created_id_idx;` and do step 1 again. The migration does not repair an invalid index.
+4. Upgrade the service. The migration finds the index and does not build it again. The short lock of each migration stays.
 
 ## Backup and recovery
 

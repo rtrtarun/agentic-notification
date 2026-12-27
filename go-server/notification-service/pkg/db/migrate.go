@@ -380,6 +380,11 @@ func Migrate(ctx context.Context, db Execer) error {
 		// 45a), written by pkg/event for pkg/pipeline. NULL for every other row. decision_status has
 		// no CHECK constraint, so the new value needs none; the Java service does not name the column.
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ`,
+
+		// The keyset order of the console's event pages (milestone 43b), owned by pkg/event. Ids
+		// compare byte-wise (COLLATE "C"), so every database collation and the memory store give one
+		// order. The index is built inside the migration transaction: writes wait while it builds.
+		`CREATE INDEX IF NOT EXISTS events_tenant_created_id_idx ON events (tenant_id, created_at DESC, id COLLATE "C" DESC)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
