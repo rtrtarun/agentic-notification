@@ -246,6 +246,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `GITHUB_WEBHOOK_SECRET` | Random secret, identical to the one in the GitHub webhook |
 | | `CORS_ALLOWED_ORIGINS` | `https://rtrtarun.github.io` (origin only, no path, no trailing slash) |
 | | `ALLOW_UNAUTHENTICATED_API`, `ALLOW_UNSIGNED_WEBHOOKS` | Leave unset |
+| | `RATE_LIMIT_PER_MINUTE` | Go only. Keep the default `600`. After an upgrade, the limit is on. A sender that needs more gets `429` |
 | Data | `DATABASE_URL` | `postgres://user:pass@host:5432/db?sslmode=require` |
 | | `REDIS_URL` | `rediss://default:pass@host:6379`; shared deduplication across replicas |
 | | `EVENT_RETENTION` | For example `2160h` (90 days) |
@@ -386,7 +387,7 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 
 **Neon note (found deploying 2026-11-07).** With a `-pooler` host the service logged `bind message has 15 result formats but query has 18 columns` (the delivery dispatcher) and `bind message supplies 1 parameters, but prepared statement "" requires 3` (the retention purge) every few seconds. Neon's pooler is PgBouncer in transaction mode: the Go driver's two-step queries from two background workers (the dispatcher's 15-column job query and the attention worker's 18-column event query) landed on one backend connection and clashed. The fix that worked: the direct host and `binary_parameters=yes` on `DATABASE_URL`; after the redeploy the start-up log was clean. Not tested: the direct host alone, or `binary_parameters=yes` alone. The service also takes a lock while migrating, which a pooler can break.
 
-If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). The ingestion endpoints have no rate limiting yet (finding F1 in [implementation-sync.md](implementation-sync.md)), so keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
+If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). The Go service limits inbound requests with `RATE_LIMIT_PER_MINUTE` (default 600 for each caller and route group). The Java service has no limit yet (milestone 45e). Keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
 
 ## The Java service
 Image: `ghcr.io/rtrtarun/agentic-notification/notification-service-java` (published with every release, tagged like the Go image), or built from `java-server/notification-service/Dockerfile`; Compose service `java-notification-service` on port 8081.

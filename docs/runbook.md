@@ -34,6 +34,17 @@ The API key is entered in the browser and kept per tab. Rotate it by changing `A
 
 ## Symptoms
 
+### Callers get 429 `rate limit exceeded` (milestone 45d)
+Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one route group. The answer has `Retry-After`, in seconds. The service did not receive the request. It stored and sent nothing.
+
+- **Find the route:** read `http_rate_limited_total{route}` or the log line `request rate limited`. The line has `route` and `principal_kind`. The service writes one line each minute for each bucket.
+- **Route groups:** `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `POST /v1/notify`, and all other `/v1/` writes. Each group has its own count. `GET` requests of `/v1/` have no limit.
+- **Callers:** all holders of the API key share one caller. Each signed-in person is one caller. All signed webhooks are one caller.
+- **Fix:** stop the sender that loops, or increase `RATE_LIMIT_PER_MINUTE`, or set it to `0`. Then restart the service.
+- **GitHub does not send a failed delivery again.** Open the webhook page in GitHub and select **Redeliver** for each delivery that got `429`.
+- **Critical events:** a caller that is over its limit gets `429` for a critical event too. The sender must send it again.
+- **Several replicas:** each replica has its own count. The effective limit is higher.
+
 ### People cannot sign in
 - **Wrong password:** the answer is the same for every cause (`incorrect email or password`). After five failures an account is locked for fifteen minutes (`429`); the sign-in log shows `login.locked`.
 - **"Waiting for approval" / "not approved":** a sign-up is pending until an admin approves it on the Users screen (or `PATCH /api/users/{id}` with `{"status":"active"}`). Only the right password shows this message.

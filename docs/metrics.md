@@ -6,7 +6,7 @@ The metrics describe the **whole deployment**. All tenants are counted together.
 
 Each label value comes from a closed list. A value outside the list is counted as `other` (channel) or `none` (decision status). No part of the service reads a metric to make a decision.
 
-Counters are kept in memory for each process. They start at zero. Every series of a closed label set exists from start-up. The exception is the two HTTP metrics. These appear after the first request of a route and status class.
+Counters are kept in memory for each process. They start at zero. Every series of a closed label set exists from start-up. The exception is the three HTTP metrics. `http_requests_total` and `http_request_duration_seconds` appear after the first request of a route and status class. `http_rate_limited_total` appears after the first refused request.
 
 ## All metrics
 
@@ -16,6 +16,7 @@ Counters are kept in memory for each process. They start at zero. Every series o
 | `callbacks_dead_total` | counter | none | Tenant callbacks that used all attempts or were refused permanently | dispatcher |
 | `http_requests_total` | counter | `route`, `code` | Finished requests. `code` is the status class (`2xx`) | API |
 | `http_request_duration_seconds` | histogram | `route`, `code` | Request latency. Buckets from 5 ms to 30 s | API |
+| `http_rate_limited_total` | counter | `route` | Requests that the rate limit refused (`429`). Go only | API |
 | `attention_decisions_total` | counter | `class`, `status` | Decisions returned at ingest | pipeline |
 | `attention_budget_checks_total` | counter | `result` | Checks of the attention budget. Never made for a critical event | pipeline, attention worker |
 | `attention_digests_total` | counter | none | Digests stored, for the workspace or one person | digest generator |
@@ -61,8 +62,9 @@ Counters are kept in memory for each process. They start at zero. Every series o
 
 ## Java differences
 
-The names, help texts, labels, buckets and order are the same. A shared fixture proves it: `docs/contract/providers/metrics-render.txt`. The Java values differ in these cases:
+Except for `http_rate_limited_total`, the names, help texts, labels, buckets and order are the same. A shared fixture proves it: `docs/contract/providers/metrics-render.txt`. The Java values differ in these cases:
 
+- The Java service has no rate limit and no `http_rate_limited_total` until milestone 45e.
 - `callbacks_dead_total` is always zero. The Java service sends no tenant callbacks.
 - `delivery_inline_total` counts only console critical events. The Java service has no `/v1` API.
 - `attention_budget_checks_total` counts only the pipeline. The Java service has no attention worker.

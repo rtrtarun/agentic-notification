@@ -110,7 +110,7 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 
 | ID | Severity | Finding | State |
 |---|---|---|---|
-| F1 | High | No inbound rate limiting on ingestion endpoints (limiters exist only for sign-in, channel tests, model calls, SMS) | Open; milestone 45 (also `/api/mcp` and `/api/traces`) |
+| F1 | High | No inbound rate limiting on ingestion endpoints (limiters exist only for sign-in, channel tests, model calls, SMS) | **Go: fixed in milestone 45d** (built, awaiting review). Each caller has a limit for each route group, also for `/api/mcp`, `/api/traces` and the `/v1/` writes. The answer is `429` with `Retry-After`. The tests are `pkg/server/rate_limit_test.go` and contract file 33. **Java: open until milestone 45e** |
 | F2 | High | Check-then-act on duplicate deliveries: two concurrent deliveries of one critical event can both send (`Exists` then `Save` in the pipeline, both services) | **Go: fixed in milestone 45a** (built, awaiting review). The event is reserved as `sending` before it is sent. A repeat in flight gets `503` with `Retry-After: 5`. A stale reservation is taken over after 2 minutes. The tests are `TestCriticalConcurrentRedeliverySendsOnce` and `TestCriticalInFlightAnswersInProgressWithoutSending`. **Java: open until milestone 45b.** Java gets the same reservation in 45b. Until 45b, do not run the two services on one database |
 | F3 | Medium | Critical delivery runs inside the webhook request; latency equals the slowest channel | Open question 2 |
 | F4 | Medium | Workers poll PostgreSQL, so deferred and retried work waits up to one interval; NATS unused | Milestone 48 |

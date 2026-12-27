@@ -3,6 +3,7 @@
 The package renders counters, one gauge and latency histograms in the Prometheus text format. It uses no client library. Each name, type and label is documented in `docs/metrics.md`. A test fails when the two differ.
 
 - `ObserveRequest(route, status, duration)`: the route must be a fixed pattern. Never use the raw path.
+- `RateLimited(route)`: one request that the rate limit refused. The route must be a fixed pattern. Nothing is rendered before the first call.
 - `Decided`, `BudgetChecked`, `InlineDelivered`: methods of `pipeline.Recorder`.
 - `DeliveryAttempted`, `DeliveryCapped`: methods of `delivery.Recorder`.
 - `DigestStored`: the method of `attention.DigestRecorder`.

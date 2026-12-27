@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45d: inbound rate limits, finding F1 (`feature/m45d-rate-limits`; record: [milestones/milestone-45.md](milestones/milestone-45.md)). Go only. Java is milestone 45e.
+  - **The limit is on by default.** New setting `RATE_LIMIT_PER_MINUTE` (default `600`, `0` turns it off), for each caller and route group.
+  - Route groups: `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `POST /v1/notify`, and the other `/v1/` writes.
+  - Over the limit, the answer is `429` with `Retry-After` and `{"error":"rate limit exceeded"}`. The service does not read, store or send the refused request.
+  - The limit runs after authentication and before the body is decoded. `/health`, `/healthz`, `/metrics` and the sign-in routes are not limited.
+  - A critical event from a caller within its limit is sent inline, as before. A caller over its limit gets `429` for a critical event too.
+  - New metric `http_rate_limited_total{route}` and new package `pkg/ratelimit`. New contract file 33 (Go only).
+  - No database change.
 - Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
   - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
   - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.
