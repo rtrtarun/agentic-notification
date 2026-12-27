@@ -82,7 +82,7 @@ public final class Digests {
 
         /** Counts stored digests. It observes only. */
         public Generator withRecorder(Recorder recorder) {
-            this.recorder = recorder;
+            this.recorder = GuardedRecorder.of(recorder);
             return this;
         }
 

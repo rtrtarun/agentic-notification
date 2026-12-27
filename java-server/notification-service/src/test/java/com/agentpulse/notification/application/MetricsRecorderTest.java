@@ -94,6 +94,25 @@ class MetricsRecorderTest {
     }
 
     @Test
+    void aThrowingRecorderNeverLeavesASentJobToBeSentAgain() {
+        MemoryStores.Deliveries store = new MemoryStores.Deliveries();
+        NotificationProvider ok = new NotificationProvider() {
+            @Override public void send(Ports.Notification n) { }
+            @Override public String name() { return "ok"; }
+        };
+        Instant now = Instant.parse("2026-03-01T12:00:00Z");
+        store.enqueue(Delivery.Job.pending("e1", "email", "standard", "t", "m", "g", now));
+        new Dispatcher(store, new Targets(List.of("a@x.com"), null, null), Map.of("email", ok),
+                Clock.fixed(now, ZoneOffset.UTC), 5, Duration.ofSeconds(30))
+                .withRecorder(new Ports.Recorder() {
+                    @Override public void deliveryAttempted(String channel, String result) {
+                        throw new IllegalStateException("counter broken");
+                    }
+                }).runOnce();
+        assertEquals(Map.of("sent", 1), store.counts());
+    }
+
+    @Test
     void theGeneratorCountsEveryStoredDigestAndItsEvents() {
         List<Event> events = new ArrayList<>();
         Digests.Generator generator = new Digests.Generator(() -> events, new DigestStores.Memory(), null, new Heuristic(),

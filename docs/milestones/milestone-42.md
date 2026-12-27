@@ -101,6 +101,7 @@ Coverage of the changed packages. Measured in this phase with `go test -count=1 
 ### Decisions made while building
 - **Unknown paths are not counted.** The Go service does not count a path that it does not serve. Java does the same.
 - **The request is counted before the first byte of the answer leaves.** Thus a caller that has the answer also finds it counted.
+- **A failed count changes nothing.** `GuardedRecorder` catches a `RuntimeException` from a recorder. The pipeline, the dispatcher and the digest generator use it. The first failure is logged with its type only.
 - **The queue read has a 2-second bound.** The bound includes the wait for a database connection. The query also has a timeout.
 - **A configured key is necessary for a header to count as a key.** Without `API_KEY`, a session can still sign the caller in, as in Go.
 
@@ -113,12 +114,13 @@ None. No migration. Java creates and alters no table.
 - `MetricsApiTest`: 401, 405, 503, the Bearer form, `/healthz`, route counts and a failed gauge.
 - `RoutesTest`: the cases of Go's route label tests.
 - `SacredInvariantTest`: a critical event is delivered and stored the same with and without metrics. No budget check occurs. A blocked scrape does not delay it.
+- `SacredInvariantTest`: a recorder that throws does not stop the send or the save. A failed send behaves the same with and without metrics.
 - `PostgresTenantIsolationTest`: `depth()` counts every tenant and no sent job.
 - `ContractTest`: `30-metrics.json`.
 
 ### Verification
-- `mvn clean verify` without a database: 510 tests, 0 failures. All coverage checks pass.
-- `mvn clean verify` with PostgreSQL 16, with the schema from `go run ./cmd/migrate`: 549 tests, 0 failures. The 5 Redis tests are skipped.
+- `mvn clean verify` without a database: 513 tests, 0 failures. All coverage checks pass.
+- `mvn clean verify` with PostgreSQL 16, with the schema from `go run ./cmd/migrate`: 552 tests, 0 failures. The 5 Redis tests are skipped.
 - `go test ./pkg/server -run TestContract` passes.
 - The strict documentation build passes.
 - Redis tests did not run. CI runs them.
@@ -126,6 +128,12 @@ None. No migration. Java creates and alters no table.
 ### Not done in this phase
 - Java analytics, activity and the inbox projection (42c).
 - A live Prometheus scrape of either service. No Prometheus server ran.
+
+### Follow-ups from the critical invariant review
+The `critical-invariant-guard` review passed with notes. The notes that stay open are these:
+- No test shows the effect of scrape clients that stop reading. Add a test for stalled scrape clients.
+- All requests share one pool of 16 threads. Stalled clients can use threads that a critical webhook needs.
+- `depth()` can wait 5 seconds for a database connection. The 2-second query timeout does not include this wait. The scrape answers after 2 seconds, but the read continues.
 
 ### Review checklist
 - [ ] Compare the Java `/metrics` text with the Go text on a running stack.

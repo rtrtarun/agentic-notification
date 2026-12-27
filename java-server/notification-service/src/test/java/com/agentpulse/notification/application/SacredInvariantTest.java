@@ -91,6 +91,56 @@ class SacredInvariantTest {
         assertTrue(text.contains("delivery_inline_total{result=\"sent\"} 1\n"), text);
     }
 
+    private static Ports.Recorder throwingRecorder() {
+        return new Ports.Recorder() {
+            private void fail() {
+                throw new IllegalStateException("counter broken");
+            }
+
+            @Override public void notificationAccepted() { fail(); }
+            @Override public void decided(String attentionClass, String status) { fail(); }
+            @Override public void budgetChecked(String result) { fail(); }
+            @Override public void inlineDelivered(boolean ok) { fail(); }
+            @Override public void digestStored(int events) { fail(); }
+            @Override public void deliveryAttempted(String channel, String result) { fail(); }
+            @Override public void deliveryCapped(String channel) { fail(); }
+        };
+    }
+
+    @Test
+    void aThrowingRecorderStillStoresACriticalEvent() {
+        Event out = armed().withRecorder(throwingRecorder()).handle(Fakes.event("t1", "security_advisory"));
+
+        assertEquals(Status.SENT, out.getDecisionState().getStatus());
+        assertEquals(1, provider.sent.size());
+        assertEquals(1, repository.saved.size());
+        assertEquals(List.of("deliver", "save"), order);
+    }
+
+    @Test
+    void aFailedCriticalSendBehavesTheSameWithMetrics() {
+        List<String> messages = new ArrayList<>();
+        for (Ports.Recorder recorder : new Ports.Recorder[] {Ports.Recorder.NONE, new Metrics(), throwingRecorder()}) {
+            order.clear();
+            repository.saved.clear();
+            provider.sent.clear();
+            Pipeline pipeline = armed().withRecorder(recorder);
+            provider.fail = true;
+            Pipeline.PipelineException failure = assertThrows(Pipeline.PipelineException.class,
+                    () -> pipeline.handle(Fakes.event("f1", "security_advisory")));
+            messages.add(failure.getMessage());
+            assertTrue(repository.saved.isEmpty(), "a failed send saves nothing");
+
+            provider.fail = false;
+            Event retried = pipeline.handle(Fakes.event("f1", "security_advisory"));
+            assertEquals(Status.SENT, retried.getDecisionState().getStatus());
+            assertEquals("", retried.getMergedInto());
+            assertEquals(1, provider.sent.size());
+            assertEquals(1, repository.saved.size());
+        }
+        assertEquals(1, messages.stream().distinct().count(), messages.toString());
+    }
+
     @Test
     void aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent() throws Exception {
         CountDownLatch reading = new CountDownLatch(1);

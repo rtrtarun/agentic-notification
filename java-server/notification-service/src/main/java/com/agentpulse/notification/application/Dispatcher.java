@@ -66,7 +66,7 @@ public final class Dispatcher {
 
     /** Counts finished attempts and capped jobs. It observes only. */
     public Dispatcher withRecorder(Recorder recorder) {
-        this.recorder = recorder;
+        this.recorder = GuardedRecorder.of(recorder);
         return this;
     }
 

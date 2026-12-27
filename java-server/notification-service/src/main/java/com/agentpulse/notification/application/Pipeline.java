@@ -93,7 +93,7 @@ public final class Pipeline {
 
     /** Counts decisions, budget checks and inline deliveries. It observes only. */
     public Pipeline withRecorder(Recorder recorder) {
-        this.recorder = recorder;
+        this.recorder = GuardedRecorder.of(recorder);
         return this;
     }
 

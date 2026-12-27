@@ -10,6 +10,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - Each protected route accepts `Authorization: Bearer <key>`. `X-API-Key` wins when a request has both.
   - The Java route labels are now the Go route labels. The request log writes a `/v1/` path as its route label.
   - The counters only observe. A critical event is delivered and stored the same with and without them.
+  - A count that fails does not stop a save or a queue update. The service logs the first failure.
   - `docs/contract/30-metrics.json` now runs on both services. It has new steps for the Bearer form and for `/notify`.
   - No migration. No new setting. No new library.
 - Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
