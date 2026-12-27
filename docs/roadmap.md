@@ -52,7 +52,7 @@ Inbox features, retention policies and finding F10.
 - Acceptance: the inbox and a trace show events older than the newest 1000, results match the current behaviour for small data, and response time stays flat as events grow.
 
 ## Milestone 44: SDK foundation
-TypeScript/JavaScript and Go SDKs, and a standard `/api/events` contract. Today only Python has an SDK ([../sdk/python](../sdk/python/README.md)).
+TypeScript/JavaScript and Go SDKs, and a standard `/api/events` contract. Today only Python has an SDK ([../sdk/python](../sdk/python/README.md)). Phase 44a built the SDK test contract ([../sdk/contract](../sdk/contract/README.md)), with Python as its reference runner; record: [milestones/milestone-44.md](milestones/milestone-44.md).
 - An SDK publishes agent steps to `POST /api/events` with `traceId` and `parentEventId` chaining, times tool calls, records retries, tokens and cost, never breaks the agent by default, and never decides severity (an agent's own severity is data; the rules set the class). Standard library or built-in HTTP client only; tested against a fake server and the real service binary; one CI job per SDK.
 - A language-neutral SDK test contract, like `docs/contract`.
 - Leanings recorded by the owner on 2026-11-21, to be confirmed in the plan: **hand-written** thin SDKs held to the shared JSON test contract (no OpenAPI code generation); **TypeScript and Go first** (the Go SDK can be used at once by the owner's own Go apps); cover **`/notify`** as well as `/api/events`. Java, .NET and Ruby SDKs and publishing (npm, Maven Central, pkg.go.dev, NuGet) come later, by demand.

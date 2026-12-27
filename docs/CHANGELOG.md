@@ -3,6 +3,16 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 44a: the SDK test contract (`feature/m44a-sdk-contract`; record: [milestones/milestone-44.md](milestones/milestone-44.md)).
+  - New `sdk/contract/`: seven language-neutral JSON files that pin what an SDK sends and how it reacts to each answer. `sdk/contract/README.md` gives the format.
+  - The Python SDK is the reference runner (`sdk/python/test_contract.py`). The TypeScript (44b) and Go (44c) SDKs add their own runners.
+  - Live run: `sdk/contract/start-service.sh` builds the Go service, starts it in memory on a free port, and runs the live file against it. The CI job `python-sdk` gains this step.
+  - The live file proves the critical path over HTTP. An `agent.incident` step is `critical` and `sent` in the same call. A step that only says `severity: "critical"` is `standard`.
+  - Python: new `notify()` for `POST /notify`, without an SMS argument. New `AgentPulseError.retry_after`. New header `User-Agent: agentpulse-python/1.1.0`.
+  - Python: a slow answer now gives `AgentPulse did not answer in time`. The SDK still does not retry.
+  - Fix (Python): the SDK does not follow redirects now. Before, a redirect of a `GET` sent `X-API-Key` to the new address.
+  - Fix (Python): with `raise_errors=True`, a failed step lost the chain, so the next step had no parent. Now the chain continues. A regression test proves it.
+  - No service, database or `docs/contract` change.
 - Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
   - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.
   - The rule covers GitHub webhooks, `POST /api/events`, `POST /notify` and the MCP tools `publish_event` and `notify_user`.
