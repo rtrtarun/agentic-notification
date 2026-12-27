@@ -2,11 +2,11 @@
 
 Plan: [milestone-46-plan.md](milestone-46-plan.md) (approved 2026-12-05, with the owner's decisions of the same date). There are four phases, 46a to 46d. Each phase has one pull request against `master`. The work stops after each phase.
 
-**State (2026-12-27): phase 46d is built and awaiting review.** Phases 46a to 46c are not started.
+**State (2026-12-27): phases 46a and 46d are built and await review.** Phases 46b and 46c are not started.
 
 | Phase | Scope | Branch | Status |
 |---|---|---|---|
-| 46a | Audit of L2 to L5 in Go and Java: a results table, no product code change | `chore/m46a-audit` | not started |
+| 46a | Audit of L2 to L5 in Go and Java: a results table, no product code change | `chore/m46a-audit` | built, awaiting review |
 | 46b | Fixes that the owner approves from the 46a table. Provisional: may split into 46b-1 and 46b-2 | `fix/m46b-audit-fixes` | not started |
 | 46c | Coverage: per-package numbers in CI. Every Go package at 80 percent or more | `chore/m46c-coverage` | not started |
 | 46d | One Kubernetes directory that deploys what is published | `chore/m46d-k8s` | built, awaiting review |
@@ -64,6 +64,278 @@ None. Java has no code change. Only its manifests change.
 - [ ] The Docker Desktop Kubernetes run (above) is done. Or the owner accepts that it is not done.
 - [ ] The owner has read the "already published" note on merge.
 
-## Phases 46a to 46c
+## Phase 46a: what was built
 
-Phases 46a to 46c are not started. Their scope is in the [plan](milestone-46-plan.md#phase-46a-audit-l2-to-l5). Each phase gets its own section here when it starts.
+An audit of findings L2 to L5 in the Go and Java services. **No product code changed.** The owner selects the 46b fixes from the findings table.
+
+- A query plan harness: `go-server/notification-service/pkg/db/audit_integration_test.go`, behind the build tags `integration` and `audit`.
+  - It calls the real repository methods and logs the plan of the SQL that each method sends. A copy of the SQL cannot drift.
+  - It runs `EXPLAIN` in a transaction that it rolls back. It asserts nothing about the plans.
+- Seed data: `pkg/db/testdata/audit_seed.sql`. The Java statements: `pkg/db/testdata/audit_java_explain.sql`.
+- CI: `go vet` now has the tags `integration audit`, so the harness continues to compile. CI does not run the harness.
+
+### Findings
+
+Paths: Go paths start at `go-server/notification-service/`. Java file names are in `java-server/notification-service/src/main/java/com/agentpulse/notification/`.
+
+Severity:
+
+- **High:** a normal action can fail, or each call of a common endpoint does work that grows without a limit.
+- **Medium:** cost grows with the data, or the service can lose work or a record and only a log shows it (or nothing).
+- **Low:** small or bounded.
+
+The action is **fix** (a candidate for 46b), **track** (a different milestone) or **accept** (with the reason).
+
+| ID | Area | Service | Location (file:line) | Finding | Severity | Proposed action |
+|---|---|---|---|---|---|---|
+| A01 | L2, L4 | Go | `pkg/inbox/postgres.go:44`, `pkg/inbox/service.go:49` | `All` reads each state row of the workspace. The seed gave 46,666 rows, about 300 ms, with a sequential scan of all 140,000 console events. The inbox list, one item, each action, analytics and activity call it. The rows grow with the events that people touch. Only event retention limits them. | High | **Fix:** read the states of the listed ids only (`WHERE event_id = ANY($1)`), in both stores, with the contract test. No index on `events` is necessary. |
+| A02 | L3 | Go | `pkg/inbox/service.go:467` (`MarkAllRead`) | One upsert for each unread notification, with no transaction. Measured: 666 and 1,014 statements. One run returned `500` after 25.4 s (`REQUEST_TIMEOUT` is 25 s) with 797 rows written. The measurement used Docker Desktop and `log_statement=all`, and the computer also ran a Java build. These make each statement slower. | High | **Fix:** one upsert statement for all ids, with a repository method and the contract test. |
+| A03 | L2, L4 | Go | `pkg/inbox/postgres.go:119` (`RecentTrail`) | `LIMIT` bounds the output only. The query joins all console events and sorts all console trail rows: 270 to 300 ms at 46,666 trail rows. `GET /api/activity` calls it. | Medium | **Fix:** add the index `event_trail (at DESC, id DESC)` (additive, not on `events`). Then run the harness again. |
+| A04 | L3 | Go | `pkg/inbox/service.go:380`, `pkg/server/inbox_handlers.go:161` | Each single action loads the 1,000 events and all states to find one id. A `PATCH` with three fields does this four times. | Medium | **Fix** the state read with A01. **Track** the event read to F10 (milestone 43). |
+| A05 | L3 | Go | `pkg/inbox/service.go:486` (`Bulk`) | Two statements for each id (22 for 10 ids). The request has a maximum of 100 ids. | Low | **Fix** with A02 if it is easy. If not, accept. |
+| A06 | L2 | Go, Java | `delivery/pgqueue.go:172` and `:182`; `PostgresDeliveryStore.java:196`; schema `pkg/db/migrate.go` | The status count reads each console job (80,000 rows: 48 to 170 ms). Nothing deletes jobs. `GET /api/deliveries` calls it. The queue depth count for `/metrics` (Go) reads each dead job, and dead jobs stay. | Medium | **Track** with A07. An index does not help when most rows are of tenant `default`. |
+| A07 | L2 | Go, Java | `pkg/server/retention.go:17`; `pkg/db/migrate.go` | Only `events` have retention, and only Go deletes them. `delivery_jobs`, `feedback`, `digests`, `audit_log`, `learning_runs`, `learning_suggestions` and `action_tokens_used` grow without a limit. `delivery_jobs` and `feedback` keep rows of deleted events. | Medium | **Track:** the owner must set the retention periods first. Milestone 49 is the candidate. Its plan does not include this work now. |
+| A08 | L2 | Go | `pkg/insights/tenant_feedback_postgres.go:60` | The tenant feedback report reads all events of the tenant in the time window. `LIMIT` bounds the groups only. At 60,000 events: 1.1 to 1.8 s, and the sort uses the disk. One HTTP request returned `500` after 31.6 s, while the computer also ran a Java build and `log_statement=all` was on. Three later requests took 0.9 to 3.3 s. `since` has a maximum of 366 days. The default is 30 days. | Medium | **Track** to milestone 48 (scale). An index does not help, because the query needs a third of the table. |
+| A09 | L2 | Go | `pkg/feedback/tenant_signals.go:100` | The signal count scans the events of the tenant in parallel: 145 to 460 ms. The list, send and decide calls of app suggestions use it. | Low | **Accept** at this size. Measure again with A08. |
+| A10 | L2 | Go, Java | `pkg/auth/pgstore.go:85`, `:117`, `:124`; `PostgresAccountStore.java:86`, `:129`, `:134` | The user list and the user counts have no limit. Sign-up (with a rate limit) makes the table grow. 1,000 users: 5 ms. | Low | **Accept:** only admins list users. |
+| A11 | L2 | Go, Java | `pkg/overrides/postgres.go:23`; `FeedbackStores.java:76` | The override list has no limit, and no maximum count exists. Both services keep it in memory. | Low | **Accept:** a person makes each entry. |
+| A12 | L2 | Go | `pkg/learning/tuning_postgres.go:214` | `ListActiveApp` reads all active app adjustments of all tenants, each 30 s. Each tenant has a maximum of 500. | Low | **Accept:** it is a deliberate read across tenants. |
+| A13 | L2 | Go | `pkg/event/postgres_repository.go:293` | The retention purge deletes all expired events in one statement, with cascades. 282 events: 7 to 20 ms. The first purge after a long stop can hold locks for a long time. | Low | **Track** to milestone 48 (schedules): delete in batches. |
+| A14 | L2 | Go, Java | `pkg/auth/pgstore.go:160`; `PostgresAccountStore.java:174` | Each sign-in deletes expired sessions with a sequential scan. 5,000 sessions: 1 ms. | Low | **Accept.** |
+| A15 | L2 | Go, Java | `pkg/event/postgres_repository.go:132` and `pkg/server/feedback_handlers.go:55`; `McpApi.java:167`, `Main.java:169` | The 1,000 event window. Lookups of one event by id also read 1,000 events. | Medium | **Track:** this is F10, milestone 43. |
+| A16 | L3 | Go | `pkg/learning/tuning.go:605`; `pkg/delivery/dispatcher.go`; `pkg/event/recipient_lookup.go:62` | Small per-item reads: one rule read for each tenant with app adjustments (each 30 s), contact and event reads for each queued tenant job, and two statements for one recipient lookup. | Low | **Accept:** the batches are small or the queue needs them. |
+| A17 | L5 | Go, Java | `pkg/auth/service.go:471`; `application/Accounts.java:465` | A failed write to the security audit trail is discarded. Nothing logs it. The Java comment says that the store logs the problem, but it does not. | Medium | **Fix: should log.** Log the action name and the error. Do not log the actor, the target or the address. |
+| A18 | L5 | Go, Java | `pkg/pipeline/pipeline.go:448`; `application/Pipeline.java:222` | A failed enqueue is logged and then ignored. The event stays `queued` and no job sends it. No metric counts it. Critical events do not use the queue. | Medium | **Fix:** add a counter metric (Go) and keep the behaviour. A retry needs a design, so **track** it to milestone 48. |
+| A19 | L5 | Go, Java | `pkg/server/mcp_handlers.go:94-106`; `interfaces/McpApi.java:166-170` | The MCP explain tool answers `event not found` when the database read fails. Nothing logs the error. | Low | **Fix: should log.** |
+| A20 | L5 | Go | `pkg/auth/service.go:233` | A failed delete of expired sessions is discarded. (Java does not discard it: the sign-in fails.) | Low | **Fix: should log.** |
+| A21 | L5 | Go | `pkg/server/server.go:346` | If the Novu provider cannot start, the service uses SMTP and says nothing. The configuration check makes this unlikely. | Low | **Fix: should log.** |
+| A22 | L5 | Go | `pkg/auth/oidc.go:170`, `:352` | A failed request to the identity provider gets a fixed text. The cause is lost, so a sign-in problem is hard to find. | Low | **Fix: should log** the cause. Do not log the form or the client secret. |
+| A23 | L5 | Java | `infrastructure/Config.java:213` | An operator webhook URL that cannot be read adds no allowed host, with no message. | Low | **Fix: should log** the setting name only, not the URL. |
+| A24 | L5 | Java | `infrastructure/PostgresEventRepository.java:72` | `ON CONFLICT DO NOTHING` and the row count is ignored. A second delivery at the same time is not seen. | Medium | **Track:** this is F2, milestone 45b (Java reservation). |
+| A25 | L5 | Go | Each `Close` and `Rollback`: see [discarded errors](#discarded-errors) | The `std-error-handling` preset hides these. Each query loop also checks `rows.Err()`. | Low | **Accept:** nothing can act on the error, and no data is lost. |
+| A26 | L5 | Go | See [discarded errors](#discarded-errors) | Row counts after a successful statement, response writes, encodes of fixed types, patterns that were checked before, and reads of error bodies. | Low | **Accept:** the call cannot fail here, or the next line handles the result. |
+| A27 | L5 | Go, Java | See [discarded errors](#discarded-errors) | Errors that the service logs and then continues: fail-open checks (F7), worker retries, the delivery record, log rows, scheduled work. | Low | **Accept:** each one has a retry, a lease or a documented fail-open rule. A18 is the exception. |
+| A28 | L5 | Java | See [discarded errors](#discarded-errors) | Empty or comment-only `catch` blocks, ignored `executeUpdate` counts and ignored task futures. | Low | **Accept:** see the reasons in that section. |
+
+No index on `events` is proposed. The one proposed index (A03) is on `event_trail`.
+
+### Discarded errors
+
+**Go.** `errcheck` with `check-blank: true` and no exclusion preset gives the full list. The command is in [how to run the audit again](#how-to-run-the-audit-again). It also skips the two `//nolint:errcheck` lines, which are in this table.
+
+| Locations | Class |
+|---|---|
+| `rows.Close`: `attention/postgres.go:58`; `auth/pgstore.go:89`, `:177`; `delivery/pgqueue.go:186`, `:209`; `event/postgres_repository.go:157`, `:270`, `:283`, `:314`; `event/postgres_reservation.go:17`, `:78`; `event/recipient_lookup.go:82`; `feedback/postgres.go:44`, `:103`; `feedback/tenant_signals.go:114`; `inbox/postgres.go:48`, `:68`, `:106`, `:124`; `insights/tenant_feedback_postgres.go:64`; `learning/postgres.go:57`; `learning/tuning_postgres.go:65`, `:223`, `:313`; `overrides/postgres.go:27`; `rules/store.go:56`; `rules/tenant_store.go:87` | Fine (A25) |
+| `resp.Body.Close`: `auth/oidc.go:173`, `:355`; `callbacks/sender.go:86`; `claude/client.go:89`; `delivery/novu.go:101`; `delivery/slack_bot_provider.go:127`; `delivery/webhook_provider.go:97`; `mcp/httpbackend.go:95`; `ollama/service.go:65`, `:143`; `sms/http.go:75`; `sms/sns.go:84`; `telemetry/otlp.go:233` | Fine (A25) |
+| Other `Close` and `Rollback`: `cmd/migrate/main.go:37`; `actions/postgres.go:35`; `db/migrate.go:35`, `:57`; `rules/store.go:82`; `mail/mail.go:46`, `:53`; `db/dbtest/dbtest.go:37`, `db/dbtest/isolated.go:57` (test helper) | Fine (A25) |
+| `RowsAffected` after a successful statement: `auth/pgstore.go:108`; `delivery/pgqueue.go:131`, `:150`; `overrides/postgres.go:56`. The `pq` driver does not fail here | Fine (A26) |
+| Response writes: `apidocs/apidocs.go:140`, `:167`; `server/action_handlers.go:119`; `server/mcp_handlers.go:130`; `metrics/instruments.go:83`, `:88`, `:220`-`:222`, `:230`; `metrics/metrics.go:142`-`:168`. The client is gone when they fail | Fine (A26) |
+| Fixed types that always encode: `attention/llm/prompts.go:114`; `auth/oidc.go:364`; `pagination/pagination.go:33`; `sms/http.go:84` | Fine (A26) |
+| Patterns that the API checked before: `preferences/preferences.go:199`; `preferences/tenant.go:175` | Fine (A26) |
+| Reads of a reply that the next line checks, or that is thrown away: `auth/oidc.go:174`; `delivery/slack_bot_provider.go:128`; `mcp/httpbackend.go:119`; `callbacks/sender.go:87`; `delivery/novu.go:102`; `telemetry/otlp.go:234`; `traces/traces.go:236` (cost 0) | Fine (A26) |
+| `auth/service.go:233` | Should log (A20) |
+| `auth/service.go:471` | Should log (A17) |
+| `server/server.go:346` (an `err` branch that does not use the error) | Should log (A21) |
+| `crypto/rand.Read` with `_, _ =` (the call never returns an error): `attention/digest.go:310`; `auth/service.go:476`; `delivery/queue.go:108`; `feedback/service.go:196`; `learning/tuning.go:680`; `overrides/overrides.go:248`; `server/auth_handlers.go:469`; `telemetry/telemetry.go:353`, `:361` | Fine |
+| Logged and then ignored: `pipeline/pipeline.go:436`, `:449` (A18), `:467`, `:525`, `:546`, `:576`, `:678`; `pipeline/tenant.go:415`, `:456`; `pipeline/tenant_slack.go:65`, `:76`, `:129`; `attention/worker.go:74`, `:101`, `:106`, `:124`, `:132`; `attention/digest.go:215`, `:300`; `delivery/dispatcher.go:221`, `:261`, `:286`; `learning/app_suggestions.go:365`, `:456`; `learning/tuning.go:182`, `:187`, `:227`, `:528`, `:539`, `:588`; `server/retention.go:20`; `server/tuning_handlers.go:46`; `server/attention_handlers.go:68`; `server/feedback_handlers.go:152`; `server/handlers.go:237`; `util/util.go:18` | Fine (A27), except A18 |
+| `learning/tuning.go:448` (the heuristic does not fail); `attention/digest.go:230` (no highlight for that event) | Fine |
+| Error branches that answer with a fixed text or a default: the input checks (parse, URL, time and limit checks) in `actions`, `auth`, `callbacks`, `config`, `contacts`, `feed`, `inbox`, `mcp`, `pagination`, `policy`, `preferences`, `rules`, `server`, `sms` and `telemetry` | Fine: the caller gets the refusal |
+| `server/mcp_handlers.go:96` | Should log (A19) |
+| `auth/oidc.go:170`, `:352` | Should log (A22) |
+
+The `_` values from type assertions (`x, _ := m["k"].(string)`) and from `strings.Cut` are not errors.
+
+**Java.**
+
+| Locations | Class |
+|---|---|
+| `application/Accounts.java:465` | Should log (A17) |
+| `interfaces/McpApi.java:168` | Should log (A19) |
+| `infrastructure/Config.java:213` | Should log (A23) |
+| `infrastructure/PostgresEventRepository.java:72` | Track (A24) |
+| Ignored `executeUpdate` counts: `DigestStores.java:77`; `FeedbackStores.java:183`; `LearningStores.java:86`; `PostgresAccountStore.java:52`, `:214`; `PostgresDeliveryStore.java:81`; `PostgresRuleStore.java:56`, `:63`; `TuningStores.java:150`, `:253`, `:279` | Fine: inserts, upserts and updates where no caller needs the count |
+| `Feedback.java:156` (already removed), `Learning.java:337` (a new suggestion) | Fine |
+| `Config.java:368`, `OtlpExporter.java:93` | Fine: a later line reports the value |
+| `Digests.java:141` (no highlight); `Providers.java:188` (the status decides the result); `RawJson.java:36`, `:61`, `Cursor.java:43`, `Notify.java:137`, `Predicates.java:148`, `PasswordHasher.java:78`, `Signature.java:23` and the `NumberFormatException` blocks in `interfaces/` (the caller refuses the value) | Fine |
+| Logged and then ignored: `Main.java:193`; `Digests.java:191`; `Dispatcher.java:78`, `:144`; `Pipeline.java:222` (A18), `:254`, `:277`, `:296`, `:358`, `:387`; `Tuning.java:380`, `:388`, `:567`, `:583`, `:818`, `:829`; `Providers.java:257` | Fine (A27), except A18 |
+| Futures of scheduled tasks: `Dispatcher.java:75`, `Digests.java:181`, `Tuning.java:809`, `:811`. Each task catches `RuntimeException`. An `Error` stops that schedule with no message | Fine (A28) |
+
+### Noticed outside L2 to L5
+
+These are not fixed and are not in the table. The owner can add them to 46b.
+
+- The Go count of active admins does not check `status` (`pkg/auth/pgstore.go:124`). The Java count does (`PostgresAccountStore.java:134`).
+- Some Java log lines write the error text of a send with no redaction (`interfaces/HttpApi.java:246`, `AgentApi.java:97`). The Go service uses `delivery.RedactError`. Mail errors are masked at their source in Java.
+
+### Request statement counts (L3)
+
+PostgreSQL logged each statement (`log_statement=all`). The service had the seed data. Each count is the smallest of the runs. Higher counts came from the background work of the service.
+
+| Request | Go | Java | Grows with rows? |
+|---|---|---|---|
+| Inbox list | 2 | no route | No. But one statement reads all state rows (A01) |
+| Inbox item | 3 | no route | No |
+| Analytics / activity | 2 / 3 | no route | No |
+| `GET /events`, traces, explain | 1 each | 1 each | No |
+| Digests | 1 | 1 | No |
+| Learning suggestions / adjustments / runs | 5 / 1 / 1 | 5 / 1 / 1 | No |
+| Deliveries | 2 | 2 | No |
+| Rules / overrides | 1 / 0 | 1 / 0 | No (overrides are in memory) |
+| MCP recent events, MCP explain | 1 each | 1 each | No |
+| Integrations | 1 | not measured | No |
+| `/v1` feed, analytics, rules | 1 each | no route | No |
+| `/v1` learning suggestions | 2 | no route | No |
+| Bulk action, 10 ids | 22 | no route | **Yes:** 2 for each id (A05) |
+| Mark all read | 666 and 1,014 | no route | **Yes:** 1 for each unread notification (A02) |
+
+No read endpoint has an N+1 pattern. The two write actions of the inbox have one.
+
+### Query plans (L4)
+
+PostgreSQL 16.16 in Docker Desktop on Windows 11, image `postgres:16`. The times change from run to run. Use them to compare, not as a promise.
+
+The seed data: 200,000 events over 30 days (one each 13 s); 70 percent tenant `default` and 30 percent tenant `acme` (500 recipients); 100,000 delivery jobs (about 1 percent dead); 18,181 feedback rows; 46,666 state rows and 46,666 trail rows; 50,000 audit rows; 5,000 sessions and learning runs; 1,000 users and tenant rules. The payload of each event has about 500 bytes. Real GitHub payloads are larger.
+
+| Statement | Time | Plan |
+|---|---|---|
+| Recent events (`LIMIT 1000`) | 1 to 3 ms | Index on `created_at`, backwards |
+| Delayed, claim, feed, recipient, task and key lookups | less than 5 ms | Index |
+| `inbox.All` (A01) | about 300 ms | Sequential scan of `events` and of `notification_state` |
+| `inbox.RecentTrail` (A03) | 270 to 300 ms | Parallel sequential scan of `events`, then a sort |
+| Delivery claim | 1 to 3 ms | `delivery_jobs_tenant_idx` and `delivery_jobs_due_idx` |
+| Delivery status count (A06) | 48 to 170 ms | Sequential scan |
+| Queue depth, daily SMS count | less than 10 ms | Index |
+| Tenant signal count (A09) | 145 to 460 ms | Parallel sequential scan of `events` |
+| Tenant feedback report (A08) | 1.1 to 1.8 s | Bitmap index scan, then a sort on disk |
+| Learning feedback read (`LIMIT 5000`) | 4 to 11 ms | Index |
+| All other statements | less than 25 ms | Small tables |
+
+The Java statements have the same shape as the Go statements. Run with `psql`, they gave the same plans: recent events 3 ms, status count 77 ms, claim 2 ms, feedback 6 ms.
+
+### SQL call sites (L2)
+
+A number is the line of a call. **K**: a key or one row. **L**: `LIMIT`. **C**: the service sets a maximum (rules: 100 console, 1,000 for a tenant) or one day bounds the rows. The test helper `db/dbtest` has 3 more calls, which are not listed. In Java, some lines are calls of the `exec` and `count` helpers, and the helper is listed too.
+
+**Go: 101 call sites.**
+
+| File | Calls | Bounded by key or one row (K) | `LIMIT` (L) | Capped (C) | Unbounded (finding) |
+|---|---|---|---|---|---|
+| `actions/postgres.go` | 2 | 36, 64 | - | - | - |
+| `attention/postgres.go` | 3 | 29, 77 | 54 | - | - |
+| `auth/pgstore.go` | 16 | 50, 60, 65, 70, 77, 103, 130, 138, 148, 154, 166 | 173 | - | 85, 117, 124 (A10); 160 (A14) |
+| `callbacks/postgres.go` | 3 | 24, 37, 50 | - | - | - |
+| `contacts/postgres.go` | 3 | 24, 39, 51 | - | - | - |
+| `db/migrate.go` | 2 | 59, 385 | - | - | - |
+| `delivery/pgqueue.go` | 9 | 53, 69, 125, 135, 146 | 102, 158 | 203 | 182 (A06) |
+| `event/feed.go` | 1 | - | 59 | - | - |
+| `event/postgres_repository.go` | 9 | 31, 245, 266, 279, 309 | 132, 211, 229 | - | 293 (A13) |
+| `event/postgres_reservation.go` | 4 | 11, 74, 96, 113 | - | - | - |
+| `event/recipient_lookup.go` | 3 | 62, 78 | 96 | - | - |
+| `feedback/postgres.go` | 4 | 23, 74 | 36, 95 | - | - |
+| `feedback/tenant_signals.go` | 1 | - | - | - | 100 (A09) |
+| `inbox/postgres.go` | 6 | 64, 79, 94, 101 | - | - | 44 (A01); 119 (A03) |
+| `insights/tenant_feedback_postgres.go` | 1 | - | - | - | 60 (A08) |
+| `learning/postgres.go` | 3 | 29, 39 | 52 | - | - |
+| `learning/tuning_postgres.go` | 15 | 38, 50, 80, 121, 151, 158, 177, 203, 281, 285, 298 | 60, 191, 308 | - | 214 (A12) |
+| `overrides/postgres.go` | 3 | 41, 52 | - | - | 23 (A11) |
+| `preferences/personal.go` | 2 | 115, 135 | - | - | - |
+| `preferences/postgres.go` | 2 | 23, 42 | - | - | - |
+| `preferences/tenant_postgres.go` | 3 | 32, 57, 81 | - | - | - |
+| `rules/store.go` | 3 | 91 | - | 52, 83 | - |
+| `rules/tenant_store.go` | 3 | 115, 127 | - | 83 | - |
+
+**Java: 53 call sites.**
+
+| File | Calls | Bounded by key or one row (K) | `LIMIT` (L) | Capped (C) | Unbounded (finding) |
+|---|---|---|---|---|---|
+| `Database.java` | 1 | - | 69 | - | - |
+| `DigestStores.java` | 3 | 71, 103 | 86 | - | - |
+| `FeedbackStores.java` | 5 | 95, 117, 171 | 194 | - | 76 (A11) |
+| `LearningStores.java` | 3 | 80, 95 | 111 | - | - |
+| `PostgresAccountStore.java` | 15 | 43, 63, 101, 139, 151, 164, 169, 179, 212 | 192 | - | 86, 119, 129, 134 (A10); 174 (A14) |
+| `PostgresDeliveryStore.java` | 12 | 67, 79, 110, 116, 118, 126, 134, 149 | 94, 164 | 181 | 196 (A06) |
+| `PostgresEventRepository.java` | 3 | 49, 81 | 94 | - | - |
+| `PostgresRuleStore.java` | 3 | 58 | - | 35, 55 | - |
+| `TuningStores.java` | 8 | 135, 159, 193, 248, 255, 271 | 175, 290 | - | - |
+
+### How to run the audit again
+
+Start a database of your own:
+
+```bash
+docker run -d --name pg-audit -e POSTGRES_USER=attention -e POSTGRES_PASSWORD=attention \
+  -e POSTGRES_DB=attention -p 55436:5432 postgres:16 -c log_statement=all
+cd go-server/notification-service
+export TEST_DATABASE_URL='postgres://attention:attention@localhost:55436/attention?sslmode=disable'
+```
+
+L4, the Go statements:
+
+```bash
+go test -count=1 -tags "integration audit" ./pkg/db -run TestAuditQueryPlans -v
+```
+
+L4, the Java statements, and the data for L3:
+
+```bash
+docker exec pg-audit createdb -U attention audit
+DATABASE_URL='postgres://attention:attention@localhost:55436/audit?sslmode=disable' go run ./cmd/migrate
+docker exec -i pg-audit psql -U attention -d audit < pkg/db/testdata/audit_seed.sql
+docker exec -i pg-audit psql -U attention -d audit < pkg/db/testdata/audit_java_explain.sql
+```
+
+L3: start the service with the settings below. Send one marker statement with `psql`, call one endpoint, then send a second marker. Count the `statement:` and `execute` lines between the markers in `docker logs pg-audit`. Do not count the statements of the background work (the worker claim, the delayed list and the adjustment refresh). Repeat each call and use the smallest count.
+
+```bash
+API_KEY=audit-key PORT=18461 DISPATCHER_ENABLED=false EVENT_RETENTION=0 ATTENTION_WORKER_INTERVAL=1h \
+  DATABASE_URL='postgres://attention:attention@localhost:55436/audit?sslmode=disable' \
+  go run ./cmd/notification-service
+curl -H 'X-API-Key: audit-key' http://localhost:18461/api/notifications
+```
+
+L5, Go: save this file as `errcheck.yml`, then run `golangci-lint run -c errcheck.yml ./...`. For Java, search for `catch` and for `executeUpdate`, `submit` and `schedule`, and read each result.
+
+```yaml
+version: "2"
+run:
+  tests: false
+linters:
+  default: none
+  enable: [errcheck]
+  settings:
+    errcheck:
+      check-blank: true
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+```
+
+Remove the database: `docker rm -f pg-audit`.
+
+### Database changes
+None. The seed data goes only into a database of your own. Java has no change.
+
+### Tests
+- **Harness:** `TestAuditQueryPlans` passed against PostgreSQL 16.16.
+- **Gates:** `gofmt -l .`, `go vet` (tags `integration`, and `integration audit`) and `golangci-lint` v2.15.0 (0 issues, also on the harness).
+- **Unit tests:** `go test ./...` passed. Total coverage 84.4 percent. No product code changed, so this phase does not change coverage.
+- **Integration tests:** `go test -tags integration ./...` passed against a database of its own.
+- **Docs:** the strict MkDocs build passed.
+- **Critical path:** no pipeline code changed. The invariant tests and the contract files pass unchanged in Go. The Java tests were not run.
+
+### Not done in this phase
+- **`-race`.** This computer has no cgo. CI runs it.
+- **The CI step.** No CI run shows the new `go vet` tags yet.
+- **A production database.** The data is synthetic. The conclusions apply to the shapes that are stated above.
+- **Java L3** counts only the routes in the table. Java has no inbox, analytics, activity or `/v1` routes.
+- **Statement times with no logging.** The L3 runs had `log_statement=all`.
+
+### Review checklist
+- [ ] Select the findings for 46b. The **fix** rows are A01, A02, A03, A04 (state read), A05, A17, A18 (counter) and A19 to A23.
+- [ ] Set retention periods, or decline them (A07).
+- [ ] No file of product code changed.
+- [ ] The CI step `go vet -tags "integration audit" ./...` passes on the pull request.
+
+## Phases 46b and 46c
+
+Phases 46b and 46c are not started. Their scope is in the [plan](milestone-46-plan.md#phase-46b-fixes-from-the-audit-provisional). Each phase gets its own section here when it starts.

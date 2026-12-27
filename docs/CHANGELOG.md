@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 46a: audit of findings L2 to L5 in Go and Java (`chore/m46a-audit`; record: [milestones/milestone-46.md](milestones/milestone-46.md#phase-46a-what-was-built)).
+  - No product code changed. The owner selects the 46b fixes from the findings table.
+  - Two findings are high. Each inbox request reads all state rows of the workspace. "Mark all read" writes one statement for each event, and one run returned `500` part way.
+  - New findings F17 to F21 are in [implementation-sync.md](implementation-sync.md#6-audit-findings).
+  - New query plan harness in `pkg/db`, behind the build tags `integration` and `audit`. The CI `go vet` step now compiles it.
 - Milestone 42b: the Java service serves `/metrics` and `/healthz`, and accepts a Bearer key (`feature/m42b-java-metrics`; record: [milestones/milestone-42.md](milestones/milestone-42.md)).
   - `GET /metrics` uses the same names, help texts, labels, buckets and order as the Go service. It needs the API key or a session.
   - The answers are 200, 401, 405 with `Allow: GET`, and 503. A queue that cannot be read leaves out only the gauge.
