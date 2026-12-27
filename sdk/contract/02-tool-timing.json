@@ -1,0 +1,85 @@
+{
+  "name": "a tool call is timed by the SDK and published when it ends, as a success or as a failure with its error",
+  "cases": [
+    {
+      "name": "a tool call that succeeds is published as tool.call with its duration",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 202, "body": { "status": "accepted", "eventId": "t-001" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.tool", "args": { "toolName": "read_file", "attempt": 1, "outcome": "ok" } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events",
+            "json": { "id": "t-001", "eventType": "tool.call", "traceId": "t",
+                      "metadata": { "step_kind": "tool_call", "tool_name": "read_file", "attempt": 1, "duration_ms": "$number" } },
+            "absent": [ "metadata.error", "parentEventId" ] }
+        ],
+        "result": { "status": "accepted", "eventId": "t-001" }
+      }
+    },
+    {
+      "name": "the attempt is 1 unless given, and telemetry given to the call is sent with it",
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.plan", "args": {} },
+        { "call": "run.tool", "args": { "toolName": "llm", "outcome": "ok", "tokensIn": 10, "tokensOut": 5, "costUsd": 0.001 } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-001" } },
+          { "method": "POST", "path": "/api/events",
+            "json": { "id": "t-002", "parentEventId": "t-001", "eventType": "tool.call",
+                      "metadata": { "tool_name": "llm", "attempt": 1, "tokens_in": 10, "tokens_out": 5, "cost_usd": 0.001, "duration_ms": "$number" } } }
+        ]
+      }
+    },
+    {
+      "name": "a tool call that fails is published as tool.call.failed with the error and the duration",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 202, "body": { "status": "accepted", "eventId": "t-001" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.tool", "args": { "toolName": "web_search", "attempt": 2, "outcome": "error", "errorMessage": "30 s elapsed" } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events",
+            "json": { "id": "t-001", "eventType": "tool.call.failed",
+                      "metadata": { "step_kind": "tool_call", "tool_name": "web_search", "attempt": 2, "duration_ms": "$number", "error": "$regex:30 s elapsed" } } }
+        ],
+        "result": { "status": "accepted", "eventId": "t-001" }
+      }
+    },
+    {
+      "name": "the error of a failed tool call is cut to at most 300 characters",
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.tool", "args": { "toolName": "x", "outcome": "error", "errorMessage": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "json": { "eventType": "tool.call.failed", "metadata": { "error": "$regex:^[\\s\\S]{1,300}$" } } }
+        ]
+      }
+    },
+    {
+      "name": "a step after a tool call names the tool call as its parent",
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.tool", "args": { "toolName": "web_search", "outcome": "error", "errorMessage": "boom" } },
+        { "call": "run.retry", "args": { "attempt": 2, "toolName": "web_search" } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-001", "eventType": "tool.call.failed" } },
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-002", "parentEventId": "t-001", "eventType": "agent.retry" } }
+        ]
+      }
+    }
+  ]
+}

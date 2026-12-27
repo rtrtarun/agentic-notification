@@ -199,6 +199,14 @@ jobs:
           python-version: "3.12"
       - name: Test
         run: python -m unittest -v
+      # Milestone 44a: the live file of the SDK contract (sdk/contract/07-live.json) runs against
+      # the real Go service binary, built from this commit and started in memory on a free port.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-server/notification-service/go.mod
+          cache-dependency-path: go-server/notification-service/go.sum
+      - name: Live run against the Go service
+        run: bash ../contract/start-service.sh python -m unittest -v test_contract.LiveContractTests
 
   k8s:
     runs-on: ubuntu-latest
