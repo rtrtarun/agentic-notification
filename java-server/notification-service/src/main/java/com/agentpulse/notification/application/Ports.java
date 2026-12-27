@@ -34,6 +34,18 @@ public final class Ports {
         List<Event> listRecent(int limit);
     }
 
+    /**
+     * What people did with the console workspace's events. Read only: the Go service is the only writer until
+     * milestone 43.
+     */
+    public interface InboxStateReader {
+        /** Every stored state, by event id. An event nobody touched has no entry. */
+        Map<String, InboxItems.State> all();
+
+        /** The newest actions across all events, newest first, at most {@code limit}. */
+        List<InboxItems.TrailRow> recentTrail(int limit);
+    }
+
     /** What a provider is asked to deliver, and to whom. */
     public record Notification(String title, String message, String agentName, String agentOwner, String agentGroup,
                                Targets targets) {}

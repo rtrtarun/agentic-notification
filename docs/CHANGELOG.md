@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 42c: Java analytics and activity (`feature/m42c-java-analytics`; record: [milestones/milestone-42.md](milestones/milestone-42.md)).
+  - The Java service now serves `GET /api/analytics?range=` and `GET /api/activity?limit=`. The answers, statuses and error texts agree with the Go service.
+  - The numbers come from the newest 1,000 events of the console workspace, as in Go.
+  - The Java service reads `notification_state` and `event_trail`. It does not write them. Rows of an app tenant are not read.
+  - New contract file [contract/31-analytics.json](contract/31-analytics.json) runs on both services. The Go service did not change.
+  - No database change.
 - Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
   - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
   - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.

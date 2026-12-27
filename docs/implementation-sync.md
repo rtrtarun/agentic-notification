@@ -35,7 +35,7 @@ The single place that says **what is built, what was proven, what is open and wh
 | Novu (email through the trigger API, SMTP fallback) | Yes | Yes (41b, fixture `providers/novu-trigger.json`) | Fakes only; a real Novu call is not verified (F9) |
 | Channels API (`GET /api/channels`, `POST /api/channels/{id}/test`) | Yes | Yes (41d, contract 29) | Tests run against loopback targets only; no real channel is verified (F9) |
 | Metrics (`GET /metrics`: decisions, budget, digests, inline and dispatcher deliveries, queue gauge, span export) | Yes (M42a, contract 30) | Yes (M42b, contract 30, fixture `providers/metrics-render.txt`) | [metrics.md](metrics.md), [milestones/milestone-42.md](milestones/milestone-42.md) |
-| Analytics (`/api/analytics`, `/api/activity`) | Yes | **No** (M42c) | |
+| Analytics (`/api/analytics`, `/api/activity`) | Yes | Yes (M42c, contract 31) | [milestones/milestone-42.md](milestones/milestone-42.md) |
 | Inbox, event retention | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |
 | Live updates across replicas (Redis pub/sub, cues only) | Yes (M48f; needs `REDIS_URL`) | **No** (no live stream) | [milestones/milestone-48.md](milestones/milestone-48.md) |

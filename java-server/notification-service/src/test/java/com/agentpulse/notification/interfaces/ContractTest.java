@@ -12,12 +12,14 @@ import com.agentpulse.notification.application.Targets;
 import com.agentpulse.notification.application.Digests;
 import com.agentpulse.notification.application.Feedback;
 import com.agentpulse.notification.application.Heuristic;
+import com.agentpulse.notification.application.Insights;
 import com.agentpulse.notification.application.Learning;
 import com.agentpulse.notification.application.Overrides;
 import com.agentpulse.notification.application.Tuning;
 import com.agentpulse.notification.infrastructure.TuningStores;
 import com.agentpulse.notification.infrastructure.DigestStores;
 import com.agentpulse.notification.infrastructure.FeedbackStores;
+import com.agentpulse.notification.infrastructure.InboxStateStores;
 import com.agentpulse.notification.infrastructure.LearningStores;
 import com.agentpulse.notification.infrastructure.MemoryAccountStore;
 import com.agentpulse.notification.infrastructure.MemoryStores;
@@ -199,6 +201,8 @@ class ContractTest {
         Channels.Settings channelSettings = Main.channelSettings(config);
         return new HttpApi(config, pipeline, repository, notify, rules, deliveries, Clock.systemUTC(), accounts, overrides, feedback)
                 .withMetrics(metrics)
+                // The ticking clock, so the range that ends now holds the events stored on it.
+                .withInsights(new Insights.Service(repository, new InboxStateStores.Memory(), ticking))
                 .withLearning(new Learning.Service(new LearningStores.Memory(), feedbackStore::list,
                         () -> repository.listRecent(1000), Learning.ruleEditor(rules), overrides::upsert,
                         new Learning.Config(5, 0, null), Clock.systemUTC()), accounts)
