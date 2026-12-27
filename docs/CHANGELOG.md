@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 48f: live updates across Go replicas (`feature/m48f-live-updates`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - With `REDIS_URL` set, a console on one replica hears about events that a different replica decides.
+  - The replicas send cues on the Redis pub/sub channel `stream:default`. A cue has no notification content.
+  - Without `REDIS_URL`, live updates stay in one process, as before.
+  - If Redis fails, each console still hears its own replica. The console also continues to poll.
+  - A publish never delays an event. A critical event goes out inline while Redis hangs.
+  - No API, database or setting changes. The Java service does not publish cues.
 - Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
   - New `scripts/backup_postgres.sh`. It runs `pg_dump -Fc` in the `postgres:16` image and writes a `.sha256` checksum. It deletes its own backups after 14 days (owner decision D9).
   - New `scripts/restore_drill.sh`. It restores a backup into a new container and runs the migrate command, which must change nothing. Then it starts the Go service and does smoke checks.

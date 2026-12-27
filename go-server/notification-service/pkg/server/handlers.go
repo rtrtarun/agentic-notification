@@ -163,6 +163,14 @@ func (s *Server) Run(ctx context.Context) error {
 		}()
 	}
 
+	if s.broker != nil {
+		background.Add(1)
+		go func() {
+			defer background.Done()
+			s.broker.Run(ctx) // returns at once without Redis
+		}()
+	}
+
 	if s.attentionWorker != nil {
 		background.Add(1)
 		go func() {

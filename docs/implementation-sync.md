@@ -38,6 +38,7 @@ The single place that says **what is built, what was proven, what is open and wh
 | Analytics (`/api/analytics`, `/api/activity`) | Yes | **No** (M42c) | |
 | Inbox, event retention | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |
+| Live updates across replicas (Redis pub/sub, cues only) | Yes (M48f; needs `REDIS_URL`) | **No** (no live stream) | [milestones/milestone-48.md](milestones/milestone-48.md) |
 | Python SDK | Talks to Go | Yes: `example.py` run against Java gives the same trace as against Go, apart from ids and times (39d) | [../sdk/python/README.md](../sdk/python/README.md) |
 
 Finished milestone records, 1 to 38, are in [archived/milestones/](archived/milestones/); the current one is in [milestones/](milestones/README.md).
