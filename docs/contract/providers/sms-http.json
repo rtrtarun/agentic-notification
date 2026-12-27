@@ -1,0 +1,104 @@
+{
+ "name": "SMS gateway fixtures shared by the Go and Java services: HTTP body expansion, text folding and masking",
+ "bodyTemplate": [
+  {
+   "name": "default template",
+   "template": "",
+   "to": "+14155550100",
+   "text": "hello",
+   "body": "{\"to\":\"+14155550100\",\"text\":\"hello\"}"
+  },
+  {
+   "name": "quotes and backslashes are escaped",
+   "template": "",
+   "to": "+14155550100",
+   "text": "say \"hi\" \\ bye",
+   "body": "{\"to\":\"+14155550100\",\"text\":\"say \\\"hi\\\" \\\\ bye\"}"
+  },
+  {
+   "name": "< > & are escaped as Go escapes them",
+   "template": "",
+   "to": "+14155550100",
+   "text": "a<b>&c",
+   "body": "{\"to\":\"+14155550100\",\"text\":\"a\\u003cb\\u003e\\u0026c\"}"
+  },
+  {
+   "name": "U+2028 and U+2029 are escaped",
+   "template": "",
+   "to": "+14155550100",
+   "text": "x y z",
+   "body": "{\"to\":\"+14155550100\",\"text\":\"x\\u2028y\\u2029z\"}"
+  },
+  {
+   "name": "control characters and newlines are escaped",
+   "template": "",
+   "to": "+14155550100",
+   "text": "a\nb\tc\u0001",
+   "body": "{\"to\":\"+14155550100\",\"text\":\"a\\nb\\tc\\u0001\"}"
+  },
+  {
+   "name": "non-ASCII text is kept as is",
+   "template": "",
+   "to": "+14155550100",
+   "text": "héllo 😀",
+   "body": "{\"to\":\"+14155550100\",\"text\":\"héllo 😀\"}"
+  },
+  {
+   "name": "a custom template, with a placeholder used twice",
+   "template": "{\"n\":\"{{to}}\",\"m\":\"{{text}}\",\"again\":\"{{to}}\"}",
+   "to": "+447911123456",
+   "text": "ok",
+   "body": "{\"n\":\"+447911123456\",\"m\":\"ok\",\"again\":\"+447911123456\"}"
+  }
+ ],
+ "text": [
+  {
+   "name": "title and message are joined",
+   "title": "Build failed",
+   "message": "main is red",
+   "text": "Build failed: main is red"
+  },
+  {
+   "name": "white space is folded onto one line",
+   "title": "  A \n B ",
+   "message": "c\t\td\r\ne",
+   "text": "A B : c d e"
+  },
+  {
+   "name": "exactly 320 characters is kept",
+   "title": "t",
+   "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+   "text": "t: mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+  },
+  {
+   "name": "321 characters is cut to 319 plus an ellipsis",
+   "title": "t",
+   "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+   "text": "t: mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm…"
+  },
+  {
+   "name": "it cuts by code points, never in the middle of an emoji",
+   "title": "e",
+   "message": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+   "text": "e: 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…"
+  }
+ ],
+ "mask": [
+  {
+   "number": "+14155550100",
+   "masked": "+14*******00"
+  },
+  {
+   "number": "+447911123456",
+   "masked": "+44********56"
+  },
+  {
+   "number": "+1",
+   "masked": "***"
+  },
+  {
+   "number": "",
+   "masked": "***"
+  }
+ ]
+}
