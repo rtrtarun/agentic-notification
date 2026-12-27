@@ -1,0 +1,114 @@
+# HELP notifications_accepted_total Notifications accepted by /notify.
+# TYPE notifications_accepted_total counter
+notifications_accepted_total 1
+# HELP callbacks_dead_total Tenant callbacks that used every attempt or were refused for good.
+# TYPE callbacks_dead_total counter
+callbacks_dead_total 1
+# HELP http_requests_total HTTP requests by route and status class.
+# TYPE http_requests_total counter
+http_requests_total{route="/notify",code="2xx"} 1
+http_requests_total{route="/webhooks/github",code="2xx"} 2
+# HELP http_request_duration_seconds HTTP request latency.
+# TYPE http_request_duration_seconds histogram
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="0.005"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="0.01"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="0.025"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="0.05"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="0.1"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="0.25"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="0.5"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="1"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="2.5"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="5"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="10"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="30"} 1
+http_request_duration_seconds_bucket{route="/notify",code="2xx",le="+Inf"} 1
+http_request_duration_seconds_sum{route="/notify",code="2xx"} 0.00005
+http_request_duration_seconds_count{route="/notify",code="2xx"} 1
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="0.005"} 1
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="0.01"} 1
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="0.025"} 1
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="0.05"} 1
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="0.1"} 1
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="0.25"} 2
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="0.5"} 2
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="1"} 2
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="2.5"} 2
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="5"} 2
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="10"} 2
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="30"} 2
+http_request_duration_seconds_bucket{route="/webhooks/github",code="2xx",le="+Inf"} 2
+http_request_duration_seconds_sum{route="/webhooks/github",code="2xx"} 0.203
+http_request_duration_seconds_count{route="/webhooks/github",code="2xx"} 2
+# HELP attention_decisions_total Decisions returned at ingest, by attention class and status.
+# TYPE attention_decisions_total counter
+attention_decisions_total{class="background",status="budget_exceeded"} 0
+attention_decisions_total{class="background",status="delayed"} 0
+attention_decisions_total{class="background",status="digest"} 0
+attention_decisions_total{class="background",status="merged"} 0
+attention_decisions_total{class="background",status="none"} 0
+attention_decisions_total{class="background",status="queued"} 0
+attention_decisions_total{class="background",status="sent"} 0
+attention_decisions_total{class="critical",status="budget_exceeded"} 0
+attention_decisions_total{class="critical",status="delayed"} 0
+attention_decisions_total{class="critical",status="digest"} 0
+attention_decisions_total{class="critical",status="merged"} 0
+attention_decisions_total{class="critical",status="none"} 0
+attention_decisions_total{class="critical",status="queued"} 0
+attention_decisions_total{class="critical",status="sent"} 1
+attention_decisions_total{class="standard",status="budget_exceeded"} 0
+attention_decisions_total{class="standard",status="delayed"} 0
+attention_decisions_total{class="standard",status="digest"} 0
+attention_decisions_total{class="standard",status="merged"} 0
+attention_decisions_total{class="standard",status="none"} 0
+attention_decisions_total{class="standard",status="queued"} 2
+attention_decisions_total{class="standard",status="sent"} 0
+# HELP attention_budget_checks_total Consultations of the attention budget, by result.
+# TYPE attention_budget_checks_total counter
+attention_budget_checks_total{result="allowed"} 1
+attention_budget_checks_total{result="exceeded"} 0
+attention_budget_checks_total{result="unavailable"} 0
+# HELP attention_digests_total Digests stored.
+# TYPE attention_digests_total counter
+attention_digests_total 1
+# HELP attention_digest_events_total Events covered by stored digests.
+# TYPE attention_digest_events_total counter
+attention_digest_events_total 4
+# HELP delivery_inline_total Inline deliveries of critical events, by result.
+# TYPE delivery_inline_total counter
+delivery_inline_total{result="failed"} 1
+delivery_inline_total{result="sent"} 1
+# HELP delivery_jobs_total Finished dispatcher attempts, by channel and result.
+# TYPE delivery_jobs_total counter
+delivery_jobs_total{channel="email",result="dead"} 0
+delivery_jobs_total{channel="email",result="retry"} 1
+delivery_jobs_total{channel="email",result="sent"} 0
+delivery_jobs_total{channel="other",result="dead"} 1
+delivery_jobs_total{channel="other",result="retry"} 0
+delivery_jobs_total{channel="other",result="sent"} 0
+delivery_jobs_total{channel="slack",result="dead"} 0
+delivery_jobs_total{channel="slack",result="retry"} 0
+delivery_jobs_total{channel="slack",result="sent"} 0
+delivery_jobs_total{channel="sms",result="dead"} 0
+delivery_jobs_total{channel="sms",result="retry"} 0
+delivery_jobs_total{channel="sms",result="sent"} 0
+delivery_jobs_total{channel="teams",result="dead"} 0
+delivery_jobs_total{channel="teams",result="retry"} 0
+delivery_jobs_total{channel="teams",result="sent"} 0
+# HELP delivery_capped_total Jobs dead-lettered by the daily cap, by channel.
+# TYPE delivery_capped_total counter
+delivery_capped_total{channel="email"} 0
+delivery_capped_total{channel="other"} 0
+delivery_capped_total{channel="slack"} 0
+delivery_capped_total{channel="sms"} 1
+delivery_capped_total{channel="teams"} 0
+# HELP span_export_spans_total Spans of the span exporter, by result.
+# TYPE span_export_spans_total counter
+span_export_spans_total{result="dropped"} 2
+span_export_spans_total{result="failed"} 1
+span_export_spans_total{result="sent"} 7
+# HELP delivery_queue_jobs Unfinished and dead delivery jobs in the queue, by status.
+# TYPE delivery_queue_jobs gauge
+delivery_queue_jobs{status="dead"} 1
+delivery_queue_jobs{status="pending"} 3
+delivery_queue_jobs{status="sending"} 0

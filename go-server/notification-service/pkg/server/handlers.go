@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/apidocs"
+	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/notification"
 	"github.com/agentpulse/notification-service/pkg/pagination"
@@ -225,8 +226,16 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 
 // metricsHandler serves the Prometheus text exposition format.
 func (s *Server) metricsHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		util.WriteJSON(w, http.StatusMethodNotAllowed, util.ErrorResponse{Error: errMethod})
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	s.metrics.WritePrometheus(w)
+	if err := s.metrics.WritePrometheus(r.Context(), w); err != nil {
+		// Only the queue gauge is missing; the scrape still answers 200.
+		s.logFor(r.Context()).Warn("metrics gauge unavailable", "error", delivery.RedactError(err))
+	}
 }
 
 func (s *Server) githubWebhookHandler(w http.ResponseWriter, r *http.Request) {

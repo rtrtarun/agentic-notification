@@ -209,7 +209,9 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.contacts = contacts.NewService(s.initContactsStore())
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
 		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit).
-		WithRecipients(s.contacts)
+		WithRecipients(s.contacts).
+		WithRecorder(s.metrics)
+	s.metrics.SetQueueDepth(queueDepth(s.deliveryStore))
 	if err := s.initCallbacks(); err != nil {
 		s.releaseOnStartupFailure()
 		return nil, err
@@ -263,6 +265,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		}
 		exporter.Start()
 		s.tracer.WithExporter(exporter)
+		s.metrics.SetSpanStats(exporter.Stats)
 		s.closers = append(s.closers, func() error {
 			ctx, cancel := context.WithTimeout(context.Background(), spanFlushTimeout)
 			defer cancel()
@@ -287,7 +290,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 			TeamsWebhookURLs:       cfg.TeamsWebhookURLs(),
 			SMSRecipients:          targets.SMS,
 		},
-	).WithOutbox(outbox).WithOverrides(s.overrides).WithDeduper(deduper).WithLogger(logger).WithPreferences(s.preferences).WithPublisher(s.broker).WithTracer(s.tracer)
+	).WithOutbox(outbox).WithOverrides(s.overrides).WithDeduper(deduper).WithLogger(logger).WithPreferences(s.preferences).WithPublisher(s.broker).WithTracer(s.tracer).WithRecorder(s.metrics)
 	if cfg.AttentionClassify {
 		s.eventPipeline.WithClassifier(s.classifier)
 	}

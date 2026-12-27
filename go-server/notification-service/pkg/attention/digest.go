@@ -83,6 +83,11 @@ type Notifier interface {
 	Notify(ctx context.Context, digestID, title, body string) error
 }
 
+// DigestRecorder is told about every stored digest, for metrics. It must not block or do I/O.
+type DigestRecorder interface {
+	DigestStored(events int)
+}
+
 // Generator writes digests from the events that were held back.
 type Generator struct {
 	events     Events
@@ -90,6 +95,7 @@ type Generator struct {
 	classifier Classifier
 	summarizer Summarizer
 	notifier   Notifier
+	recorder   DigestRecorder
 	now        func() time.Time
 	logger     *slog.Logger
 	mu         sync.Mutex // one digest at a time, so two triggers cannot cover the same events
@@ -102,6 +108,12 @@ func NewGenerator(events Events, store DigestStore, c Classifier, s Summarizer, 
 		logger = slog.Default()
 	}
 	return &Generator{events: events, store: store, classifier: Guarded(c), summarizer: s, notifier: n, now: time.Now, logger: logger}
+}
+
+// WithRecorder counts stored digests. A nil recorder counts nothing.
+func (g *Generator) WithRecorder(r DigestRecorder) *Generator {
+	g.recorder = r
+	return g
 }
 
 // WithClock replaces the clock; for tests.
@@ -194,6 +206,9 @@ func (g *Generator) generate(ctx context.Context, actor, userID string, exclude 
 	}
 	if err := g.store.Add(ctx, d); err != nil {
 		return Digest{}, false, fmt.Errorf("store digest: %w", err)
+	}
+	if g.recorder != nil {
+		g.recorder.DigestStored(d.Count)
 	}
 	if g.notifier != nil && userID == "" {
 		if err := g.notifier.Notify(ctx, d.ID, "Attention digest: "+d.Title, Message(d)); err != nil {
