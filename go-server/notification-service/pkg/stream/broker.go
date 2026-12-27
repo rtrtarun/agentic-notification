@@ -37,6 +37,8 @@ type Broker struct {
 	mu   sync.Mutex
 	max  int
 	subs map[*Subscription]struct{}
+	// remote is nil without a bus; see WithBus.
+	remote *replication
 }
 
 // NewBroker caps concurrent subscribers at max; zero or less means 100.
@@ -82,24 +84,22 @@ func (b *Broker) Count() int {
 	return len(b.subs)
 }
 
-// Publish sends m to every subscriber. A client whose buffer is full loses its
-// oldest message instead of holding up the publisher; every message is only a
-// cue to refresh, so a lost one costs nothing once a later one arrives.
+// Publish sends m to every subscriber, and queues it for the other replicas when the broker
+// has a bus. It never waits for the bus. A client whose buffer is full loses its oldest
+// message instead of holding up the publisher; every message is only a cue to refresh, so a
+// lost one costs nothing once a later one arrives.
 func (b *Broker) Publish(m Message) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.fanOut(m)
+	if b.remote != nil {
+		offer(b.remote.outbox, m)
+	}
+}
+
+// fanOut delivers to local subscribers. The caller holds b.mu.
+func (b *Broker) fanOut(m Message) {
 	for s := range b.subs {
-		select {
-		case s.C <- m:
-		default:
-			select {
-			case <-s.C:
-			default:
-			}
-			select {
-			case s.C <- m:
-			default:
-			}
-		}
+		offer(s.C, m)
 	}
 }

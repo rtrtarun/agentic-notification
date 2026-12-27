@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 48f: live updates across Go replicas (`feature/m48f-live-updates`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - With `REDIS_URL` set, a console on one replica hears about events that a different replica decides.
+  - The replicas send cues on the Redis pub/sub channel `stream:default`. A cue has no notification content.
+  - Without `REDIS_URL`, live updates stay in one process, as before.
+  - If Redis fails, each console still hears its own replica. The console also continues to poll.
+  - A publish never delays an event. A critical event goes out inline while Redis hangs.
+  - No API, database or setting changes. The Java service does not publish cues.
 - Milestone 43b: the Go service reads events by id and by keyset page (finding F10, part 1; record: [milestones/milestone-43.md](milestones/milestone-43.md)).
   - Events older than the newest 1,000 are now reachable in `GET /events` and `GET /api/events`, with `traceId` too.
   - The same applies to the MCP tools `get_recent_events` and `explain_decision`, and to `GET /api/explain/{id}`.

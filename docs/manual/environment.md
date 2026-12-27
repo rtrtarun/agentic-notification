@@ -48,7 +48,7 @@ All other variables have a safe default.
 | `DB_MAX_IDLE_CONNS` | `5` | The idle connections kept open. | Rarely. | |
 | `DB_CONN_MAX_LIFETIME` | `30m` | The service closes a connection after this time. | Behind a proxy that closes old connections. | |
 | `EVENT_RETENTION` | `2160h` (90 days) | The service deletes older events each hour. `0` stops retention. | To meet your data policy. | Keep 7 days or more when action links are on. |
-| `REDIS_URL` (**secret**) | none | Shares the dedup window and the budget across replicas. | With two or more replicas. | If it is set but unreachable, the start fails. At run time, an outage lets events through. |
+| `REDIS_URL` (**secret**) | none | Shares the dedup window, the budget and (Go only) live updates across replicas. | With two or more replicas. | If it is set but unreachable, the start fails. At run time, an outage lets events through. |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate. | Increase it for noisy sources. | A long window merges more events. It never merges a critical event. |
 | `RULES_PATH` | built-in rules | A YAML rules file. The service checks the attention classes. | To start with your own rules. | After the first start, the stored rules win. |
 | `DISPATCHER_ENABLED` | `true` | Runs the delivery queue worker. | Set `false` on one service when the Go and Java services share a database. | Tenant email that is not critical needs it on one Go replica or more. |
