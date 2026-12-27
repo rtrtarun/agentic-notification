@@ -33,6 +33,10 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-19 | An app sends `priorityHint: critical` with no critical rule. | The event stays standard. | `TestPriorityHintCriticalAloneStaysStandard` |
 | EC-20 | An app sends `bypassDigest: true`. | The event can skip the digest. It never becomes critical. | `TestBypassDigestNeverMakesAnEventCritical` |
 | EC-21 | A collector for spans hangs. | The critical event is not delayed. | `TestACollectorThatHangsNeverDelaysACriticalEvent` |
+| EC-22 | Every channel fails for a critical event that is being reserved. | The reservation is released, so the retry is sent as new. | `TestCriticalFailedSendReleasesForRetry` |
+| EC-23 | The request is cancelled during a critical send. | The reservation is still released with a fresh context. | `TestCriticalCancelledRequestStillReleases` |
+| EC-24 | A process stops during a critical send, and its reservation expires. | The first retry after the 2-minute lease takes it over and sends the alert. | `TestCriticalStaleReservationIsTakenOver` |
+| EC-25 | The database refuses the reservation of a critical event. | The alert is sent. The service then stores the outcome if it can; if not, a retry sends it again. | `TestCriticalReserveFailureStillSends`, `TestTenantCriticalReserveFailureStillSends` |
 
 ## Failure of a dependency
 
@@ -57,6 +61,9 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-44 | Two admins decide one app suggestion at the same time. | One decision wins. The other gets `409`. | `TestPostgresConcurrentDecisionsOnOneSuggestionHaveOneWinner` |
 | EC-45 | Twenty clicks on one action link at the same time. | One callback job and one signal. | `TestMemoryStoreContract` (`pkg/actions`) |
 | EC-46 | The console pages the events while new events arrive. | No repeats and no gaps. | `TestEventsPageByCursorWithoutRepeatsOrGapsEvenWhenNewEventsArrive` |
+| EC-47 | Two deliveries of one critical event arrive together (webhook, `/api/events`, MCP). | One send. The other request gets `200 duplicate` or `503 Retry-After: 5`. | `TestCriticalConcurrentRedeliverySendsOnce` |
+| EC-48 | Two `/v1/notify` requests with one key and a critical event arrive together. | One send. | `TestTenantCriticalConcurrentRedeliverySendsOnce` |
+| EC-49 | A repeat arrives while the first send of a critical event is in flight. | `503` with `Retry-After: 5` on every entry point, nothing sent or stored. | `TestCriticalInFlightAnswersInProgressWithoutSending` |
 
 ## App integrations (`/v1/`)
 

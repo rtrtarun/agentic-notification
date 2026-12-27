@@ -78,6 +78,7 @@ export const en = {
   'status.merged': 'Merged',
   'status.digest': 'In a digest',
   'status.delayed': 'Delayed',
+  'status.sending': 'Sending now',
   'status.budget_exceeded': 'Over your limit',
   'status.none': 'No decision yet',
 

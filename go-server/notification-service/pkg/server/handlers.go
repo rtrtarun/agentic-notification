@@ -254,6 +254,10 @@ func (s *Server) githubWebhookHandler(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusOK, map[string]string{"status": "duplicate", "eventId": normalized.ID})
 		return
 	}
+	if errors.Is(err, pipeline.ErrDeliveryInProgress) {
+		writeDeliveryInProgress(w)
+		return
+	}
 	if err != nil {
 		s.logFor(r.Context()).Error("pipeline failed",
 			"event_id", normalized.ID, "event_type", eventType, "error", err)
@@ -273,6 +277,12 @@ func (s *Server) githubWebhookHandler(w http.ResponseWriter, r *http.Request) {
 		"attentionClass": result.AttentionClass,
 		"decisionState":  result.DecisionState,
 	})
+}
+
+// writeDeliveryInProgress asks the sender to retry an event another request is sending.
+func writeDeliveryInProgress(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds))
+	util.WriteJSON(w, http.StatusServiceUnavailable, util.ErrorResponse{Error: pipeline.ErrDeliveryInProgress.Error()})
 }
 
 // normalizeGitHubEvent maps a webhook to the internal event. The event ID embeds

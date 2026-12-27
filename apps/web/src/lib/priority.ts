@@ -39,6 +39,9 @@ export function outcomeOf(e: Pick<EventSummary, 'mergedInto' | 'decisionState'>)
       return 'held'
     case 'budget_exceeded':
       return 'suppressed'
+    case 'sending':
+      // A critical event whose send has not finished; its status reads "Sending now".
+      return 'recorded'
     default:
       return 'recorded'
   }

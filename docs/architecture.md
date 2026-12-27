@@ -1008,16 +1008,23 @@ classDiagram
 
 ## 17. 🔄 Pipeline Lifecycle: State Machine
 
-Redrawn from the code on 2026-12-15. Every status below is reachable and stored in `events.decision_status`. The stage order is in the [LLD, section 4](manual/lld.md#4-the-pipeline).
+Redrawn from the code on 2026-12-15, and extended for milestone 45a (critical reservation). Every status below is reachable and stored in `events.decision_status`, except the 503 answers, which store nothing. The stage order is in the [LLD, section 4](manual/lld.md#4-the-pipeline).
 
 ```mermaid
 stateDiagram-v2
     [*] --> Received: event accepted
     Received --> Ignored: id already stored
     Ignored --> [*]: 200 duplicate, nothing sent
-    Received --> Sent: critical, one or more channels accepted
-    Received --> Failed: critical, every channel failed
-    Failed --> [*]: dedup released, error, the caller retries
+    Received --> Busy: critical, same id in flight (lease not expired)
+    Busy --> [*]: 503 Retry-After 5, nothing stored or sent
+    Received --> Sending: critical, reserved with a 2-minute lease
+    Sending --> Sent: inline send done, final decision stored
+    Sending --> Released: any channel failed, reservation deleted
+    Received --> Unguarded: critical, the reservation write failed
+    Unguarded --> Sent: inline send done, outcome stored
+    Unguarded --> Released: send or save failed, nothing stored
+    Sending --> Sending: lease passed after a crash, taken over
+    Released --> [*]: the caller retries and the event is new
     Received --> Merged: non-critical duplicate in the window
     Received --> Digest: background, muted or never-notify
     Received --> Delayed: standard in quiet hours
@@ -1033,6 +1040,7 @@ stateDiagram-v2
 
 | Status | Set by | Meaning |
 |---|---|---|
+| `sending` | pipeline, critical branch, before delivery | Reserved for one send. `reserved_until` is the lease. Completed to `sent`, or deleted on failure. Visible as "Sending now" in the console |
 | `sent` | pipeline, critical branch; tenant in-app only | Delivered inline, or shown in the in-app feed only |
 | `queued` | pipeline or worker | Delivery jobs are in `delivery_jobs` (with `ATTENTION_ASYNC`, also while waiting for the worker) |
 | `merged` | pipeline, duplicate | Folded into `merged_into`; never for critical |
@@ -1040,7 +1048,7 @@ stateDiagram-v2
 | `delayed` | quiet hours | Released by the worker (workspace) or by the job's `next_attempt_at` (tenant) |
 | `budget_exceeded` | attention budget | Held for the next digest |
 
-Invariants enforced by tests: a critical event is never merged, delayed, held or deferred; a failed delivery or save never leaves a dedup entry that would suppress the retry; a redelivered id never notifies twice. The catalogue of such cases is [EDGE_CASES.md](EDGE_CASES.md).
+Invariants enforced by tests: a critical event is never merged, delayed, held or deferred; a failed delivery or save never leaves a dedup entry that would suppress the retry; a redelivered id never notifies twice; two deliveries of one critical id at the same time send it once (`TestCriticalConcurrentRedeliverySendsOnce`, Go; the Java side is milestone 45b). The catalogue of such cases is [EDGE_CASES.md](EDGE_CASES.md).
 
 ---
 
@@ -1109,6 +1117,9 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | Redis down at runtime | Fail open: events treated as unique |
 | Redis unreachable at start | Start-up fails fast |
 | Duplicate webhook | 200 `duplicate`, no side effects |
+| Same critical event arrives while its first send is in flight (Go, 45a) | 503 `Retry-After: 5`, nothing sent or stored; the first attempt decides the outcome |
+| The reservation write fails (Go, 45a) | The critical event is sent anyway, with a warn log carrying the event id; the outcome is stored if possible, otherwise the request fails as a failed save and a retry sends again |
+| Process stops during a critical send (Go, 45a) | The reservation stays `sending` until its 2-minute lease passes; the first retry after that sends the alert. A row stuck in `sending` is visible in the console |
 | Process stops | Graceful drain up to 10 s, then close DB and Redis |
 
 ### 20.4 Observability

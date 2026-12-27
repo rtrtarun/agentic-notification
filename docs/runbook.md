@@ -99,6 +99,17 @@ The request names a host or domain outside `NOTIFY_ALLOWED_WEBHOOK_HOSTS` / `NOT
 - Without `REDIS_URL`, each replica dedups on its own. Set `REDIS_URL` when running more than one replica.
 - If a critical event was delivered but saving failed, the redelivery notifies again. This is deliberate (at-least-once): a duplicate is safer than a lost critical alert.
 
+### Critical event answers 503 `event is being delivered; retry shortly` (milestone 45a)
+- Meaning: the same critical event (same webhook delivery id, same agent event id, or same `/v1/notify` key) is being sent right now by another request. The answer carries `Retry-After: 5`. Nothing was sent or stored by this request.
+- Expected: a sender that retries gets `200 duplicate` once the first send has finished, or sends the event itself if the first send failed. A short run of these answers during a slow channel is normal.
+- Stuck: an event shows `Sending now` in the console and stays there. A send that crashed keeps its reservation for 2 minutes from when it was reserved (`events.reserved_until`). The first retry after that takes it over and sends the alert, with a warn log `took over a reservation whose send never finished`. If no retry arrives, nothing sends the alert: resend it from the source (for example, redeliver the GitHub webhook).
+- Do not delete a `sending` row by hand while its send may still be running: that allows a second send.
+
+### Warn log `critical reservation failed; sending without the duplicate guard` (milestone 45a)
+- Meaning: the database refused the write that reserves a critical event (read-only after a failover, disk full, statement timeout, or a payload PostgreSQL rejects). The alert is still sent. The log line carries `event_id` only.
+- Effect: the service then tries to store the outcome. If that also fails, the request answers `500` (`503` on `/v1/notify`, a tool error on MCP), and every retry of the sender sends the alert again until a write succeeds. One exception: if the reservation was in fact written although it reported an error, and storing the outcome then fails, the `sending` row stays. Retries get `503` for 2 minutes, then one retry sends again. The alert is not lost, but with no retry the event keeps reading `Sending now`.
+- Action: check that the database accepts writes. A single event that repeats while others are stored points to its payload, for example a NUL character (`\u0000`), which PostgreSQL refuses.
+
 ### Redis is down
 Start-up fails if `REDIS_URL` is set and unreachable. At runtime the service keeps working and treats events as unique (`dedup check failed; treating event as unique`), so duplicates may get through but nothing is suppressed.
 

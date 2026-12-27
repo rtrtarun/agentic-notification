@@ -32,6 +32,9 @@ func (b mcpBackend) PublishEvent(ctx context.Context, in agentevents.Input) (any
 	if errors.Is(err, pipeline.ErrDuplicateDelivery) {
 		return map[string]string{"status": "duplicate", "eventId": evt.ID}, nil
 	}
+	if errors.Is(err, pipeline.ErrDeliveryInProgress) {
+		return nil, pipeline.ErrDeliveryInProgress
+	}
 	if err != nil {
 		b.s.logger.Error("pipeline failed", "event_id", evt.ID, "error", err)
 		return nil, errors.New("the event could not be processed")

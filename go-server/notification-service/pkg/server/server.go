@@ -277,10 +277,16 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 			AllowedEmailDomains: cfg.AllowedEmailDomains,
 		},
 	)
+	// No fallback to check-then-act: a store that cannot reserve a critical event is refused.
+	eventStore, ok := eventRepo.(pipeline.EventStore)
+	if !ok {
+		s.releaseOnStartupFailure()
+		return nil, errors.New("the event store cannot reserve critical events")
+	}
 	s.eventPipeline = pipeline.New(
 		policyEngine,
 		deliverySvc,
-		eventRepo,
+		eventStore,
 		pipeline.Config{
 			DefaultEmailRecipients: cfg.DefaultEmailRecipients(),
 			SlackWebhookURLs:       cfg.SlackWebhookURLs(),

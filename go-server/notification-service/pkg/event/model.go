@@ -73,4 +73,6 @@ const (
 	DecisionDigest         = "digest"
 	DecisionDelayed        = "delayed"
 	DecisionBudgetExceeded = "budget_exceeded"
+	// DecisionSending marks an event whose inline delivery is in progress (see the Reserve method).
+	DecisionSending = "sending"
 )

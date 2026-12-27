@@ -63,6 +63,7 @@ export const zh: Partial<Messages> = {
   'status.merged': '已合并',
   'status.digest': '在摘要中',
   'status.delayed': '已延迟',
+  'status.sending': '正在发送',
   'status.budget_exceeded': '超出您的限额',
   'status.none': '尚无决定',
   'cat.security': '安全',

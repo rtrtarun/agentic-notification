@@ -164,6 +164,7 @@ The service answers errors as JSON `{"error": "..."}`. These rules apply:
 - A `400` names the field. It does not repeat the value, because a value can be personal.
 - A `500` has a general message. The log has the cause, with addresses and URLs masked.
 - `/v1/notify` answers `503` with `Retry-After: 5` for each failure that is not a bad request. The app can retry safely.
+- A critical event that another request is sending answers `503` with `Retry-After: 5` and the text `event is being delivered; retry shortly` (`/webhooks/github`, `/api/events`, `/v1/notify`; MCP `publish_event` returns a tool error). Nothing is sent or stored by that request.
 - An object of a different tenant answers `404`, the same as an unknown id.
 
 ## 4. The pipeline
@@ -174,14 +175,16 @@ The service answers errors as JSON `{"error": "..."}`. These rules apply:
 
 ```mermaid
 flowchart TD
-    A["Handle(event)"] --> B{"id stored?"}
-    B -- yes --> DUP["ErrDuplicateDelivery<br/>(200 duplicate)"]
-    B -- no --> C["policy.Evaluate<br/>class, reason, rule, channels"]
+    A["Handle(event)"] --> B{"id stored or being sent?"}
+    B -- stored --> DUP["ErrDuplicateDelivery<br/>(200 duplicate)"]
+    B -- being sent --> BUSY["ErrDeliveryInProgress<br/>(503 Retry-After 5)"]
+    B -- new or stale --> C["policy.Evaluate<br/>class, reason, rule, channels"]
     C --> D["dedup.Check<br/>key and thread"]
     D --> E{"critical?"}
-    E -- yes --> F["deliverCritical<br/>all channels at the same time"]
-    F -- all failed --> G["forget dedup key<br/>return error"]
-    F -- one or more sent --> H["status sent"]
+    E -- yes --> RS["reserve as sending<br/>lease 2 minutes"]
+    RS -- "reserved, or the write failed (send anyway)" --> F["deliverCritical<br/>all channels at the same time"]
+    F -- any failed --> G["release the reservation, forget dedup key<br/>return error"]
+    F -- all sent --> H["status sent<br/>complete the reservation, or save"]
     E -- no --> I{"duplicate?"}
     I -- yes --> M["status merged"]
     I -- no --> J{"ATTENTION_ASYNC?"}
@@ -191,7 +194,7 @@ flowchart TD
     N -- yes --> Q["status queued"]
     Q --> R["outbox.Enqueue"]
     N -- no --> S["digest, delayed or budget_exceeded"]
-    H --> T["Save"]
+    H --> U
     M --> T
     K --> T
     R --> T
@@ -317,8 +320,14 @@ The relations are logical. The schema has no foreign keys, so retention can dele
 stateDiagram-v2
     [*] --> Received
     Received --> Ignored: id already stored
-    Received --> Sent: critical, one or more channels sent
-    Received --> Failed: critical, all channels failed
+    Received --> Sending: critical, reserved with a 2-minute lease
+    Sending --> Sent: critical, all channels sent
+    Sending --> Released: critical, any channel failed
+    Received --> Unguarded: critical, the reservation write failed
+    Unguarded --> Sent: sent and stored
+    Unguarded --> Released: send or save failed, nothing stored
+    Sending --> Sending: lease passed after a crash, taken over
+    Released --> [*]: the caller retries
     Received --> Merged: not critical, duplicate in the window
     Received --> Queued: not critical, will interrupt
     Received --> Digest: background, muted or never
@@ -327,7 +336,6 @@ stateDiagram-v2
     Delayed --> Queued: the window ends (worker)
     Digest --> [*]: in the next digest
     BudgetExceeded --> [*]: in the next digest
-    Failed --> [*]: dedup key released, the caller retries
     Queued --> [*]: the dispatcher sends the jobs
     Sent --> [*]
     Merged --> [*]
@@ -335,6 +343,7 @@ stateDiagram-v2
 
 | Status | Meaning |
 |---|---|
+| `sending` | A critical event being sent. Its lease is `reserved_until`. It becomes `sent`, or is deleted when a channel fails. If the database refuses the reservation, the event is sent anyway and never has this status. |
 | `sent` | Sent inline (critical), or in-app only (tenant). |
 | `queued` | Delivery jobs are in the queue. |
 | `merged` | A duplicate. `merged_into` names the first event. |

@@ -373,6 +373,11 @@ func Migrate(ctx context.Context, db Execer) error {
 		`ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'learned' CHECK (origin IN ('learned','app'))`,
 		`ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS claimed_evidence JSONB NOT NULL DEFAULT '{}'`,
 		`CREATE INDEX IF NOT EXISTS learning_adjustments_tenant_idx ON learning_adjustments (tenant_id, status, updated_at DESC) WHERE tenant_id <> 'default'`,
+
+		// The lease of a critical event that is being sent (decision_status 'sending', milestone
+		// 45a), written by pkg/event for pkg/pipeline. NULL for every other row. decision_status has
+		// no CHECK constraint, so the new value needs none; the Java service does not name the column.
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

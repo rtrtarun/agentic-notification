@@ -63,6 +63,7 @@ export const ar: Partial<Messages> = {
   'status.merged': 'مدمج',
   'status.digest': 'ضمن ملخص',
   'status.delayed': 'مؤجل',
+  'status.sending': 'يُرسل الآن',
   'status.budget_exceeded': 'تجاوز حدّك',
   'status.none': 'لا قرار بعد',
   'cat.security': 'الأمان',

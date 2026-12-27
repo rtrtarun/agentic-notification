@@ -128,7 +128,7 @@ func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-8-tenantLearningStatements]
+	last := exec.statements[len(exec.statements)-8-tenantLearningStatements-reservationStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
 		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
@@ -153,7 +153,7 @@ func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 4 - tenantLearningStatements // the three 40b-1 statements and the 40b-2 table follow, then the 40b-3 table and the 40c-2 statements
+	n := len(exec.statements) - 4 - tenantLearningStatements - reservationStatements // the three 40b-1 statements and the 40b-2 table follow, then the 40b-3 table and the 40c-2 statements
 	want := []string{
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''",
@@ -175,7 +175,7 @@ func TestMigrateAppendsTenantFeedbackStatementsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 1 - tenantLearningStatements // the 40b-2 and 40b-3 tables and the 40c-2 statements follow
+	n := len(exec.statements) - 1 - tenantLearningStatements - reservationStatements // the 40b-2 and 40b-3 tables and the 40c-2 statements follow
 	want := []string{
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''",
@@ -195,7 +195,7 @@ func TestMigrateAppendsTenantCallbacksSecondToLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-2-tenantLearningStatements]
+	last := exec.statements[len(exec.statements)-2-tenantLearningStatements-reservationStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_callbacks (",
 		"tenant_id  TEXT PRIMARY KEY",
@@ -217,6 +217,9 @@ func TestMigrateAppendsTenantCallbacksSecondToLast(t *testing.T) {
 // tenantLearningStatements is how many statements milestone 40c-2 appended after action_tokens_used.
 const tenantLearningStatements = 3
 
+// reservationStatements is how many statements milestone 45a appended after those.
+const reservationStatements = 1
+
 // TestMigrateAppendsActionTokensUsedLast guards milestone 40b-3: action_tokens_used is the last
 // statement before the 40c-2 ones, keyed by the token's hash, additive and idempotent, and holds no token column.
 func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
@@ -224,7 +227,7 @@ func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-1-tenantLearningStatements]
+	last := exec.statements[len(exec.statements)-1-tenantLearningStatements-reservationStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS action_tokens_used (",
 		"token_hash TEXT PRIMARY KEY",
@@ -248,7 +251,8 @@ func TestMigrateAppendsTenantLearningLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	got := exec.statements[len(exec.statements)-tenantLearningStatements:]
+	n := len(exec.statements) - reservationStatements
+	got := exec.statements[n-tenantLearningStatements : n]
 	want := []string{
 		"ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'learned' CHECK (origin IN ('learned','app'))",
 		"ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS claimed_evidence JSONB NOT NULL DEFAULT '{}'",
@@ -261,5 +265,21 @@ func TestMigrateAppendsTenantLearningLast(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(got, " "), "decided_by") {
 		t.Error("resolved_by already holds who decided; there must be no decided_by column")
+	}
+}
+
+// TestMigrateAppendsReservationLeaseLast guards milestone 45a: one additive, nullable column,
+// and no constraint on decision_status, which is what lets "sending" be a new value.
+func TestMigrateAppendsReservationLeaseLast(t *testing.T) {
+	exec := &recordingExecer{}
+	if err := Migrate(context.Background(), exec); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	const want = "ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ"
+	if got := exec.statements[len(exec.statements)-1]; got != want {
+		t.Errorf("last statement = %q, want %q", got, want)
+	}
+	if strings.Contains(strings.Join(exec.statements, "\n"), "CHECK (decision_status") {
+		t.Error("decision_status must stay unconstrained")
 	}
 }
