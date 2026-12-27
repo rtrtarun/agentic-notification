@@ -44,6 +44,8 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 - **GitHub does not send a failed delivery again.** Open the webhook page in GitHub and select **Redeliver** for each delivery that got `429`.
 - **Critical events:** a caller that is over its limit gets `429` for a critical event too. The sender must send it again.
 - **Several replicas:** each replica has its own count. The effective limit is higher.
+- **Python SDK:** it does not send a refused call again. With `raise_errors=False` (the default), it logs a warning and drops the call. Thus a critical agent step that gets `429` on `/api/events` is lost. Set `RATE_LIMIT_PER_MINUTE` so that each caller stays under the limit.
+- **Shared buckets:** all signed GitHub deliveries share one bucket. All callers of `/v1/notify` share the `service` bucket until milestone 50 adds a bucket for each tenant.
 
 ### People cannot sign in
 - **Wrong password:** the answer is the same for every cause (`incorrect email or password`). After five failures an account is locked for fifteen minutes (`429`); the sign-in log shows `login.locked`.

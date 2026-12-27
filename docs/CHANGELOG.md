@@ -10,6 +10,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The limit runs after authentication and before the body is decoded. `/health`, `/healthz`, `/metrics` and the sign-in routes are not limited.
   - A critical event from a caller within its limit is sent inline, as before. A caller over its limit gets `429` for a critical event too.
   - New metric `http_rate_limited_total{route}` and new package `pkg/ratelimit`. New contract file 33 (Go only).
+  - New tests prove the inline send of a critical event when the limiter fails, and when the event uses the last token.
   - No database change.
 - Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
   - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/config"
 	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/event"
@@ -314,5 +315,67 @@ func TestCriticalEventWithinItsLimitIsDeliveredInlineDuringAFlood(t *testing.T) 
 	advance(30 * time.Second)
 	if rr := critical("sec-3"); rr.Code != http.StatusAccepted || provider.sends != before+3 {
 		t.Fatalf("retry = %d %s, sends %d", rr.Code, rr.Body.String(), provider.sends)
+	}
+}
+
+// A limiter that fails must not stop an alert: the critical event is still sent inline.
+func TestABrokenLimiterDeliversACriticalEventInline(t *testing.T) {
+	s := newAuthServer(t, nil)
+	s.limiter = brokenLimiter{}
+	provider := &countingProvider{}
+	s.eventPipeline = pipeline.New(
+		policy.NewEngine(policy.DefaultRules()),
+		delivery.NewService(provider),
+		s.eventRepo.(pipeline.EventStore),
+		pipeline.Config{DefaultEmailRecipients: []string{"oncall@example.test"}},
+	)
+
+	rr := webhook(s, "security_advisory", "sec-broken", securityPayload)
+	if rr.Code != http.StatusAccepted || !strings.Contains(rr.Body.String(), `"attentionClass":"critical"`) ||
+		!strings.Contains(rr.Body.String(), `"status":"sent"`) {
+		t.Fatalf("= %d %s", rr.Code, rr.Body.String())
+	}
+	// No dispatcher or worker runs here, so a send that already happened was inline.
+	if provider.sends != 1 {
+		t.Fatalf("sends = %d, want 1", provider.sends)
+	}
+}
+
+// A caller's last token is enough for a critical event on each ingest route that can make one
+// from the caller's own words.
+func TestCriticalEventOnItsLastTokenIsDeliveredInlineOnEveryIngestRoute(t *testing.T) {
+	critical := func(source string) policy.Rule {
+		return policy.Rule{Name: source, Locked: true, When: policy.RuleCondition{Source: source},
+			Then: policy.RuleOutcome{AttentionClass: event.AttentionCritical, Reason: "page"}}
+	}
+	e := newNotifyEnv(t, nil)
+	e.setUpTaskify(t)
+	provider := &countingProvider{}
+	e.s.eventPipeline = pipeline.New(
+		policy.NewEngine([]policy.Rule{critical("agent"), critical("taskify")}),
+		delivery.NewService(provider),
+		e.s.eventRepo.(pipeline.EventStore),
+		pipeline.Config{DefaultEmailRecipients: []string{workspaceAdr}},
+	).WithTenants(pipeline.Tenants{Contacts: e.s.contacts, EmailConfigured: true})
+	e.s.appNotify = appnotify.NewService(e.s.eventPipeline, nil)
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	e.s.limiter = ratelimit.NewMemoryLimiter(2, func() time.Time { return now })
+
+	for _, tc := range []struct{ path, body, sent string }{
+		{"/api/events", toolStep("last-token"), `"status":"sent"`},
+		{"/v1/notify", notifyBody("last-token", "task.assigned", nil), `"decisionStatus":"sent"`},
+	} {
+		// The first token goes on a request that is refused for its body and sends nothing.
+		wantAllowed(t, call(e.s, http.MethodPost, tc.path, `{}`, withBearer))
+		before := provider.sends
+		rr := call(e.s, http.MethodPost, tc.path, tc.body, withBearer)
+		if rr.Code != http.StatusAccepted || !strings.Contains(rr.Body.String(), `"attentionClass":"critical"`) ||
+			!strings.Contains(rr.Body.String(), tc.sent) {
+			t.Fatalf("%s = %d %s", tc.path, rr.Code, rr.Body.String())
+		}
+		if provider.sends != before+1 {
+			t.Fatalf("%s: sends = %d, want %d", tc.path, provider.sends, before+1)
+		}
+		wantLimited(t, call(e.s, http.MethodPost, tc.path, `{}`, withBearer), "30") // that was the last token
 	}
 }

@@ -168,6 +168,8 @@ No new endpoints. Each route in a group can now answer `429`. `pkg/apidocs/opena
 ### Tests
 - `pkg/ratelimit`: burst, refill, rounding of `Retry-After`, report once each minute, bucket cap, concurrent requests.
 - `pkg/server/rate_limit_test.go`: each route and group, `401` before `429`, no body read, nothing stored or budgeted, one bucket for each caller, log and metric, fail open, and the critical test.
+  - `TestABrokenLimiterDeliversACriticalEventInline`: the limiter returns an error, and the critical webhook is still sent inline.
+  - `TestCriticalEventOnItsLastTokenIsDeliveredInlineOnEveryIngestRoute`: a critical event that uses the last token is sent inline, on `/api/events` and on `/v1/notify`.
 - Contract file `33-rate-limits.json`: Go passes. Java skips it.
 
 Results for this phase:
@@ -180,7 +182,7 @@ Results for this phase:
 - [ ] The default of 600 is correct for your senders.
 - [ ] A critical webhook is `sent` while `/api/events` is over its limit.
 - [ ] No log line has a key, an email address or a path id.
-- [ ] `critical-invariant-guard` result: not run in this phase.
+- [x] `critical-invariant-guard` result: holds. The exception is the case that the owner accepted (question F1-5): a critical event from a caller over its own limit gets `429`.
 
 ## Phase 45f: Java connects to the address it checked (F6)
 
