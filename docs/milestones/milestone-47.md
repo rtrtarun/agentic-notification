@@ -2,7 +2,7 @@
 
 Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each phase is one PR. The PR targets `master`. Work stops after each phase for review.
 
-**State (2026-12-27): phase 47g is built. It waits for review. No phase is merged.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
+**State (2026-12-27): phase 47g is merged. Phase 47h is built and waits for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
 
 | Phase | Scope | Services | Status |
 |---|---|---|---|
@@ -12,8 +12,8 @@ Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each ph
 | 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | not started. Needs the Slack app scope (owner action D2) |
 | 47e | Personal digests on each person's schedule | Go | not started |
 | 47f | App users' preferences and digests | Go | waits for Taskify (D6) |
-| 47g | Component test harness for the console | console | built. Waits for review (branch `chore/m47g-component-tests`) |
-| 47h | Rule predicates and per-rule channels on the Rules screen | console | not started |
+| 47g | Component test harness for the console | console | merged |
+| 47h | Rule predicates and per-rule channels on the Rules screen | console | built. Waits for review (branch `feature/m47h-rule-predicates-ui`) |
 | 47i | My preferences, my digest, channels | console | not started |
 | 47j | Translations for the screens added since milestone 16 | console | not started |
 
@@ -69,6 +69,44 @@ Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each ph
 
 ---
 
+## Phase 47h: what was built
+
+### Goals
+- An admin edits the payload conditions and the channels of a rule on the Rules screen.
+- An admin can test a sample payload without a manual API call.
+
+### What was built
+- **Condition editor** (`features/manage/PredicateEditor.tsx`): a maximum of five conditions, one in each row.
+- **Channel selector** (`features/manage/ChannelPicker.tsx`): the choices are the four rule channels. A channel that is not set up has a label.
+- **Logic** (`src/lib/rules.ts`): validation, type conversion, the saved body, and payload matching for demo mode.
+- **Rules list:** each rule shows its conditions and channels.
+- **Try an event:** a sample payload field. The result shows the channels.
+- **Demo data:** one sample rule, `severe-on-main`.
+
+### Decisions made while building
+- **A test uses the saved rules.** The plan keeps `/api/rules/test` unchanged, and that route tests saved rules only. Save a rule before you test it.
+- **Value types.** The console converts a value to a number only when no character is lost. It converts `true` and `false` to booleans for `eq` and `ne`.
+- **Critical rules.** The saved body has no channels and no adaptive setting.
+- **Java.** The plan asks for no Java note. The Java service accepts conditions and channels, and contract file 11 runs against it.
+
+### Tests
+- `npm test -- --run` in `apps/web`: 283 tests in 31 files pass. `npm run build` passes.
+- The component tests check the critical rule, a locked rule, the condition editor and the test result.
+- A test replays the rules and test steps of contract file 11 against demo mode.
+- Browser check: the new rule form in headless Edge at 390 px and 1280 px, in demo mode. The page has no horizontal scroll.
+- Not run: a real phone, a screen reader, a live Go or Java service, and the Java and Go suites.
+
+### Known limits
+- To compare with the text `true` or `false`, use the API.
+- New texts are in English only. Phase 47j translates them.
+
+### Review checklist
+- [ ] Change a rule to critical. Make sure that the channel list is disabled.
+- [ ] Against a live service, save `severity gte 7` and `branch eq main` with `slack`. Read the rule with `GET /api/rules`.
+- [ ] Check the form on a real phone.
+
+---
+
 ## Milestone 47 phases not yet built
 
-47a to 47f and 47h to 47j are in the plan only. Each phase gets a section here when it is built.
+47a to 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.
