@@ -670,4 +670,60 @@ class SacredInvariantTest {
             sns.stop(0);
         }
     }
+
+    // ---- Slack through the pinned webhook poster -----------------------------------------------------------------
+
+    /**
+     * A critical event reaches an allowed webhook inline, at the address that was checked. A host that resolves to a
+     * blocked address fails the delivery loudly, so the sender retries.
+     */
+    @Test
+    void aCriticalEventIsPostedInlineToTheCheckedAddressAndABlockedAddressFailsItLoudly() throws Exception {
+        var release = new java.util.concurrent.atomic.AtomicReference<>("203.0.113.10");
+        List<String> posted = java.util.Collections.synchronizedList(new ArrayList<>());
+        List<String> dialled = java.util.Collections.synchronizedList(new ArrayList<>());
+        var slack = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        slack.createContext("/", x -> {
+            posted.add(new String(x.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            x.sendResponseHeaders(200, -1);
+            x.close();
+        });
+        slack.start();
+        var poster = new com.agentpulse.notification.infrastructure.PinnedWebhookPoster(true, Duration.ofSeconds(5),
+                host -> new java.net.InetAddress[] {java.net.InetAddress.getByName(release.get())},
+                (address, timeout) -> {
+                    dialled.add(address.getAddress().getHostAddress());
+                    return new java.net.Socket("127.0.0.1", slack.getAddress().getPort());
+                },
+                (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault());
+        Targets targets = new Targets(null, List.of("http://hooks.test/services/x"), null);
+        var jobs = new com.agentpulse.notification.infrastructure.MemoryStores.Deliveries();
+        try (var all = com.agentpulse.notification.infrastructure.Providers.all(
+                List.of(com.agentpulse.notification.infrastructure.Providers.webhook(poster)))) {
+            Pipeline pipeline = new Pipeline(Fakes.engine(), all, repository)
+                    .withDeduper(new MemoryDeduper(Duration.ofMinutes(10), Clock.systemUTC()))
+                    .withClassifier(classifier).withPreferences(preferences).withBudget(budget)
+                    .withOutbox(new QueueOutbox(jobs, targets, Map.of("standard", List.of("webhook")), Clock.systemUTC()))
+                    .withCriticalTargets(targets);
+
+            Event sent = pipeline.handle(Fakes.event("c1", "security_advisory"));
+            assertEquals(Status.SENT, sent.getDecisionState().getStatus());
+            assertEquals(1, posted.size(), "posted inline, before handle returned");
+            assertEquals(List.of("203.0.113.10"), dialled);
+
+            release.set("127.0.0.1");
+            assertThrows(Pipeline.PipelineException.class,
+                    () -> pipeline.handle(Fakes.event("c2", "security_advisory")));
+            assertEquals(1, posted.size(), "a blocked address is never posted to");
+            assertEquals(1, dialled.size(), "and never connected to");
+            assertTrue(jobs.list(10).stream().anyMatch(j -> j.direct() && j.status().equals("dead")),
+                    "the failure is recorded as a dead direct delivery");
+            assertTrue(jobs.list(10).stream().allMatch(Delivery.Job::direct), "nothing for the worker");
+            assertEquals(0, classifier.calls);
+            assertEquals(0, budget.calls);
+            assertEquals(0, preferences.calls);
+        } finally {
+            slack.stop(0);
+        }
+    }
 }

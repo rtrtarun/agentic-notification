@@ -11,7 +11,7 @@ Also: `POST /notify` (agents ask the service to notify people, with the Go servi
 
 **Delivery (41a to 41c).** The service delivers as follows:
 - Email goes through Novu when `NOVU_API_KEY` is set. SMTP is the fallback. Exactly one provider sends each email.
-- Slack and Teams go through webhooks.
+- Slack and Teams go through webhooks. The service connects only to the address that it checked (`PinnedWebhookPoster`, milestone 45f).
 - Text messages use `SMS_GATEWAY`: `mock`, `http` or `sns`. The service sends texts to `SMS_RECIPIENTS` only. A daily cap limits queued texts (`SMS_DAILY_LIMIT`, default 50).
 - The SNS gateway signs each request with SigV4 in house.
 - Critical email and critical text are delivered inline.

@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Security (milestone 45f, finding F6, Java): the Java service now connects to the address that it checked.
+  - Before, the JDK HTTP client found the address again to connect. A changed DNS answer could reach a private address.
+  - The new `PinnedWebhookPoster` finds the address one time, checks it and connects to it. Slack and Teams use it.
+  - TLS still checks the certificate against the host name. Redirects are not followed.
+  - The service now also refuses IPv6 unique local addresses (`fc00::/7`), as the Go service does.
+  - There is no new setting, route, database change or contract change.
 - Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
   - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.
   - The rule covers GitHub webhooks, `POST /api/events`, `POST /notify` and the MCP tools `publish_event` and `notify_user`.

@@ -1101,7 +1101,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | Authentication | `X-API-Key`, constant-time compare, fails closed when unset |
 | Webhook integrity | HMAC-SHA256 over the raw body, constant time, fails closed |
 | Replay | Delivery ID is part of the event ID; redeliveries are no-ops |
-| SSRF | https only, host allow-list, private/loopback/link-local blocked at dial time, redirects not followed |
+| SSRF | https only, host allow-list, private/loopback/link-local blocked for the address that is dialled (Go: at dial time; Java: the checked address is pinned), redirects not followed |
 | Injection | Parameterised SQL only; mail headers flattened; recipients parsed |
 | Browser | CORS closed unless origins are listed |
 | Resource abuse | Body limit on every route, server and per-request timeouts, pool limits |

@@ -83,6 +83,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 `mvn verify` passes with no database: the PostgreSQL classes and the Redis adapter are outside the 80 percent gate and their tests skip. Set `TEST_DATABASE_URL` (a database migrated by the Go `cmd/migrate`) and `TEST_REDIS_URL` to run them; CI always does.
 
 ## Tests
+- Offline (milestone 45f): **505 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.5 percent of lines.
 - Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (17 cases): a collector that never answers does not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
@@ -91,7 +92,9 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 
 ## Known behaviours
 - **App tenants (milestone 40a-3).** The Go service can store data for an app integration's tenants in the shared tables. This service reads, claims, retries and deletes only the console workspace's rows (`tenant_id = 'default'`); the tenant API itself is Go only and its contract files are skipped here. It needs a schema with `events.tenant_id`, so upgrade the Go service first.
-- The SSRF check is pre-flight (resolve, refuse private addresses, connect), not dial-time as in Go (finding F6, milestone 45). Redirects are never followed.
+- **Webhook posts (milestone 45f).** The service finds the host address one time. It refuses the host if one address is not public. It connects to the first address. TLS checks the certificate against the host name. The service follows no redirect and uses no proxy.
+  - The service tries only the first address. The Go service tries the next address if one fails.
+  - The service sends no `User-Agent` header and no credentials from the URL. The Go service sends both.
 - Rule patterns support `*` and `?` as `path.Match` does; character classes and escapes are rejected at load.
 - Both services edit `policy_rules`; only the service that changed a rule reloads immediately. The overrides cache is per process, so a change made elsewhere reaches this one on restart.
 - Traces, MCP reads and explanations look at the newest 1000 events, as in Go (finding F10, milestone 43).

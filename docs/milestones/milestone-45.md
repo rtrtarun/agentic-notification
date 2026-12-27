@@ -4,16 +4,16 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-27): 45a is built and not committed in its worktree. It awaits review.** The other phases are not started.
+**State (2026-12-27): 45a is merged. 45f is built and awaits review.** See the table for the other phases.
 
 | Finding | Phase | Scope | Services | Status |
 |---|---|---|---|---|
-| F2 | 45a | Reserve, then deliver, for critical events | Go (plus one console label) | built, awaiting review |
+| F2 | 45a | Reserve, then deliver, for critical events | Go (plus one console label) | merged |
 | F2 | 45b | The same | Java | not started |
 | F11 | 45c | `TRUSTED_PROXY` | Go and Java | not started |
 | F1 | 45d | Inbound rate limits and a new contract file | Go | not started |
 | F1 | 45e | Inbound rate limits | Java | not started |
-| F6 | 45f | Connect to the address that was checked | Java | not started |
+| F6 | 45f | Connect to the address that was checked | Java | built, awaiting review |
 | L1 | 45g | Secret management | Both, compose, k8s, docs | not started |
 | F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | not started |
 
@@ -126,3 +126,40 @@ Results recorded for this phase:
 - [ ] The hourly summary counts a critical `sending` event as "held back". Decide if it should count as neither sent nor held back.
 - [x] `critical-invariant-guard`: pass with notes. The follow-ups are applied: reserve context, deferred release and 8 tests. Reserve errors fail open by owner decision. The guard checked the fail-open change again. It passed with notes, and those notes are applied: the reservation refusal and failed-save tests, reading `RETURNING` results to the end, and this record.
 - [ ] No Java change is needed in 45a. The deployment note about one database is in place.
+
+## Phase 45f: Java connects to the address it checked (F6)
+
+### What was built
+- **`PinnedWebhookPoster`** (package `infrastructure`, plain JDK). It finds the host address one time. It refuses the host if one address is not public. It connects to the first address.
+- **TLS.** The service sets the host name for SNI and for the certificate check.
+- **One request.** The service sends one `POST` with `Connection: close`. It reads only the status. Only a 2xx status is success. It follows no redirect and uses no proxy.
+- **Time limit.** One limit of 10 seconds covers the connection, TLS, the request and the status. A server that answers slowly cannot extend it.
+- **Errors.** No error contains the URL, and no error keeps a cause.
+- **Scope.** Only the Slack and Teams provider uses the poster. Novu, SNS, the SMS gateway and the span export are unchanged.
+
+### Decisions made while building
+- **IPv6 unique local addresses (`fc00::/7`) are refused.** The old Java check did not include them. The Go check does.
+- **Interim replies (1xx) are passed over.** The JDK client and the Go client do the same. A `101` reply is a failure.
+
+### Differences from the Go service
+- The Java service refuses the host if one address is not public. Go refuses only that address and tries the next one.
+- The Java service tries only the first address. Go tries the next address if one fails.
+- The Java service sends no `User-Agent` header and no credentials from the URL. The JDK client did not send credentials before.
+
+### Database changes and APIs
+None. No contract file changed.
+
+### Tests
+- `PinnedWebhookPosterTest` uses local fake servers and an injected resolver.
+  - `aDnsAnswerThatChangesAfterTheCheckIsNeverUsed`: one lookup, and the connection goes to the checked address.
+  - `anAddressThatIsNotPublicIsRefusedBeforeAnyConnection`: no connection is attempted.
+  - `tlsChecksTheCertificateAgainstTheHostNameNotTheAddress`: a wrong name and an unknown certificate are refused.
+  - Other tests check the request, the status codes, bad replies, the time limit and bad URLs.
+- `SacredInvariantTest`: a critical event is posted inline to the checked address. A blocked address fails the delivery.
+- The test keystore `src/test/resources/hooks-test.p12` is **test data**. It holds a self-signed certificate for `hooks.test`. Its password is `test-only`. Milestone 45g must allow it in `gitleaks`.
+
+Result: `mvn clean verify` passes with 505 tests and 5 skipped. Line coverage is 91.5 percent.
+
+### Not verified
+- The PostgreSQL and Redis tests. This phase changes no store.
+- A post to a real Slack or Teams webhook. Do one channel test after the deployment.
