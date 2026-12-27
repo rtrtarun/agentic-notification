@@ -178,3 +178,17 @@ func TestNewWebhookProviderKeepsItsGuardsAfterTheGuardedClientRefactor(t *testin
 		t.Fatal("the webhook client must not use a proxy")
 	}
 }
+
+// The path of a webhook URL is its credential, and send errors are logged and stored.
+func TestWebhookProviderErrorsNeverNameTheURL(t *testing.T) {
+	p := NewWebhookProvider(true)
+	for _, target := range []string{"https://127.0.0.1:1/hooks/secret-path", "https://127.0.0.1:1/hooks/secret-path\x7f"} {
+		err := p.Send(context.Background(), webhookRequest([]string{target}, nil))
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		if strings.Contains(err.Error(), "secret-path") {
+			t.Errorf("error repeats the URL path: %v", err)
+		}
+	}
+}

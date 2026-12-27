@@ -59,6 +59,8 @@ type contractStep struct {
 		Absent       []string            `json:"absent"`
 		Present      []string            `json:"present"`
 		AbsentInEach map[string][]string `json:"absentInEach"`
+		// Headers are response headers that must have exactly these values.
+		Headers map[string]string `json:"headers"`
 		// BodyEmpty requires an answer with no body at all (a JSON-RPC notification's 202).
 		BodyEmpty bool `json:"bodyEmpty"`
 		// TextJSON parses result.content[0].text (an MCP tool result) as JSON and subset-matches it.
@@ -189,6 +191,11 @@ func runContractFile(t *testing.T, file contractFile) {
 		}
 		if step.Expect.BodyEmpty && len(answer) != 0 {
 			t.Fatalf("%s: want no body, got %s", step.Name, answer)
+		}
+		for name, want := range step.Expect.Headers {
+			if got := rr.Header().Get(name); got != want {
+				t.Fatalf("%s: header %s = %q, want %q", step.Name, name, got, want)
+			}
 		}
 		var got map[string]any
 		if len(step.Expect.JSON) > 0 || len(step.Expect.Absent) > 0 || len(step.Expect.Present) > 0 || len(step.Expect.AbsentInEach) > 0 || len(step.Save) > 0 || len(step.Expect.TextJSON) > 0 {

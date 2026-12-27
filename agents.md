@@ -167,16 +167,16 @@ curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
 
 ---
 
-## 7. Live environment facts *(live, checked 2026-12-06)*
+## 7. Live environment facts *(live, checked 2026-12-27)*
 
 - **Repo:** `github.com/rtrtarun/agentic-notification`, default branch `master`. Released version `0.40.0` (`VERSION`).
-- **Roadmap position:** milestones 1–40 built and merged (milestone 40, the Go-only `/v1` tenant API for app integrations such as Taskify: all phases 40a-1 to 40d-2, last merged 2026-12-14; the owner's milestone review of 39 and 40 is open). The roadmap is renumbered: the old milestones 40–49 are now 41–50, all with approved plans (`docs/milestones/`), none started. Tenant email needs an email provider and a Go dispatcher (`DISPATCHER_ENABLED=true`); tenant Slack direct messages need `SLACK_BOT_TOKEN`; layer 2 for tenant events is the heuristic only (with approved app learning adjustments). Java parity for `/v1` is not scheduled; contract files marked `goOnly` are skipped by Java.
+- **Roadmap position:** milestones 1–40 built and merged (milestone 40, the Go-only `/v1` tenant API for app integrations such as Taskify: all phases 40a-1 to 40d-2, last merged 2026-12-14; the owner's milestone review of 39 and 40 is open). Milestone 41 (Java delivery parity) is built in phases 41a–41d, with PRs open and awaiting review. Phases 42a, 45a, 46d and 47g are built with PRs open. The rest of 42–50 is not started. The roadmap is renumbered: the old milestones 40–49 are now 41–50, all with approved plans (`docs/milestones/`). Tenant email needs an email provider and a Go dispatcher (`DISPATCHER_ENABLED=true`); tenant Slack direct messages need `SLACK_BOT_TOKEN`; layer 2 for tenant events is the heuristic only (with approved app learning adjustments). Java parity for `/v1` is not scheduled; contract files marked `goOnly` are skipped by Java.
 - **Go:** module `go 1.21`, toolchain pinned `go1.26.11` (security fix GO-2026-6859). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
 - **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `python-sdk`, `docs` (strict MkDocs build); PostgreSQL 16 and Redis 7 service containers; Node 20; Java 17. Coverage gate 80%.
 - **Publishing:** one GitHub Pages site from `pages.yml`: the documentation (MkDocs, `mkdocs.yml`, `docs/`) at `https://rtrtarun.github.io/agentic-notification/` and the console at `/console/`; Material for MkDocs reaches end of life on 2027-05-05 (successor: Zensical, which reads `mkdocs.yml`); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).
 - **Local defaults (Compose):** `API_KEY=local-dev-key`, `GITHUB_WEBHOOK_SECRET=local-dev-webhook-secret`, `DATABASE_URL=postgres://attention:attention@postgres:5432/attention`.
 - **Not in use despite the intended stack:** NATS (workers poll PostgreSQL), AWS (SNS SMS is the only AWS touchpoint).
-- **Java gaps vs Go:** single sign-on, layer 2 language-model AI, metrics, event retention, the channels API (41d) and the `/v1` tenant API. [docs/java-service.md](docs/java-service.md) tracks them.
+- **Java gaps vs Go:** single sign-on, layer 2 language-model AI, metrics, event retention and the `/v1` tenant API. [docs/java-service.md](docs/java-service.md) tracks them.
 - **Owner's machine:** Windows 11, PowerShell and Git Bash, VS Code. No local JDK. Docker Desktop must be started by hand.
 
 Update this section when one of these changes, in the same commit.

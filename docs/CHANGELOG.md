@@ -3,6 +3,19 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 41, phase 41d (the channels API in Java, built and awaiting review; record in [milestones/milestone-41.md](milestones/milestone-41.md)): the Java service serves `GET /api/channels` and `POST /api/channels/{id}/test`, as Go does.
+  - Each channel shows its masked target, `receives`, `configured` and `setup`. SMS shows `mode: "mock"`.
+  - Only an admin or the API key can run a test. A channel accepts one test each 10 seconds.
+  - A test sends one `[TEST]` message through that channel only. It does not use the pipeline, the queue or the SMS daily cap, and it stores no event.
+  - The test text starts with `[TEST]` in both services, not only the title. Webhooks do not post the title, so a webhook test now shows the label. Test: `TestChannelTestIsLabelledOnEveryChannel` (Go).
+  - Slack direct messages to app users (40d) are not listed. Go does the same.
+  - New contract file `29-channels.json` for both endpoints. It checks the masked targets, `receives`, the SMS mode and every status except 403 and 503. Both runners examine `expect.headers`, which checks exact response headers such as `Retry-After` and `Allow`.
+  - Fix (Go): `GET /api/channels` now gets `receives` from the parsed route table. With `NOTIFY_STANDARD_CHANNELS=SMS`, SMS now shows that it receives standard events. Test: `TestChannelsReceivesFollowsTheParsedRoutes`.
+  - Fix (security, Go): the channel test, `/notify`, the critical webhook, agent events and MCP now log `RedactError(err)` instead of the raw error, so an SMTP error no longer writes a recipient address to the log. `RedactError` also masks dotless domains, such as `user@localhost`. Tests: `TestChannelTestFailureLogsNoAddress` and `TestRedactErrorMasksEmailAddresses`.
+  - Java masks each known address in an SMTP error, longest address first, so a short address does not hide part of a longer one. Test: `ProviderSecretsTest.aShorterAddressNeverHalfMasksALongerOne`.
+  - Fix (security, Go): when a Slack or Teams webhook send failed, the error held the full webhook URL, and the secret path could reach the logs. The error now holds only the cause. Test: `TestWebhookProviderErrorsNeverNameTheURL`.
+  - Fix (security, Java): a failed webhook send gives `post webhook: <exception class>` or `build webhook request: invalid URL`, so no URL reaches an error or a log. SMTP errors mask the addresses and drop the cause. A refused SMS request header gives a fixed message. Tests: `ChannelsApiTest`, `ProviderSecretsTest`.
+  - Tests: Java `mvn clean verify` shows 479 tests, 0 failures and 5 skipped, with 91.1% line coverage.
 - Milestone 41, phase 41c (Amazon SNS in Java, built and awaiting review; record in [milestones/milestone-41.md](milestones/milestone-41.md)): the Java service supports `SMS_GATEWAY=sns`.
   - Java signs each SNS `Publish` request with AWS Signature Version 4. It uses `javax.crypto`, not the AWS SDK. For the shared fixture, the signed request bytes match Go.
   - The status rules match Go. A 2xx status is sent. Every other status is retried: 3xx (never followed), 4xx and 5xx. A network error is retried. A bad number is permanent.

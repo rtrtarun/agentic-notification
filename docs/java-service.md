@@ -1,6 +1,6 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 18 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
+The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 20 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
 
 ## What it does today
 Each item works as in Go; the milestone and contract file that prove it are in brackets.
@@ -14,6 +14,13 @@ Each item works as in Go; the milestone and contract file that prove it are in b
   - Text messages: `SMS_GATEWAY=mock`, `http` or `sns`. The service sends texts to `SMS_RECIPIENTS` only. `SMS_DAILY_LIMIT` caps the queued texts across every tenant (default 50). Critical texts are never capped.
   - Providers send at the same time.
   - Standard and background events use a durable PostgreSQL queue. The queue retries with doubling backoff, keeps dead letters, supports manual retry and uses leases that survive a crashed worker. It uses `FOR UPDATE SKIP LOCKED`.
+- **Channels API** (41d; file 29):
+  - `GET /api/channels` lists `email`, `slack`, `teams` and `sms`, with each target masked.
+  - `POST /api/channels/{id}/test` sends one `[TEST]` message through that channel only. Only an admin or the API key can call it.
+  - A channel accepts one test each 10 seconds.
+  - A test does not use the pipeline or the queue. It does not count against `SMS_DAILY_LIMIT`.
+  - A failed test logs the cause. The log does not contain a webhook path or a recipient address.
+  - An email address is masked by its first character. Go masks by its first byte, so the two differ only for a first letter outside ASCII.
 - **Accounts** (36; file 10): sign-up with admin approval (`AUTH_SIGNUP=approval`, default off), sign-in (`403` with `code` `pending` or `rejected`), sign-out, `GET /api/auth/me`, `GET /api/auth/status`, and admin `GET`/`POST /api/users`, `PATCH /api/users/{id}`. `HttpOnly` session cookie plus CSRF token; the API key still works. Passwords are argon2id in Go's format, so an account made by one service signs in on the other.
 - **Feedback and overrides** (37b; file 12): `POST /feedback` (opened, dismissed, undo, always, never, reply) and `/api/overrides`. An override outranks quiet hours, judgement and the budget for non-critical events; "never" on a critical event is refused; `OVERRIDES_ADMIN_ONLY=true` makes a member's choice only a signal.
 - **Attention Intelligence, heuristic** (37c; file 13): a deterministic classifier that can only move an adaptive standard event to background and never sees a critical one (`GuardedClassifier`); explanations (`GET /api/explain/{eventId}`); digests (`GET /api/digests`, `GET /api/digests/{id}`, admin `POST /api/digests/generate`, scheduled by `ATTENTION_DIGEST_EVERY`); the attention budget (Redis with Go's key and script, so both services count one budget, or memory), which holds over-budget events for the next digest and never drops them; `GET /api/attention/status`.
@@ -24,7 +31,7 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 - **Other API:** `GET /health` (open; returns `version`), `GET /events` (cursor-compatible with Go), the rules API (`/api/rules`, `/reorder`, `/test`), `GET /api/policies`, `GET /api/deliveries`, `POST /api/deliveries/{id}/retry`.
 
 ## What it does not do yet (Go only)
-The channels API, metrics and analytics, the interactive API reference (`/docs`, `/openapi.json`), the inbox, event retention (shown by `/api/policies`, not enforced), single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
+Metrics and analytics, the interactive API reference (`/docs`, `/openapi.json`), the inbox, event retention (shown by `/api/policies`, not enforced), single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
 ## Architecture
 ```text
@@ -33,12 +40,12 @@ com.agentpulse.notification
   application/      Pipeline, PolicyEngine, Predicates, RulesLoader, RulesService, GitHubNormalizer, Dedup,
                     Notify, Delivery, QueueOutbox, Dispatcher, Targets, Accounts, Overrides, Feedback,
                     Heuristic, GuardedClassifier, Digests, Budgets, Learning, Tuning, AgentEvents, Traces,
-                    Mcp, RawJson, Telemetry, and the Ports (interfaces)
+                    Mcp, RawJson, Telemetry, Channels, and the Ports (interfaces)
   infrastructure/   Config, Database, the PostgreSQL stores (events, rules, deliveries, accounts, feedback,
                     digests, learning, tuning), RedisDeduper, JedisKeyStore, the memory stores, Providers
                     (SMTP, Novu, Slack, Teams), SmsGateways (mock, HTTP, SNS), OtlpExporter
   interfaces/       HttpApi (routing), ApiSupport (auth, bodies), NotifyApi, RulesApi, DeliveriesApi, AuthApi,
-                    FeedbackApi, AttentionApi, LearningApi, TuningApi, AgentApi, McpApi, Routes, Signature, Cursor, Query
+                    FeedbackApi, AttentionApi, LearningApi, TuningApi, AgentApi, McpApi, ChannelsApi, Routes, Signature, Cursor, Query
   Main              the only place concrete classes are built
 ```
 - Plain JDK `HttpServer`, Jackson, HikariCP, Jedis and BouncyCastle (argon2id); no Spring.
@@ -70,10 +77,10 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 `mvn verify` passes with no database: the PostgreSQL classes and the Redis adapter are outside the 80 percent gate and their tests skip. Set `TEST_DATABASE_URL` (a database migrated by the Go `cmd/migrate`) and `TEST_REDIS_URL` to run them; CI always does.
 
 ## Tests
-- Offline (milestone 39c): **395 tests, 5 skipped** (the PostgreSQL and Redis ones), 90.7 percent of lines.
+- Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (17 cases): a collector that never answers does not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go: 18 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog).
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go: 20 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog).
 - CI: the `java-service` job is green on PR #20 (39a) and PR #21 (39b).
 
 ## Known behaviours

@@ -2,12 +2,16 @@ package channels_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/channels"
+	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/notification"
 )
 
@@ -193,5 +197,36 @@ func TestSMSTestUsesOnlyTheSMSChannel(t *testing.T) {
 	}
 	if err := channels.NewTester(sender, full(), 0).Test(context.Background(), channels.IDSMS); !errors.Is(err, channels.ErrNotConfigured) {
 		t.Fatalf("unconfigured sms = %v", err)
+	}
+}
+
+// Slack and Teams post the message and not the title, so the label must be in the message too.
+func TestChannelTestIsLabelledOnEveryChannel(t *testing.T) {
+	var posted []string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Text string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		posted = append(posted, body.Text)
+	}))
+	defer srv.Close()
+
+	sender := delivery.NewService(delivery.NewWebhookProvider(false))
+	tester := channels.NewTester(sender, channels.Settings{SlackWebhookURL: srv.URL, TeamsWebhookURL: srv.URL}, 0)
+	for _, id := range []string{channels.IDSlack, channels.IDTeams} {
+		if err := tester.Test(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(posted) != 2 {
+		t.Fatalf("posted %d messages", len(posted))
+	}
+	for _, text := range posted {
+		if !strings.HasPrefix(text, "[TEST] This is a test message from the Attention console. No action is needed.") {
+			t.Errorf("not labelled: %q", text)
+		}
 	}
 }

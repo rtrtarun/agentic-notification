@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/apidocs"
+	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/notification"
 	"github.com/agentpulse/notification-service/pkg/pagination"
@@ -206,7 +207,7 @@ func (s *Server) notifyHandler(w http.ResponseWriter, r *http.Request) {
 			util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
 			return
 		}
-		s.logFor(r.Context()).Error("send notification failed", "error", err)
+		s.logFor(r.Context()).Error("send notification failed", "error", delivery.RedactError(err))
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 		return
 	}
@@ -256,7 +257,7 @@ func (s *Server) githubWebhookHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.logFor(r.Context()).Error("pipeline failed",
-			"event_id", normalized.ID, "event_type", eventType, "error", err)
+			"event_id", normalized.ID, "event_type", eventType, "error", delivery.RedactError(err))
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 		return
 	}

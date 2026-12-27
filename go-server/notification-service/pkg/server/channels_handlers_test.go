@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -136,5 +139,104 @@ func TestIntegrationsReportGitHubStateWithoutSecrets(t *testing.T) {
 	}
 	if rr := inboxCall(s, http.MethodPost, "/api/integrations", ""); rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST = %d", rr.Code)
+	}
+}
+
+// The route table lower-cases channel names, so the list must report what is routed, not the raw
+// setting. Slack direct messages to app users are not a workspace channel and are not listed.
+func TestChannelsReceivesFollowsTheParsedRoutes(t *testing.T) {
+	handler := newContractServer(t, map[string]string{
+		"SMS_GATEWAY": "mock", "SMS_RECIPIENTS": "+14155550100", "SLACK_WEBHOOK_URL": "", "SLACK_BOT_TOKEN": "xoxb-test",
+		"NOTIFY_STANDARD_CHANNELS": "SMS", "NOTIFY_BACKGROUND_CHANNELS": "Slack, Email",
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/channels", nil)
+	req.Header.Set("X-API-Key", contractKey)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	list := decode[struct {
+		Channels []channels.Channel `json:"channels"`
+	}](t, rr).Channels
+	want := map[string]string{
+		channels.IDEmail: "critical,background", channels.IDSlack: "critical,background",
+		channels.IDTeams: "critical", channels.IDSMS: "critical,standard",
+	}
+	if len(list) != len(want) {
+		t.Fatalf("channels = %+v", list)
+	}
+	for _, c := range list {
+		if got := strings.Join(c.Receives, ","); got != want[c.ID] {
+			t.Errorf("%s receives %q, want %q", c.ID, got, want[c.ID])
+		}
+		if c.ID == channels.IDSlack && c.Configured {
+			t.Error("the Slack bot must not configure the workspace Slack channel")
+		}
+	}
+}
+
+func TestChannelTestFailureLogsNoAddress(t *testing.T) {
+	s, sender := newChannelsServer(t)
+	var log bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&log, nil))
+	sender.err = errors.New("smtp rcpt: 550 <oncall@example.com>")
+	if rr := inboxCall(s, http.MethodPost, "/api/channels/email/test", ""); rr.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if got := log.String(); !strings.Contains(got, "channel test failed") || strings.Contains(got, "oncall@") {
+		t.Fatalf("log = %s", got)
+	}
+}
+
+func TestChannelTestNeedsAdminAndCSRF(t *testing.T) {
+	s := newAuthServer(t, nil)
+	sender := &captureSender{}
+	s.channelTester = channels.NewTester(sender, channels.Settings{SlackWebhookURL: testSlack}, channelTestGap)
+	member := addMember(t, s, "member@example.com")
+	admin := signIn(t, s, adminEmail, adminPass)
+	const path = "/api/channels/slack/test"
+
+	for name, c := range map[string]struct {
+		edit func(*http.Request)
+		want string
+	}{
+		"member":             {member.apply(true), "admin access required"},
+		"admin without csrf": {admin.apply(false), "missing or invalid csrf token"},
+	} {
+		rr := call(s, http.MethodPost, path, "", c.edit)
+		if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), c.want) {
+			t.Errorf("%s = %d %s", name, rr.Code, rr.Body.String())
+		}
+	}
+	if len(sender.reqs) != 0 {
+		t.Fatalf("a refused test sent %d messages", len(sender.reqs))
+	}
+	// A refused call must not start the gap, so the admin's test goes out at once.
+	if rr := call(s, http.MethodPost, path, "", admin.apply(true)); rr.Code != http.StatusOK || len(sender.reqs) != 1 {
+		t.Fatalf("admin test = %d sent=%d %s", rr.Code, len(sender.reqs), rr.Body.String())
+	}
+}
+
+func TestChannelTestStoresNoEventAndQueuesNothing(t *testing.T) {
+	handler := newContractServer(t, map[string]string{
+		"SMS_GATEWAY": "mock", "SMS_RECIPIENTS": "+14155550100", "NOTIFY_STANDARD_CHANNELS": "sms",
+	})
+	do := func(method, path string) string {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("X-API-Key", contractKey)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", method, path, rr.Code, rr.Body.String())
+		}
+		return rr.Body.String()
+	}
+	do(http.MethodPost, "/api/channels/sms/test")
+	for path, key := range map[string]string{"/events": "events", "/api/deliveries": "deliveries"} {
+		var body map[string]any
+		if err := json.Unmarshal([]byte(do(http.MethodGet, path)), &body); err != nil {
+			t.Fatal(err)
+		}
+		if list, ok := body[key].([]any); !ok || len(list) != 0 {
+			t.Errorf("%s: %s = %v, want an empty list", path, key, body[key])
+		}
 	}
 }
