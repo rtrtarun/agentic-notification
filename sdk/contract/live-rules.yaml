@@ -1,0 +1,48 @@
+# Rules for the SDK live run: the default rules (go-server/notification-service/config/rules.yaml)
+# plus one locked critical rule for agent incidents. Used only by sdk/contract/start-service.sh.
+
+rules:
+  - name: github-security-advisory
+    locked: true
+    when:
+      source: github
+      eventType: security_advisory
+    then:
+      attentionClass: critical
+      reason: security vulnerability detected
+
+  - name: github-dependabot-alert
+    locked: true
+    when:
+      source: github
+      eventType: dependabot_alert
+    then:
+      attentionClass: critical
+      reason: dependency vulnerability detected
+
+  - name: github-star
+    when:
+      source: github
+      eventType: star
+    then:
+      attentionClass: background
+      reason: low-priority social signal
+
+  - name: default-github
+    when:
+      source: github
+    then:
+      attentionClass: standard
+      adaptive: true
+      reason: default routing
+
+  # The fixture for the SDK live run (sdk/contract/07-live.json). It is locked, so learning
+  # never proposes a change to it. A step of this type is critical and is delivered inline.
+  - name: sdk-live-agent-incident
+    locked: true
+    when:
+      source: agent
+      eventType: agent.incident
+    then:
+      attentionClass: critical
+      reason: an agent reported an incident
