@@ -343,7 +343,7 @@ stateDiagram-v2
 
 | Status | Meaning |
 |---|---|
-| `sending` | A critical event being sent. Its lease is `reserved_until`. It becomes `sent`, or is deleted when a channel fails. If the database refuses the reservation, the event is sent anyway and never has this status. |
+| `sending` | The service stores a critical event with this status while it sends the event. The lease is `reserved_until`. When the send succeeds, the status becomes `sent`. When a channel fails, the service deletes the reservation. If the database refuses the reservation, the service sends the event anyway, and the event never has this status. |
 | `sent` | Sent inline (critical), or in-app only (tenant). |
 | `queued` | Delivery jobs are in the queue. |
 | `merged` | A duplicate. `merged_into` names the first event. |

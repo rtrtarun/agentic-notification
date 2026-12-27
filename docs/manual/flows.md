@@ -59,7 +59,9 @@ sequenceDiagram
 5. The pipeline applies the rules, dedup and the attention steps ([LLD 4.1](lld.md#41-workspace-path)).
 6. The pipeline saves the event. The stream tells the open consoles to refresh.
 
-**Failure.** If a channel of a critical event fails, or the save fails, the service releases the dedup key. It answers `500`. GitHub sends the webhook again, and the service processes it as new. A critical event is reserved as `sending` before it is sent. If a channel fails, the reservation is deleted. If the database refuses the reservation, the service sends the event anyway and saves it after the send if it can. If the process stops during the send, the reservation expires after 2 minutes, and the next delivery sends the event.
+**Failure.** If a channel of a critical event fails, or the save fails, the service releases the dedup key. It answers `500`. GitHub sends the webhook again. The service processes it as a new event.
+
+The service reserves a critical event as `sending` before it sends the event. If a channel fails, the service deletes the reservation. If the database refuses the reservation, the service sends the event anyway. It then saves the event if it can. If the process stops during the send, the reservation expires after 2 minutes. The next delivery then sends the event.
 
 ## 2. Agent step and trace
 

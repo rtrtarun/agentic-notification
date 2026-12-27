@@ -113,7 +113,7 @@ components:
       description: The body is larger than `MAX_BODY_BYTES`.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Unavailable:
-      description: The service cannot do the request now. Retry after `Retry-After` seconds when the header is present. A critical event that another request is sending now gets this answer with `Retry-After` 5.
+      description: The service cannot do the request now. Retry after the `Retry-After` seconds, if the header is present. Another request sends the same critical event now. The service answers with this status and `Retry-After` 5.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
 
   schemas:
@@ -379,7 +379,7 @@ paths:
         '200': {description: The delivery id was seen before. Nothing is notified.}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {description: The signature is missing or not correct.}
-        '503': {description: 'GITHUB_WEBHOOK_SECRET is not set. Or, with Retry-After 5, a critical event with this delivery id is being sent now: send it again.'}
+        '503': {description: 'GITHUB_WEBHOOK_SECRET is not set. Or, with Retry-After 5, another request sends a critical event with this delivery id now. Send the same delivery again.'}
   /notify:
     post:
       tags: [Ingest]
@@ -679,7 +679,7 @@ paths:
     post:
       tags: [Agents]
       summary: Model Context Protocol over HTTP
-      description: One JSON-RPC message for each request. Tools are publish_event, get_recent_events, notify_user and explain_decision. publish_event gives a tool error when the same critical event is being sent now; call it again.
+      description: One JSON-RPC message for each request. Tools are publish_event, get_recent_events, notify_user and explain_decision. publish_event returns a tool error when another request sends the same critical event now. Call it again.
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
       responses:
         '200': {description: The JSON-RPC answer.}
