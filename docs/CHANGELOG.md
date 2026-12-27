@@ -11,6 +11,15 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - A webhook post has a `User-Agent` header, as before.
   - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks.
   - There is no new setting, route, database change or contract change.
+- Milestone 43b: the Go service reads events by id and by keyset page (finding F10, part 1; record: [milestones/milestone-43.md](milestones/milestone-43.md)).
+  - Events older than the newest 1,000 are now reachable in `GET /events` and `GET /api/events`, with `traceId` too.
+  - The same applies to the MCP tools `get_recent_events` and `explain_decision`, and to `GET /api/explain/{id}`.
+  - The service now accepts feedback about an old event.
+  - Behaviour change for large data: learning and tuning now count all feedback in the `LEARNING_LOOKBACK` window. Before, they ignored feedback about old events. An admin must still approve each change.
+  - Response shapes and status codes do not change. Old cursors stay valid.
+  - Database change: the index `events_tenant_created_id_idx`. Reads and writes of `events` wait during the migration that builds it. [The runbook](runbook.md#deploying) tells you how to build it before the upgrade.
+  - Go learning suggestions now skip a source and event type that a locked or critical rule covers. The service also refuses to apply such a suggestion. The Java service does not do this yet.
+  - The inbox, analytics, activity, traces, digests and integrations still read the newest 1,000 events. Phases 43c to 43e move them.
 - Claude Code setup: an audit of the agent instructions (`chore/claude-setup-audit`).
   - `agents.md` section 7 gives the merged phases. Section 9 no longer calls milestone 40 the current milestone.
   - `docs/milestones/README.md` gives the merged phases and the phases in progress.
