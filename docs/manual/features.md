@@ -299,7 +299,7 @@ The guide for app developers is [app-integration.md](../app-integration.md).
 | Feature | Detail |
 |---|---|
 | Health | `GET /health` and `GET /healthz` give `{status, version}`. No key. |
-| Metrics | `GET /metrics` (Go only): request counts, latency histograms, `callbacks_dead_total`. |
+| Metrics | `GET /metrics`: request counts, latency histograms, `callbacks_dead_total`. |
 | Logs | JSON on stdout. Stable keys. No secrets, tokens, bodies or addresses. |
 | Tracing | W3C `traceparent`. Spans go to an OTLP collector if `OTEL_EXPORTER_OTLP_ENDPOINT` is set. |
 | Retention | Each hour, the service deletes events older than `EVENT_RETENTION`. |

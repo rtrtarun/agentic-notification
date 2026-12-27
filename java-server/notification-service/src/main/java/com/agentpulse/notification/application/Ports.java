@@ -108,6 +108,35 @@ public final class Ports {
         void replace(List<Rule> rules);
     }
 
+    /**
+     * Counts what the service decided and delivered. It observes only: nothing reads a count to decide, an
+     * implementation never blocks and never throws, and every method does nothing by default.
+     */
+    public interface Recorder {
+        Recorder NONE = new Recorder() {};
+
+        /** One accepted {@code /notify} request. */
+        default void notificationAccepted() {}
+
+        /** One decision returned at ingest. */
+        default void decided(String attentionClass, String status) {}
+
+        /** One consultation of the attention budget: allowed, exceeded or unavailable. */
+        default void budgetChecked(String result) {}
+
+        /** One finished inline delivery of a critical event. */
+        default void inlineDelivered(boolean ok) {}
+
+        /** One stored digest and the events it covers. */
+        default void digestStored(int events) {}
+
+        /** One finished dispatcher attempt: sent, retry or dead. */
+        default void deliveryAttempted(String channel, String result) {}
+
+        /** One job dead-lettered by a channel's daily cap. */
+        default void deliveryCapped(String channel) {}
+    }
+
     /** Keeps the delivery queue. */
     public interface DeliveryStore {
         /** Adds a pending job; false, and nothing changes, when a job for the same event and channel exists. */
@@ -131,6 +160,12 @@ public final class Ports {
         List<Delivery.Job> list(int limit);
 
         Map<String, Integer> counts();
+
+        /**
+         * How many jobs are pending, sending or dead, for the queue gauge. It counts every tenant, deliberately:
+         * the metrics describe the whole deployment, and carry no tenant label.
+         */
+        Map<String, Integer> depth();
 
         /**
          * How many jobs of the channel were sent at or after {@code since}. It counts every tenant, deliberately:

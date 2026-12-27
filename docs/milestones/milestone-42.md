@@ -2,12 +2,12 @@
 
 Plan: [milestone-42-plan.md](milestone-42-plan.md). The owner approved it on 2026-12-05. The owner's answers to its questions are at the end of that file. There are three slices, 42a to 42c. Each slice has one PR against `master`. Work stops after each slice.
 
-**State (2026-12-27): 42a is built and awaiting review.** 42b and 42c are not started.
+**State (2026-12-27): 42a is merged. 42b is built and awaiting review.** 42c is not started.
 
 | Slice | Phase | Scope | Status |
 |---|---|---|---|
-| 42a | 42a | Go: decision, budget, digest, delivery and span-export counters, the queue gauge, the `/metrics` method check, `docs/metrics.md`, the dashboard and scrape files, contract file `30-metrics.json` | built, awaiting review |
-| 42b | 42b | Java: `/metrics` with the same names, `/healthz`, `Authorization: Bearer`, route labels | not started |
+| 42a | 42a | Go: decision, budget, digest, delivery and span-export counters, the queue gauge, the `/metrics` method check, `docs/metrics.md`, the dashboard and scrape files, contract file `30-metrics.json` | merged |
+| 42b | 42b | Java: `/metrics` with the same names, `/healthz`, `Authorization: Bearer`, route labels | built, awaiting review |
 | 42c | 42c | Java: `/api/analytics`, `/api/activity` and the read-only inbox projection (contract `31-analytics.json`) | not started |
 
 ## Phase 42a: Go metrics, names and dashboard
@@ -84,3 +84,50 @@ Coverage of the changed packages. Measured in this phase with `go test -count=1 
 - [ ] Import `deploy/grafana/attention-overview.json` into Grafana by hand. Check that every panel loads.
 - [ ] The 405 answer for other methods, and the new `_sum` text, are accepted.
 - [ ] The contract numbering note above is accepted: 30 for metrics. Later files shift by one number.
+
+## Phase 42b: Java `/metrics`, `/healthz` and Bearer key
+
+### What was built
+- `infrastructure/Metrics` counts with `LongAdder` and renders the Go text. The label sets are closed, and each series exists from start-up.
+- `application/Ports.Recorder` is the hook. `Pipeline`, `Dispatcher`, `Digests.Generator` and `NotifyApi` call it. Its methods do nothing by default.
+- `GET /metrics` (`interfaces/MetricsApi`): 200, 401, 405 with `Allow: GET`, and 503. It needs the API key or a session.
+- `DeliveryStore.depth()` on the memory store and on PostgreSQL, with Go's SQL. It counts every tenant.
+- The span counts come from `OtlpExporter.stats()` at each scrape.
+- `GET /healthz` gives the `/health` answer. It needs no key and has no trace.
+- `Authorization: Bearer <key>` works on each protected route. `X-API-Key` wins when a request has both.
+- `Routes` has Go's full route list, the `/v1/` collapse and the action link label. The log writes a `/v1/` path as its label.
+- `ContractTest` now applies `textContains` and `textAbsent`. File `30-metrics.json` runs on both services.
+
+### Decisions made while building
+- **Unknown paths are not counted.** The Go service does not count a path that it does not serve. Java does the same.
+- **The request is counted before the first byte of the answer leaves.** Thus a caller that has the answer also finds it counted.
+- **The queue read has a 2-second bound.** The bound includes the wait for a database connection. The query also has a timeout.
+- **A configured key is necessary for a header to count as a key.** Without `API_KEY`, a session can still sign the caller in, as in Go.
+
+### Database changes
+None. No migration. Java creates and alters no table.
+
+### Tests
+- `MetricsTest`: the shared render fixture, the closed label sets, the buckets, a failed and a slow queue read.
+- `MetricsRecorderTest`: each call site in the pipeline, the dispatcher and the digest generator.
+- `MetricsApiTest`: 401, 405, 503, the Bearer form, `/healthz`, route counts and a failed gauge.
+- `RoutesTest`: the cases of Go's route label tests.
+- `SacredInvariantTest`: a critical event is delivered and stored the same with and without metrics. No budget check occurs. A blocked scrape does not delay it.
+- `PostgresTenantIsolationTest`: `depth()` counts every tenant and no sent job.
+- `ContractTest`: `30-metrics.json`.
+
+### Verification
+- `mvn clean verify` without a database: 510 tests, 0 failures. All coverage checks pass.
+- `mvn clean verify` with PostgreSQL 16, with the schema from `go run ./cmd/migrate`: 549 tests, 0 failures. The 5 Redis tests are skipped.
+- `go test ./pkg/server -run TestContract` passes.
+- The strict documentation build passes.
+- Redis tests did not run. CI runs them.
+
+### Not done in this phase
+- Java analytics, activity and the inbox projection (42c).
+- A live Prometheus scrape of either service. No Prometheus server ran.
+
+### Review checklist
+- [ ] Compare the Java `/metrics` text with the Go text on a running stack.
+- [ ] Scrape both services with `deploy/prometheus/prometheus.yml`.
+- [ ] Accept that unknown paths are not counted.

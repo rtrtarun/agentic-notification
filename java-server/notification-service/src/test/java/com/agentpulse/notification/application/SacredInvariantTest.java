@@ -7,18 +7,29 @@ import com.agentpulse.notification.application.Fakes.CountingPreferences;
 import com.agentpulse.notification.application.Fakes.RecordingProvider;
 import com.agentpulse.notification.application.Fakes.RecordingRepository;
 import com.agentpulse.notification.application.Ports.Adjustment;
+import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.domain.Rule;
-import com.agentpulse.notification.infrastructure.MemoryStores;
 import com.agentpulse.notification.domain.Status;
+import com.agentpulse.notification.infrastructure.Config;
+import com.agentpulse.notification.infrastructure.MemoryStores;
+import com.agentpulse.notification.infrastructure.Metrics;
+import com.agentpulse.notification.interfaces.HttpApi;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -50,6 +61,76 @@ class SacredInvariantTest {
                 .withPreferences(preferences)
                 .withBudget(budget)
                 .withOutbox(outbox);
+    }
+
+    /** Milestone 42b: counters count, they never decide. */
+    @Test
+    void aCriticalEventIsDeliveredAndStoredTheSameWithAndWithoutMetrics() {
+        Event plain = armed().handle(Fakes.event("m1", "security_advisory"));
+        Notification plainSent = provider.sent.get(0);
+        order.clear();
+        repository.saved.clear();
+        provider.sent.clear();
+
+        Metrics metrics = new Metrics();
+        Event counted = armed().withRecorder(metrics).handle(Fakes.event("m1", "security_advisory"));
+
+        assertEquals(plainSent, provider.sent.get(0));
+        assertEquals(List.of("deliver", "save"), order);
+        assertEquals(plain.getAttentionClass(), counted.getAttentionClass());
+        assertEquals(plain.getDecisionState().getStatus(), counted.getDecisionState().getStatus());
+        assertEquals(plain.getDecisionState().getReason(), counted.getDecisionState().getReason());
+        assertEquals(plain.getDedupKey(), counted.getDedupKey());
+        assertEquals(plain.getThreadId(), counted.getThreadId());
+        assertEquals("", counted.getMergedInto());
+        assertEquals(0, budget.calls, "the budget is never consulted for a critical event");
+        String text = metrics.scrape().text();
+        for (String result : new String[] {"allowed", "exceeded", "unavailable"}) {
+            assertTrue(text.contains("attention_budget_checks_total{result=\"" + result + "\"} 0\n"), text);
+        }
+        assertTrue(text.contains("delivery_inline_total{result=\"sent\"} 1\n"), text);
+    }
+
+    @Test
+    void aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent() throws Exception {
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Metrics metrics = new Metrics().withQueueDepth(() -> {
+            reading.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return Map.of();
+        });
+        Config config = Config.load(Map.of("API_KEY", "k", "ALLOW_UNSIGNED_WEBHOOKS", "true"));
+        PolicyEngine engine = Fakes.engine();
+        HttpServer server = new HttpApi(config, armed().withRecorder(metrics), repository,
+                new Notify.Service(config.notifyLimits(), provider),
+                new RulesService(new MemoryStores.Rules(), engine, List.of()), new MemoryStores.Deliveries(),
+                Clock.systemUTC()).withMetrics(metrics).start(0);
+        try {
+            HttpClient client = HttpClient.newHttpClient();
+            String base = "http://localhost:" + server.getAddress().getPort();
+            var scrape = client.sendAsync(HttpRequest.newBuilder(URI.create(base + "/metrics")).header("X-API-Key", "k")
+                    .build(), HttpResponse.BodyHandlers.ofString());
+            assertTrue(reading.await(5, TimeUnit.SECONDS), "the scrape must be inside the queue read");
+
+            HttpRequest webhook = HttpRequest.newBuilder(URI.create(base + "/webhooks/github"))
+                    .header("X-GitHub-Event", "security_advisory").header("X-GitHub-Delivery", "slow-scrape-1")
+                    .timeout(Duration.ofSeconds(1))
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+            assertEquals(202, client.send(webhook, HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertFalse(scrape.isDone(), "the critical event was answered while the scrape still waited");
+            assertEquals(1, provider.sent.size());
+
+            release.countDown();
+            assertEquals(200, scrape.get(5, TimeUnit.SECONDS).statusCode());
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
     }
 
     /** Milestone 39a: an agent's word is data. Only a rule makes its step critical, and then nothing else touches it. */

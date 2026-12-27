@@ -132,6 +132,13 @@ public final class MemoryStores {
         }
 
         @Override
+        public synchronized Map<String, Integer> depth() {
+            Map<String, Integer> out = counts();
+            out.remove(Delivery.Status.SENT);
+            return out;
+        }
+
+        @Override
         public synchronized Map<String, Integer> counts() {
             Map<String, Integer> out = new HashMap<>();
             jobs.values().forEach(j -> out.merge(j.status(), 1, Integer::sum));

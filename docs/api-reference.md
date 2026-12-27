@@ -28,7 +28,7 @@ The request and response details of each route are in its milestone record and, 
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /health`, `GET /healthz` | none | Liveness and readiness (`/healthz` is the same answer, for app integrations that probe it) |
-| `GET /metrics` | key or session | Prometheus text format. It shows the decision, delivery and queue series. [metrics.md](metrics.md) lists them all. Other methods answer 405 with `Allow: GET`. Go only until milestone 42b |
+| `GET /metrics` | key or session | Prometheus text format. It shows the decision, delivery and queue series. [metrics.md](metrics.md) lists them all. Other methods answer 405 with `Allow: GET`. Go and Java |
 | `GET /docs`, `GET /openapi.json` | none | Interactive API reference and the OpenAPI description, when `API_DOCS_ENABLED=true` (Go only) |
 
 ## Sending events in

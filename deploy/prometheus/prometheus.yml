@@ -13,7 +13,7 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:8080"]
 
-  # The Java service serves /metrics from milestone 42b. Until then this target shows as down.
+  # The Java service serves the same metric names.
   - job_name: attention-java
     metrics_path: /metrics
     authorization:

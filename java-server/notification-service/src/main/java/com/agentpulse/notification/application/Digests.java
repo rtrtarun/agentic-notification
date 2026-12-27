@@ -2,6 +2,7 @@ package com.agentpulse.notification.application;
 
 import com.agentpulse.notification.application.Ports.Classification;
 import com.agentpulse.notification.application.Ports.Classifier;
+import com.agentpulse.notification.application.Ports.Recorder;
 import com.agentpulse.notification.domain.Attention;
 import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.domain.Status;
@@ -77,6 +78,13 @@ public final class Digests {
         private final Classifier classifier;
         private final Heuristic summarizer;
         private final Clock clock;
+        private Recorder recorder = Recorder.NONE;
+
+        /** Counts stored digests. It observes only. */
+        public Generator withRecorder(Recorder recorder) {
+            this.recorder = recorder;
+            return this;
+        }
 
         /** {@code classifier} picks highlights and may be null. */
         public Generator(Supplier<List<Event>> events, Store store, Classifier classifier, Heuristic summarizer, Clock clock) {
@@ -125,6 +133,7 @@ public final class Digests {
             Digest d = new Digest(newId(), from, to, held.size(), sum.title(), sum.text(), groups, highlights(held),
                     Heuristic.MODEL, "", "heuristic", actor, clock.instant());
             store.add(d);
+            recorder.digestStored(d.count());
             return d;
         }
 
