@@ -137,7 +137,8 @@ class InfrastructureTest {
     @Test
     void channelsParseAndOnlyKnownNamesAreAccepted() {
         assertEquals(List.of("slack", "teams"), Targets.parseChannels(List.of(" Slack ", "", "TEAMS")));
-        assertThrows(IllegalArgumentException.class, () -> Targets.parseChannels(List.of("sms")));
+        assertEquals(List.of("sms"), Targets.parseChannels(List.of("SMS")), "sms is a channel since milestone 41a");
+        assertThrows(IllegalArgumentException.class, () -> Targets.parseChannels(List.of("pager")));
         Targets t = new Targets(List.of("a@x.com"), List.of("https://hooks.slack.com/x"), null);
         assertEquals(List.of("a@x.com"), t.forChannel("email"));
         assertTrue(t.forChannel("pager").isEmpty());

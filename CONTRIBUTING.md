@@ -64,4 +64,8 @@ Please report a vulnerability through a private security advisory on the reposit
 
 ## Licence of contributions
 
-The project does not have a licence yet (see the [README](README.md#license)). Until one is added, hold off on outside contributions, or ask in an issue first.
+The project uses the [MIT License](LICENSE). When you send a contribution, you agree that it is released under that licence.
+
+## Code of conduct
+
+All people who take part in the project must obey the [code of conduct](CODE_OF_CONDUCT.md). To report a problem, follow the steps in its "Enforcement" section.
