@@ -3,8 +3,27 @@
 Event model and persistence.
 
 - `Repository` — `Save` (idempotent on `ID`, and it replaces only a stale reservation), `Exists`, `List` (newest `DefaultListLimit` rows, oldest first, ordered by `created_at` then `id` in both the PostgreSQL and the in-memory repository, so the order is fixed and matches the Java service).
+- `Get`, `GetMany`, `Page` — lookups and keyset pages of console events (milestone 43b). See below.
 - `Purger` — `DeleteOlderThan`, used by the retention loop (`EVENT_RETENTION`).
 - `InMemoryRepository` for tests and local runs; `PostgresRepository` for production (parameterised SQL only).
+
+## Lookups and pages (milestone 43b)
+
+These methods read events of any age. They read the default workspace only. They have no tenant exception.
+
+| Method | Result |
+|---|---|
+| `Get(ctx, id)` | One event. It returns `ErrNotFound` for an unknown id or an event of another tenant. |
+| `GetMany(ctx, ids)` | Each found event one time, in no fixed order. PostgreSQL reads at most 1000 ids in one statement. |
+| `Page(ctx, PageQuery)` | The events newest first, and a flag that shows if older events remain. |
+
+- `Page` orders by `created_at`, then by the bytes of the id (`COLLATE "C"`). The memory store gives the same order.
+- `Before` is a `pagination.Cursor`. `TraceID` keeps one agent run. `Limit` is at most `DefaultListLimit`. A `Limit` below 1 gives an empty page.
+- The index `events_tenant_created_id_idx` serves the order and the cursor.
+- PostgreSQL refuses U+0000 and invalid UTF-8. For such an id or trace id, the methods find nothing.
+- `queryContract` (`query_contract_test.go`) holds the rules and runs on both stores.
+
+`List` stays for the readers that milestone 43 moves later. Its order of equal times follows the database collation.
 
 **U+0000 (`strip_nul.go`).** PostgreSQL cannot store U+0000 in `TEXT` or `JSONB`. The service removes it before it stores text.
 
