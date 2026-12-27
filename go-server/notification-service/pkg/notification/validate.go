@@ -6,6 +6,8 @@ import (
 	"net/mail"
 	"net/url"
 	"strings"
+
+	"github.com/agentpulse/notification-service/pkg/event"
 )
 
 // Limits bound what an API caller may ask the service to contact. Caller-supplied
@@ -102,8 +104,14 @@ func NewValidatingService(next NotificationService, limits Limits) *ValidatingSe
 	return &ValidatingService{next: next, limits: limits}
 }
 
-// Send validates req and forwards it.
+// Send removes U+0000 from the text of req (as every ingest path does), validates it and forwards it.
+// Recipients and webhook URLs are not rewritten.
 func (s *ValidatingService) Send(ctx context.Context, req NotificationRequest) error {
+	req.Title = event.StripNULString(req.Title)
+	req.Message = event.StripNULString(req.Message)
+	req.Agent.Name = event.StripNULString(req.Agent.Name)
+	req.Agent.Owner = event.StripNULString(req.Agent.Owner)
+	req.Agent.Group = event.StripNULString(req.Agent.Group)
 	if err := s.limits.Validate(req); err != nil {
 		return err
 	}

@@ -66,6 +66,7 @@ type Result struct {
 // says whether this caller may create or remove overrides; when false the signal
 // is still stored, so the learning layer sees it.
 func (s *Service) Record(ctx context.Context, actor string, in Input, allowOverride bool) (Result, error) {
+	in.Reason = event.StripNULString(in.Reason) // cannot be stored; the event id is only looked up
 	if err := validateInput(in); err != nil {
 		return Result{}, err
 	}

@@ -1,6 +1,7 @@
 package com.agentpulse.notification.application;
 
 import com.agentpulse.notification.domain.Event;
+import com.agentpulse.notification.domain.StoredText;
 
 import java.security.SecureRandom;
 import java.util.HexFormat;
@@ -68,7 +69,12 @@ public final class AgentEvents {
      * Validates an input and returns the event to hand to the pipeline. The checks run in Go's order, so an input
      * with one mistake gets the same message from both services.
      */
-    public static Event normalize(Input in) {
+    public static Event normalize(Input received) {
+        // U+0000 is removed before anything is checked. The ids are not: they are refused below.
+        Input in = new Input(received.id(), StoredText.clean(received.source()), StoredText.clean(received.eventType()),
+                StoredText.clean(received.repository()), received.traceId(), received.parentEventId(),
+                StoredText.clean(received.agentName()), StoredText.clean(received.severity()),
+                StoredText.clean(received.metadata()), StoredText.clean(received.payload()));
         String source = goTrimSpace(in.source()).toLowerCase(Locale.ROOT);
         if (source.isEmpty()) {
             source = DEFAULT_SOURCE;

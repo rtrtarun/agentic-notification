@@ -1,6 +1,10 @@
 package com.agentpulse.notification.infrastructure;
 
 import com.agentpulse.notification.application.Delivery;
+import com.agentpulse.notification.application.Pipeline;
+import com.agentpulse.notification.application.PolicyEngine;
+import com.agentpulse.notification.application.Ports;
+import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.domain.Rule;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterAll;
@@ -46,6 +50,7 @@ class PostgresStoresTest {
         if (source != null) {
             try (Connection c = source.getConnection(); Statement s = c.createStatement()) {
                 s.execute("DELETE FROM delivery_jobs WHERE event_id LIKE 'java-test-%'");
+                s.execute("DELETE FROM events WHERE id LIKE 'java-test-nul-%'");
             }
             source.close();
         }
@@ -122,6 +127,31 @@ class PostgresStoresTest {
         } finally {
             store.replace(before);
         }
+    }
+
+    // ---- events --------------------------------------------------------------------------------------------------
+
+    /** PostgreSQL refuses U+0000 and Jackson keeps unpaired surrogates: both are cleaned before the save. */
+    @Test
+    void aCriticalEventWithNulCharactersAndUnpairedSurrogatesIsStored() {
+        PostgresEventRepository events = new PostgresEventRepository(source);
+        Rule critical = new Rule("r", "advisory", "", new Rule.Condition("github", "security_advisory", ""),
+                new Rule.Outcome("critical", "security vulnerability detected", false), false, true);
+        List<String> sent = new java.util.ArrayList<>();
+        Pipeline pipeline = new Pipeline(new PolicyEngine(List.of(critical)), new Ports.NotificationProvider() {
+            @Override public void send(Ports.Notification n) { sent.add(n.title()); }
+            @Override public String name() { return "test"; }
+        }, events);
+        String id = "java-test-nul-" + run;
+
+        pipeline.handle(new Event(id, "github", "security_advisory", "acme/\0api",
+                new java.util.LinkedHashMap<>(Map.of("ti\0tle", "Database\0 down", "half\uD800", "\uDC00x"))));
+
+        assertEquals(1, sent.size());
+        Event stored = events.listRecent(500).stream().filter(e -> e.getId().equals(id)).findFirst().orElseThrow();
+        assertEquals("acme/api", stored.getRepository());
+        assertEquals("sent", stored.getDecisionState().getStatus());
+        assertEquals(Map.of("title", "Database down", "half\uFFFD", "\uFFFDx"), stored.getPayload());
     }
 
     // ---- delivery queue ------------------------------------------------------------------------------------------

@@ -37,6 +37,11 @@ public final class Event {
 
     /** A copy that can change without affecting the original. The payload is shared and never edited. */
     public Event copy() {
+        return withText(source, eventType, repository, agentName, payload);
+    }
+
+    /** A copy with the given text in place of this event's; everything else, identifiers included, is kept. */
+    Event withText(String source, String eventType, String repository, String agentName, Map<String, Object> payload) {
         Event c = new Event(id, source, eventType, repository, payload);
         c.attentionClass = attentionClass;
         c.decisionState = decisionState == null ? null : decisionState.copy();
@@ -45,7 +50,7 @@ public final class Event {
         c.mergedInto = mergedInto;
         c.traceId = traceId;
         c.parentEventId = parentEventId;
-        c.agentName = agentName;
+        c.setAgentName(agentName);
         c.createdAt = createdAt;
         c.routeChannels = routeChannels;
         return c;

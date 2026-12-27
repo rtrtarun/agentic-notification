@@ -12,6 +12,8 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+
+	"github.com/agentpulse/notification-service/pkg/event"
 )
 
 // DefaultSessionTTL is how long a browser stays signed in.
@@ -173,7 +175,7 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email, na
 				s.audit(ctx, email, "login.denied", "", ip, "domain not allowed")
 				return "", Session{}, User{}, ErrNotAllowed
 			}
-			u = User{ID: newID(), Email: email, Name: strings.TrimSpace(name), Role: RoleMember, CreatedAt: s.now()}
+			u = User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, CreatedAt: s.now()}
 			if err = s.store.CreateUser(ctx, u); err != nil {
 				return "", Session{}, User{}, err
 			}
@@ -274,7 +276,7 @@ func (s *Service) createUser(ctx context.Context, actor, email, name, role, pass
 	if role != RoleAdmin && role != RoleMember {
 		return User{}, fmt.Errorf("%w: role must be admin or member", ErrInvalidInput)
 	}
-	u := User{ID: newID(), Email: email, Name: strings.TrimSpace(name), Role: role, Status: StatusActive, CreatedAt: s.now()}
+	u := User{ID: newID(), Email: email, Name: cleanName(name), Role: role, Status: StatusActive, CreatedAt: s.now()}
 	if password != "" {
 		if err := CheckPassword(password); err != nil {
 			return User{}, err
@@ -318,7 +320,7 @@ func (s *Service) SignUp(ctx context.Context, email, name, password, ip string) 
 	if err != nil {
 		return err
 	}
-	u := User{ID: newID(), Email: email, Name: strings.TrimSpace(name), Role: RoleMember, PasswordHash: hash, Status: StatusPending, CreatedAt: s.now()}
+	u := User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, PasswordHash: hash, Status: StatusPending, CreatedAt: s.now()}
 	if err := s.store.CreateUser(ctx, u); err != nil {
 		if errors.Is(err, ErrEmailTaken) {
 			s.audit(ctx, email, "signup.duplicate", "", ip, "")
@@ -328,6 +330,11 @@ func (s *Service) SignUp(ctx context.Context, email, name, password, ip string) 
 	}
 	s.audit(ctx, email, "signup.requested", u.ID, ip, "pending approval")
 	return nil
+}
+
+// cleanName tidies a person's display name. U+0000 is removed because it cannot be stored.
+func cleanName(name string) string {
+	return strings.TrimSpace(event.StripNULString(name))
 }
 
 // UserPatch is a partial update; nil fields are left alone.
@@ -350,7 +357,7 @@ func (s *Service) UpdateUser(ctx context.Context, actor, id string, p UserPatch)
 	wasActiveAdmin := u.Role == RoleAdmin && u.Active()
 	endSessions := false
 	if p.Name != nil {
-		u.Name = strings.TrimSpace(*p.Name)
+		u.Name = cleanName(*p.Name)
 	}
 	if p.Role != nil {
 		if *p.Role != RoleAdmin && *p.Role != RoleMember {

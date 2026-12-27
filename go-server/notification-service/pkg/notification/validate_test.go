@@ -123,3 +123,26 @@ func TestValidateRejectsCallerSuppliedSMSRecipients(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInvalidRequest", err)
 	}
 }
+
+type lastRequestService struct{ got NotificationRequest }
+
+func (l *lastRequestService) Send(_ context.Context, req NotificationRequest) error {
+	l.got = req
+	return nil
+}
+
+func TestValidatingServiceStripsNULCharacters(t *testing.T) {
+	inner := &lastRequestService{}
+	svc := NewValidatingService(inner, Limits{})
+	req := NotificationRequest{Agent: AgentInfo{Name: "b\x00ot", Owner: "o\x00", Group: "g\x00"}, Title: "h\x00i", Message: "m\x00"}
+	if err := svc.Send(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := inner.got; got.Agent != (AgentInfo{Name: "bot", Owner: "o", Group: "g"}) || got.Title != "hi" || got.Message != "m" {
+		t.Fatalf("forwarded %#v", got)
+	}
+	req.Title = "\x00"
+	if err := svc.Send(context.Background(), req); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("a title of only U+0000 is empty: %v", err)
+	}
+}

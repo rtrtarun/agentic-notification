@@ -117,6 +117,27 @@ class SacredInvariantTest {
         }
     }
 
+    /** PostgreSQL refuses U+0000, so it is removed before the rules, delivery and storage see the event. */
+    @Test
+    void aCriticalEventWithNulCharactersIsDeliveredAndStored() {
+        Rule byRule = new Rule("r", "database down", "", new Rule.Condition("agent", "", "",
+                List.of(new com.agentpulse.notification.domain.Predicate("title", "eq", "Database down"))),
+                new Rule.Outcome("critical", "the database is down", false), false, false);
+        Pipeline pipeline = new Pipeline(new PolicyEngine(List.of(byRule)), provider, repository)
+                .withDeduper(new MemoryDeduper(Duration.ofMinutes(10), Clock.systemUTC()))
+                .withClassifier(classifier).withPreferences(preferences).withBudget(budget).withOutbox(outbox);
+
+        Event result = pipeline.handle(new Event("nul-1", "ag\0ent", "agent.al\0arm", "acme/\0api",
+                new java.util.LinkedHashMap<>(java.util.Map.of("ti\0tle", "Database\0 down"))));
+
+        assertEquals("critical", result.getAttentionClass());
+        assertEquals(Status.SENT, result.getDecisionState().getStatus());
+        assertEquals(List.of("deliver", "save"), order, "delivered inline, before it is stored");
+        assertEquals("[CRITICAL] agent/agent.alarm", provider.sent.get(0).title());
+        assertTrue(provider.sent.get(0).message().contains("Repository: acme/api"));
+        assertEquals(java.util.Map.of("title", "Database down"), repository.saved.get(0).getPayload());
+    }
+
     @Test
     void criticalEventsNeverReachTheClassifier() {
         Event result = armed().handle(Fakes.event("c1", "security_advisory"));

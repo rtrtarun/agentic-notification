@@ -2,6 +2,7 @@ package com.agentpulse.notification.application;
 
 import com.agentpulse.notification.domain.Attention;
 import com.agentpulse.notification.domain.Event;
+import com.agentpulse.notification.domain.StoredText;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -97,8 +98,16 @@ public final class Overrides {
 
         /** Validates and saves an override. The same scope replaces the old one. */
         public synchronized Override upsert(Override in) {
-            Override o = new Override("", in.source().strip(), in.eventType().strip(), in.repository().strip(), in.mode(),
-                    in.createdBy(), in.note().strip(), null);
+            // An empty field matches everything, so removing U+0000 must not be what empties one.
+            refuseEmptied("source", in.source());
+            refuseEmptied("eventType", in.eventType());
+            refuseEmptied("repository", in.repository());
+            // U+0000 cannot be stored, and events never carry it, so it is removed before anything is checked.
+            // The scope fields are trimmed as Go trims: strip() also drops some control characters, which would widen it.
+            Override o = new Override("", AgentEvents.goTrimSpace(StoredText.clean(in.source())),
+                    AgentEvents.goTrimSpace(StoredText.clean(in.eventType())),
+                    AgentEvents.goTrimSpace(StoredText.clean(in.repository())), in.mode(), in.createdBy(),
+                    StoredText.clean(in.note()).strip(), null);
             validate(o);
             Override saved = store.save(o.withIdAndTime(newId(), clock.instant()));
             boolean replaced = false;
@@ -112,6 +121,13 @@ public final class Overrides {
                 list.add(saved);
             }
             return saved;
+        }
+
+        /** The name is safe to show; the value is never repeated. */
+        private static void refuseEmptied(String name, String value) {
+            if (StoredText.emptiedByClean(value, v -> AgentEvents.goTrimSpace(v).isEmpty())) {
+                throw new InvalidException(name + " must contain text other than U+0000");
+            }
         }
 
         /** Removes an override. */

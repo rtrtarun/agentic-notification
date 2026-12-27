@@ -97,7 +97,7 @@ func tidy(list []string, lower bool, what string) ([]string, error) {
 	out := []string{}
 	seen := map[string]bool{}
 	for _, raw := range list {
-		v := strings.TrimSpace(raw)
+		v := strings.TrimSpace(event.StripNULString(raw))
 		if v == "" {
 			continue
 		}

@@ -2,6 +2,7 @@ package com.agentpulse.notification.application;
 
 import com.agentpulse.notification.domain.Attention;
 import com.agentpulse.notification.domain.Event;
+import com.agentpulse.notification.domain.StoredText;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -94,7 +95,9 @@ public final class Feedback {
          * Stores a signal. {@code actor} names the person (or the API key). {@code allowOverride} says whether this
          * caller may create or remove overrides; when false the signal is still stored for the learning layer.
          */
-        public Result record(String actor, Input in, boolean allowOverride) {
+        public Result record(String actor, Input received, boolean allowOverride) {
+            // PostgreSQL cannot store U+0000. The event id is only looked up.
+            Input in = new Input(received.eventId(), received.action(), received.scope(), StoredText.clean(received.reason()));
             validate(in);
             Event evt = lookup.apply(in.eventId()).orElseThrow(EventNotFoundException::new);
             String scope = in.scope();

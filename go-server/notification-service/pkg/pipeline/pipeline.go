@@ -232,6 +232,9 @@ func (p *Pipeline) WithDeduper(d dedup.Deduper) *Pipeline {
 // Handle runs one event through policy, dedup, delivery and persistence. It
 // returns ErrDuplicateDelivery when the event ID was already processed.
 func (p *Pipeline) Handle(ctx context.Context, evt event.Event) (event.Event, error) {
+	// First, so rules, dedup, delivery and storage all see the same text (PostgreSQL refuses U+0000).
+	// Event ids never derive from stripped text, so redelivery is recognised as before.
+	evt = event.StripNUL(evt)
 	ctx, span := p.tracer.Start(ctx, "pipeline.Handle")
 	// Source and rule name are free text an app chooses: they stay off the spans of tenant events.
 	tenantEvent := !evt.IsDefaultTenant()

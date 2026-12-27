@@ -66,6 +66,14 @@ func Normalize(in Input) (event.Event, error) {
 	fail := func(format string, args ...any) (event.Event, error) {
 		return event.Event{}, fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 	}
+	// U+0000 is removed before anything is checked. The ids are not: they are refused below.
+	in.Source = event.StripNULString(in.Source)
+	in.EventType = event.StripNULString(in.EventType)
+	in.Repository = event.StripNULString(in.Repository)
+	in.AgentName = event.StripNULString(in.AgentName)
+	in.Severity = event.StripNULString(in.Severity)
+	in.Metadata = event.StripNULMap(in.Metadata)
+	in.Payload = event.StripNULMap(in.Payload)
 	in.Source = strings.ToLower(strings.TrimSpace(in.Source))
 	if in.Source == "" {
 		in.Source = DefaultSource

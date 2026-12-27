@@ -1,5 +1,7 @@
 package com.agentpulse.notification.application;
 
+import com.agentpulse.notification.domain.StoredText;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -318,7 +320,7 @@ public final class Accounts {
             if (!PasswordHasher.acceptable(password)) {
                 throw weakPassword();
             }
-            User user = new User(newId(), normalized, name == null ? "" : name.trim(), ROLE_MEMBER,
+            User user = new User(newId(), normalized, cleanName(name), ROLE_MEMBER,
                     PasswordHasher.hash(password), false, STATUS_PENDING, clock.instant());
             try {
                 store.createUser(user);
@@ -370,7 +372,7 @@ public final class Accounts {
             String hash = user.passwordHash();
             String status = user.status();
             if (patch.name() != null) {
-                name = patch.name().trim();
+                name = cleanName(patch.name());
             }
             if (patch.role() != null) {
                 if (!ROLE_ADMIN.equals(patch.role()) && !ROLE_MEMBER.equals(patch.role())) {
@@ -432,7 +434,7 @@ public final class Accounts {
                 }
                 hash = PasswordHasher.hash(password);
             }
-            User user = new User(newId(), normalized, name == null ? "" : name.trim(), role, hash, false, STATUS_ACTIVE, clock.instant());
+            User user = new User(newId(), normalized, cleanName(name), role, hash, false, STATUS_ACTIVE, clock.instant());
             store.createUser(user);
             audit(actor, "user.created", user.id(), "", "role " + role);
             return user;
@@ -483,6 +485,11 @@ public final class Accounts {
                 out.append(text);
             }
         }
+    }
+
+    /** A person's display name, tidied. U+0000 is removed because PostgreSQL cannot store it. */
+    private static String cleanName(String name) {
+        return name == null ? "" : StoredText.clean(name).trim();
     }
 
     /** Lowercases and trims an address for storage and lookup. */

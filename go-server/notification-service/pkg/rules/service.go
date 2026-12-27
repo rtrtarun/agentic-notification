@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -270,11 +271,51 @@ func indexOf(list []policy.Rule, id string) int {
 	return -1
 }
 
+// emptiedByStrip names the first condition that has text now and would have none without U+0000,
+// or returns "". The name is safe to show; the value is never repeated.
+func emptiedByStrip(c policy.RuleCondition) string {
+	for _, f := range []struct{ name, value string }{
+		{"when.source", c.Source}, {"when.eventType", c.EventType}, {"when.repository", c.Repository},
+	} {
+		if strings.TrimSpace(f.value) != "" && strings.TrimSpace(event.StripNULString(f.value)) == "" {
+			return f.name
+		}
+	}
+	return ""
+}
+
+// stripRule returns the rule without U+0000 in any of its text, leaving the caller's slices alone.
+// The id is not text a rule carries: it is assigned by the service.
+func stripRule(r policy.Rule) policy.Rule {
+	r.Name = event.StripNULString(r.Name)
+	r.Description = event.StripNULString(r.Description)
+	r.When.Source = event.StripNULString(r.When.Source)
+	r.When.EventType = event.StripNULString(r.When.EventType)
+	r.When.Repository = event.StripNULString(r.When.Repository)
+	r.When.PayloadMatch = slices.Clone(r.When.PayloadMatch)
+	for i := range r.When.PayloadMatch {
+		p := &r.When.PayloadMatch[i]
+		p.Field, p.Op = event.StripNULString(p.Field), event.StripNULString(p.Op)
+		if v, ok := p.Value.(string); ok {
+			p.Value = event.StripNULString(v)
+		}
+	}
+	r.Then.AttentionClass = event.StripNULString(r.Then.AttentionClass)
+	r.Then.Reason = event.StripNULString(r.Then.Reason)
+	r.Then.Channels = event.StripNULStrings(r.Then.Channels)
+	return r
+}
+
 // normalise validates a rule from the API. ownID is the ID being edited, so a
 // rule may keep its own name.
 func normalise(in policy.Rule, existing []policy.Rule, ownID string) (policy.Rule, error) {
 	r := in
 	r.Locked = false // only seeds and the rules file can lock a rule
+	// An empty condition matches everything, so the strip must not be what empties one.
+	if field := emptiedByStrip(r.When); field != "" {
+		return r, fmt.Errorf("%w: %s must contain text other than U+0000", ErrInvalid, field)
+	}
+	r = stripRule(r) // U+0000 cannot be stored
 	r.Name = strings.TrimSpace(r.Name)
 	r.Description = strings.TrimSpace(r.Description)
 	r.Then.Reason = strings.TrimSpace(r.Then.Reason)
@@ -372,6 +413,9 @@ func (s *Service) Test(ctx context.Context, in Sample) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// The sample is cleaned as a real event is, so the dry run shows what would happen.
+	in.Source, in.EventType = event.StripNULString(in.Source), event.StripNULString(in.EventType)
+	in.Repository, in.Payload = event.StripNULString(in.Repository), event.StripNULMap(in.Payload)
 	return Evaluate(list, in), nil
 }
 

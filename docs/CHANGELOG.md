@@ -3,6 +3,19 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
+  - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.
+  - The rule covers GitHub webhooks, `POST /api/events`, `POST /notify` and the MCP tools `publish_event` and `notify_user`.
+  - In Go, it also covers `POST /v1/notify`. The service checks the webhook signature on the original bytes first.
+  - Both services also remove it from feedback reasons, override notes, rules and account names.
+  - The Go service also removes it from console preferences. The Java service has no preferences.
+  - The service does not change identifiers. It refuses an identifier with U+0000, or it finds no object.
+  - The service refuses a rule condition or an override field that has only U+0000. Thus removal cannot make either wider.
+  - An unpaired surrogate escape, such as `\ud800`, becomes U+FFFD. PostgreSQL cannot store that escape either.
+  - New contract steps are in `docs/contract/`, in files `03`, `08`, `10`, `12` and `13`.
+  - A contract step can now have `goOnly: true`. Java reports it as skipped. Only the preferences step has it.
+  - A new test sends two critical events that differ only by U+0000. Dedup, muting, a full budget and the asynchronous worker are on. Both events go out inline.
+  - Known gap: Java refuses JSON nested deeper than 1,000 levels. Go accepts 10,000. This gap is older than this fix. `docs/java-service.md` records it.
 - Fix (critical invariant): the service now sends a critical alert when the caller disconnects during the send.
   - Cause: the send used the context of the HTTP request. A disconnect or `REQUEST_TIMEOUT` stopped SMTP. It also stopped the SMTP fallback behind Novu. GitHub stops after 10 seconds and does not redeliver automatically.
   - Change: the send keeps the values of the request, but not its cancellation. It has its own 60-second deadline (`criticalDeliveryTimeout`). This applies to console events and tenant events.
