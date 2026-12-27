@@ -1,6 +1,5 @@
 {
-  "name": "GET /metrics counts decisions, critical inline sends and requests, shows the queue and span gauges, needs the key and answers only GET",
-  "goOnly": true,
+  "name": "GET /metrics counts decisions, critical inline sends and requests, shows the queue and span gauges, takes the key in either header and answers only GET",
   "steps": [
     {
       "name": "/metrics needs the key",
@@ -168,6 +167,147 @@
         "textAbsent": [
           "tenant",
           "acme"
+        ]
+      }
+    },
+    {
+      "name": "a Bearer token works as the key",
+      "request": {
+        "method": "GET",
+        "path": "/metrics",
+        "headers": {
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "textContains": [
+          "http_requests_total{route=\"/healthz\",code=\"2xx\"} 1"
+        ]
+      }
+    },
+    {
+      "name": "a wrong Bearer token is refused",
+      "request": {
+        "method": "GET",
+        "path": "/metrics",
+        "headers": {
+          "Authorization": "Bearer wrong-key"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "another scheme is not a key",
+      "request": {
+        "method": "GET",
+        "path": "/events",
+        "headers": {
+          "Authorization": "Basic contract-key"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "an empty Bearer token is not a key",
+      "request": {
+        "method": "GET",
+        "path": "/events",
+        "headers": {
+          "Authorization": "Bearer "
+        }
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "X-API-Key wins over a wrong Bearer token",
+      "request": {
+        "method": "GET",
+        "path": "/events",
+        "headers": {
+          "X-API-Key": "contract-key",
+          "Authorization": "Bearer wrong-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "present": [
+          "events"
+        ]
+      }
+    },
+    {
+      "name": "a wrong X-API-Key is not rescued by a right Bearer token",
+      "request": {
+        "method": "GET",
+        "path": "/events",
+        "headers": {
+          "X-API-Key": "wrong-key",
+          "Authorization": "Bearer contract-key"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "a Bearer token works on a protected route",
+      "request": {
+        "method": "POST",
+        "path": "/notify",
+        "headers": {
+          "Authorization": "bearer contract-key",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "agent": {
+            "name": "bot"
+          },
+          "title": "hi"
+        }
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "status": "accepted"
+        }
+      }
+    },
+    {
+      "name": "the accepted notification and the refusals are counted",
+      "request": {
+        "method": "GET",
+        "path": "/metrics",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "textContains": [
+          "notifications_accepted_total 1",
+          "http_requests_total{route=\"/notify\",code=\"2xx\"} 1",
+          "http_requests_total{route=\"/events\",code=\"2xx\"} 1",
+          "http_requests_total{route=\"/events\",code=\"4xx\"} 3",
+          "http_requests_total{route=\"/metrics\",code=\"4xx\"} 3"
         ]
       }
     }

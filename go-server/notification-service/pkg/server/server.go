@@ -311,6 +311,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		s.eventPipeline.WithBudget(attentionBudget)
 	}
 	s.initTenantNotify(eventRepo, cfg)
+	if err := s.initStream(ctx); err != nil {
+		s.releaseOnStartupFailure()
+		return nil, fmt.Errorf("init live updates: %w", err)
+	}
 	if queue, ok := eventRepo.(event.WorkQueue); ok {
 		s.attentionWorker = attention.NewWorker(queue, s.eventPipeline, logger).WithInterval(cfg.AttentionWorkerInterval)
 		if cfg.AttentionAsync {
@@ -476,6 +480,28 @@ func (s *Server) connectRedis(ctx context.Context) (*redis.Client, error) {
 	}
 	s.redisClient = client
 	return client, nil
+}
+
+// initStream shares live update cues between replicas through Redis when REDIS_URL is set.
+// Without it, cues stay in this process. The bus has its own client: a publish is bounded by
+// its context and is never retried, and a slow one cannot use up the dedup and budget pool.
+func (s *Server) initStream(ctx context.Context) error {
+	if s.cfg.RedisURL == "" {
+		return nil
+	}
+	if _, err := s.connectRedis(ctx); err != nil {
+		return err
+	}
+	opts, err := redis.ParseURL(s.cfg.RedisURL)
+	if err != nil {
+		return fmt.Errorf("parse REDIS_URL: %w", err)
+	}
+	opts.ContextTimeoutEnabled = true
+	opts.MaxRetries = -1
+	client := redis.NewClient(opts)
+	s.closers = append(s.closers, client.Close)
+	s.broker.WithBus(stream.NewRedisBus(client, stream.ChannelDefault), s.logger)
+	return nil
 }
 
 // initBudget builds the attention budget: shared through Redis when REDIS_URL is set,

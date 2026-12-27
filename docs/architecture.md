@@ -742,9 +742,9 @@ Newest first. `limit` is 1 to 500 (default 100). The raw `payload` is deliberate
 
 ### 11.6 Metrics
 
-The Go service serves `GET /metrics` in the Prometheus text format. The route needs the API key or a session. Milestone 42a adds decision, budget, digest and delivery counters, the span exporter's counts and one queue gauge. The request metrics (`http_requests_total{route,code}`, `http_request_duration_seconds`, `notifications_accepted_total`) were already there. [metrics.md](metrics.md) is the reference for every name, label and reporter.
+Both services serve `GET /metrics` in the Prometheus text format. The route needs the API key or a session. Milestone 42a adds decision, budget, digest and delivery counters, the span exporter's counts and one queue gauge. The request metrics (`http_requests_total{route,code}`, `http_request_duration_seconds`, `notifications_accepted_total`) were already there. [metrics.md](metrics.md) is the reference for every name, label and reporter.
 
-Label values come from closed sets, so scanners cannot create unbounded cardinality. No metric carries a tenant, person, event or address. The counters only observe. Nothing reads them to decide. The Java service does not serve `/metrics` yet (milestone 42b).
+Label values come from closed sets, so scanners cannot create unbounded cardinality. No metric carries a tenant, person, event or address. The counters only observe. Nothing reads them to decide. The Java service serves the same names (milestone 42b).
 
 ### 11.7 Configuration
 
@@ -811,7 +811,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
 | Event window | Digests and traces read the newest 1000 events. In Java, learning also does |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
-| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). To follow: metrics, inbox, retention, single sign-on and a language model (milestones 42 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
+| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). Metrics are served too (42b). To follow: analytics, inbox, retention, single sign-on and a language model (milestones 42 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
 | NATS | In the intended stack only; not in Compose and not used |
 | At-least-once critical delivery | If an alert is delivered but saving fails, the redelivery notifies again. Deliberate: a duplicate beats a lost critical alert |
 
@@ -828,7 +828,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | **Queue and scale** | Move the worker and delivery from polling to NATS (or another queue) if polling stops being enough; share the circuit breaker across replicas |
 | **Observability** | Done in milestone 39c (OTLP/HTTP exporter, both services) |
 | **Product** | Event replay, an agent registry, multi-tenancy and billing for the hosted offering |
-| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Delivery and the channels API followed in milestone 41. Next: metrics, inbox and retention (milestones 42 and 43), extending the contract each time |
+| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Delivery and the channels API followed in milestone 41. Java metrics followed in milestone 42b. Next: analytics, inbox and retention (milestones 42 and 43), extending the contract each time |
 | **Housekeeping** | Raise packages below 80 percent coverage. Milestone 46d made one `k8s/` directory from the two Kubernetes directories |
 
 ---
@@ -1103,7 +1103,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | Authentication | `X-API-Key`, constant-time compare, fails closed when unset |
 | Webhook integrity | HMAC-SHA256 over the raw body, constant time, fails closed |
 | Replay | Delivery ID is part of the event ID; redeliveries are no-ops |
-| SSRF | https only, host allow-list, private/loopback/link-local blocked at dial time, redirects not followed |
+| SSRF | https only, host allow-list, private/loopback/link-local blocked for the address that is dialled (Go: at dial time; Java: the checked address is pinned), redirects not followed |
 | Injection | Parameterised SQL only; mail headers flattened; recipients parsed |
 | Browser | CORS closed unless origins are listed |
 | Resource abuse | Body limit on every route, server and per-request timeouts, pool limits |

@@ -151,6 +151,20 @@ class PostgresTenantIsolationTest {
         assertEquals(1, count("SELECT COUNT(*) FROM overrides WHERE id = '" + THEIRS + "'"));
     }
 
+    /** The one deliberate exception here: the queue gauge describes the whole deployment, with no tenant label. */
+    @Test
+    void theQueueDepthCountsEveryTenantAndNeverSentJobs() throws SQLException {
+        execute("INSERT INTO delivery_jobs (id, event_id, channel, title, status, next_attempt_at) VALUES ('" + MINE
+                + "-sent','" + MINE + "','teams','t','sent',NOW())");
+        java.util.Map<String, Integer> depth = new PostgresDeliveryStore(source).depth();
+        assertFalse(depth.containsKey(Delivery.Status.SENT));
+        for (String status : new String[] {"pending", "sending", "dead"}) {
+            assertEquals(count("SELECT COUNT(*) FROM delivery_jobs WHERE status = '" + status + "'"),
+                    depth.getOrDefault(status, 0).intValue(), status);
+        }
+        assertTrue(depth.get("dead") > count("SELECT COUNT(*) FROM delivery_jobs WHERE status = 'dead' AND tenant_id = 'default'"));
+    }
+
     @Test
     void suggestionsAreNotShown() {
         LearningStores.Postgres store = new LearningStores.Postgres(source);

@@ -26,6 +26,8 @@ public final class PostgresDeliveryStore implements DeliveryStore {
             + "status, attempts, next_attempt_at, last_error, direct, created_at, updated_at) "
             + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
+    private static final int DEPTH_TIMEOUT_SECONDS = 2;
+
     private final DataSource dataSource;
 
     public PostgresDeliveryStore(DataSource dataSource) {
@@ -202,6 +204,28 @@ public final class PostgresDeliveryStore implements DeliveryStore {
             return out;
         } catch (SQLException e) {
             throw new PortException("count deliveries: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Counts every tenant's unfinished and dead jobs, as Go's {@code Depth} does, for the queue gauge (a deliberate
+     * exception to the tenant filter, listed in agents.md section 4). Only those rows, so it stays on the index.
+     */
+    @Override
+    public Map<String, Integer> depth() {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT status, COUNT(*) FROM delivery_jobs "
+                     + "WHERE status IN ('pending', 'sending', 'dead') GROUP BY status")) {
+            ps.setQueryTimeout(DEPTH_TIMEOUT_SECONDS);
+            try (ResultSet rs = ps.executeQuery()) {
+                Map<String, Integer> out = new HashMap<>();
+                while (rs.next()) {
+                    out.put(rs.getString(1), rs.getInt(2));
+                }
+                return out;
+            }
+        } catch (SQLException e) {
+            throw new PortException("count queue depth: " + e.getMessage(), e);
         }
     }
 

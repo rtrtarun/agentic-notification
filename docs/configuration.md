@@ -32,7 +32,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size |
 | `DB_CONN_MAX_LIFETIME` | `30m` | Recycle connections after this long |
 | `EVENT_RETENTION` | `2160h` (90 days) | Events older than this are deleted hourly. `0` disables retention. Keep it at 7 days or more when action links are on |
-| `REDIS_URL` | none (in process) | Shares the dedup window and the attention budget across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
+| `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate |
 | `RULES_PATH` | built-in rules | YAML policy rules (attention classes are validated) |
 | `DISPATCHER_ENABLED` | `true` | Runs the delivery queue worker. Set `false` on one of two services sharing a database. Tenant email that is not critical needs it on at least one Go replica |
