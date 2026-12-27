@@ -125,10 +125,15 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | F13 | Medium | An approved member sees every event: one workspace, no tenancy | Open; milestone 50 |
 | F14 | Medium | CI did not run on `master`, the default branch | **Closed** in milestone 36; CI runs on `master` (runs above) |
 | L1 | Low | Local secrets are hardcoded in `docker-compose.yml` (`local-dev-key`, webhook secret, SMTP password), local use only | Milestone 45 (secret management) |
-| L2 | Low | Not audited: every list query for an unbounded `SELECT` | Milestone 46 |
-| L3 | Low | Not profiled: inbox and analytics queries for N+1 patterns | Milestone 46 |
-| L4 | Low | Not inspected: query plans of heavy queries | Milestone 46 |
-| L5 | Low | Not searched: every discarded error | Milestone 46 |
+| F17 | High | Each inbox list, item, action, analytics and activity request reads every state row of the workspace (A01) | Open; milestone 46b candidate |
+| F18 | High | "Mark all read" writes one statement for each event, with no transaction. It can reach the request timeout and return `500` with a part of the rows written (A02) | Open; milestone 46b candidate |
+| F19 | Medium | A failed write to the security audit trail is discarded with no log, in both services (A17) | Open; milestone 46b candidate |
+| F20 | Medium | A failed enqueue leaves a `standard` or `background` event `queued` with no delivery job. No metric counts it, and nothing tries again (A18) | Open; milestone 46b candidate, retry in milestone 48 |
+| F21 | Medium | Only `events` have retention, and only in Go. Delivery jobs, feedback, digests, audit rows and learning rows grow without a limit (A07) | Open; the owner decides the periods |
+| L2 | Low | Every list query for an unbounded `SELECT` | Audited in 46a; see the [findings table](milestones/milestone-46.md#findings) |
+| L3 | Low | Inbox and analytics queries for N+1 patterns | Audited in 46a; see the [findings table](milestones/milestone-46.md#findings) |
+| L4 | Low | Query plans of heavy queries | Audited in 46a; see the [findings table](milestones/milestone-46.md#findings) |
+| L5 | Low | Every discarded error | Audited in 46a; see the [findings table](milestones/milestone-46.md#findings) |
 
 ## 7. Owner decisions (dated)
 - **2026-12-05, milestone 40 phases 40a-4 to 40d-2 and milestones 41 to 50:** plans approved. The roadmap is renumbered (old 40 to 49 become 41 to 50); Java parity for `/v1` is "not scheduled" (a post-40 backlog item); milestone 39's forward references stay as written; contract files 19 to 26 are Go only. Done in phase 40a-5.
