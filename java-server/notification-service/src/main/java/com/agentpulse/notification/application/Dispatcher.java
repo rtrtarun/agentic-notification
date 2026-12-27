@@ -3,6 +3,7 @@ package com.agentpulse.notification.application;
 import com.agentpulse.notification.application.Ports.DeliveryStore;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
+import com.agentpulse.notification.application.Ports.Recorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,6 +39,7 @@ public final class Dispatcher {
     private final Duration backoffBase;
     private final Map<String, Integer> dailyCaps = new java.util.HashMap<>();
     private ScheduledExecutorService scheduler;
+    private Recorder recorder = Recorder.NONE;
 
     public Dispatcher(DeliveryStore store, Targets targets, Map<String, NotificationProvider> providers, Clock clock,
                       int maxAttempts, Duration backoffBase) {
@@ -59,6 +61,12 @@ public final class Dispatcher {
         if (max > 0) {
             dailyCaps.put(channel, max);
         }
+        return this;
+    }
+
+    /** Counts finished attempts and capped jobs. It observes only. */
+    public Dispatcher withRecorder(Recorder recorder) {
+        this.recorder = GuardedRecorder.of(recorder);
         return this;
     }
 
@@ -104,17 +112,20 @@ public final class Dispatcher {
             Instant now = clock.instant();
             String error = Delivery.redact(e.getMessage());
             if (e instanceof Delivery.PermanentException || job.attempts() >= maxAttempts) {
+                recorder.deliveryAttempted(job.channel(), Delivery.Status.DEAD);
                 record(() -> store.fail(job.id(), error, null, now), job);
                 LOG.warn("delivery dead-lettered id={} channel={} attempts={} error={}", job.id(), job.channel(),
                         job.attempts(), error);
             } else {
                 Instant retryAt = now.plus(backoff(job.attempts()));
+                recorder.deliveryAttempted(job.channel(), "retry");
                 record(() -> store.fail(job.id(), error, retryAt, now), job);
                 LOG.warn("delivery failed; will retry id={} channel={} attempts={} error={}", job.id(), job.channel(),
                         job.attempts(), error);
             }
             return;
         }
+        recorder.deliveryAttempted(job.channel(), Delivery.Status.SENT);
         record(() -> store.complete(job.id(), clock.instant()), job);
     }
 
@@ -132,6 +143,7 @@ public final class Dispatcher {
             Instant startOfDay = clock.instant().atZone(java.time.ZoneOffset.UTC).toLocalDate()
                     .atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
             if (store.countSent(job.channel(), startOfDay) >= cap) {
+                recorder.deliveryCapped(job.channel());
                 throw new Delivery.PermanentException("daily limit of " + cap + " " + job.channel() + " messages reached");
             }
         }

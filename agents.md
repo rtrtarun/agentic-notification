@@ -93,7 +93,7 @@ Things that have broken, or will break, if forgotten.
   - the dedup id check;
   - the retention purge;
   - the daily SMS cap;
-  - the queue gauge of `/metrics` (`delivery.Store.Depth`). It counts the whole deployment by status, with no tenant label.
+  - the queue gauge of `/metrics` (`delivery.Store.Depth`, Java `DeliveryStore.depth()`). It counts the whole deployment by status, with no tenant label.
 - **Tenant `default` is refused on every `/v1/` endpoint** in any letter case. Tenant ids are validated, never trimmed or case-folded. An object of another tenant answers 404, same as an unknown id.
 - **In-memory stores filter tenants like PostgreSQL (40a-4b).** `event` and `delivery` list, claim, count and requeue only tenant `default` in memory too, and one contract (`tenantContract`, `lifecycleContract`) runs on both. A new store method must keep that rule. It must say whether it is a deliberate exception: `Exists`, `CountSent`, `Depth` or the retention purge.
 - **Tenant jobs need a Go dispatcher with a contact directory.** `Dispatcher.Claim` takes tenant `default` only; `ClaimTenant` runs only when `WithRecipients` is wired, and tenant jobs are email only, sent to the address read from `contacts` at send time. Java never claims them.
@@ -180,7 +180,7 @@ curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
 - **Publishing:** one GitHub Pages site from `pages.yml`: the documentation (MkDocs, `mkdocs.yml`, `docs/`) at `https://rtrtarun.github.io/agentic-notification/` and the console at `/console/`; Material for MkDocs reaches end of life on 2027-05-05 (successor: Zensical, which reads `mkdocs.yml`); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).
 - **Local defaults (Compose):** `API_KEY=local-dev-key`, `GITHUB_WEBHOOK_SECRET=local-dev-webhook-secret`, `DATABASE_URL=postgres://attention:attention@postgres:5432/attention`.
 - **Not in use despite the intended stack:** NATS (workers poll PostgreSQL), AWS (SNS SMS is the only AWS touchpoint).
-- **Java gaps vs Go:** single sign-on, layer 2 language-model AI, metrics, event retention and the `/v1` tenant API. [docs/java-service.md](docs/java-service.md) tracks them.
+- **Java gaps vs Go:** single sign-on, layer 2 language-model AI, analytics, event retention and the `/v1` tenant API. [docs/java-service.md](docs/java-service.md) tracks them.
 - **Owner's machine:** Windows 11, PowerShell and Git Bash, VS Code. No local JDK. Docker Desktop must be started by hand.
 
 Update this section when one of these changes, in the same commit.

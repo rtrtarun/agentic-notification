@@ -10,6 +10,7 @@ import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.application.Ports.Outbox;
 import com.agentpulse.notification.application.Ports.Preferences;
+import com.agentpulse.notification.application.Ports.Recorder;
 import com.agentpulse.notification.domain.Attention;
 import com.agentpulse.notification.domain.DecisionState;
 import com.agentpulse.notification.domain.Event;
@@ -56,6 +57,7 @@ public final class Pipeline {
     private Overrides.Service overrides;
     private Outbox outbox;
     private Telemetry.Tracer tracer;
+    private Recorder recorder = Recorder.NONE;
     private Targets criticalTargets = Targets.none();
 
     public Pipeline(PolicyEngine policy, NotificationProvider provider, EventRepository repository) {
@@ -86,6 +88,12 @@ public final class Pipeline {
     /** Records each step as a span (the same names as Go: pipeline.Handle, policy.Evaluate, dedup.Check, attention.Classify, delivery.Send). */
     public Pipeline withTracer(Telemetry.Tracer tracer) {
         this.tracer = tracer;
+        return this;
+    }
+
+    /** Counts decisions, budget checks and inline deliveries. It observes only. */
+    public Pipeline withRecorder(Recorder recorder) {
+        this.recorder = GuardedRecorder.of(recorder);
         return this;
     }
 
@@ -139,6 +147,8 @@ public final class Pipeline {
             Event out = handleTraced(incoming, span.context(), working);
             decisionAttributes(span, out);
             span.end();
+            recorder.decided(out.getAttentionClass(),
+                    out.getDecisionState() == null ? "" : out.getDecisionState().getStatus());
             return out;
         } catch (DuplicateDeliveryException e) {
             span.end(); // a redelivery is answered, not failed
@@ -184,6 +194,7 @@ public final class Pipeline {
                 sendError = e;
             }
             sendSpan.end(sendError == null ? null : String.valueOf(sendError.getMessage()));
+            recorder.inlineDelivered(sendError == null);
             logDirect(event, sendError);
             if (sendError != null) {
                 forgetDedup(event);
@@ -356,10 +367,12 @@ public final class Pipeline {
         try {
             result = budget.take();
         } catch (RuntimeException e) {
+            recorder.budgetChecked("unavailable");
             LOG.warn("attention budget unavailable; letting the event through event_id={} error={}",
                     event.getId(), e.getMessage());
             return;
         }
+        recorder.budgetChecked(result.allowed() ? "allowed" : "exceeded");
         if (result.allowed()) {
             return;
         }

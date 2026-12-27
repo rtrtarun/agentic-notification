@@ -95,8 +95,8 @@ final class ApiSupport {
      * returns null when the request may not continue.
      */
     Principal authenticate(HttpExchange x) throws IOException {
-        String key = x.getRequestHeaders().getFirst("X-API-Key");
-        boolean hasKey = key != null && !key.isEmpty();
+        // As in Go: a key is compared only when one is configured; otherwise a session may still sign the caller in.
+        boolean hasKey = !apiKeyFrom(x).isEmpty() && !config.apiKey().isEmpty();
         if (!hasKey && accounts != null) {
             String token = sessionToken(x);
             if (!token.isEmpty()) {
@@ -138,11 +138,31 @@ final class ApiSupport {
         return authenticate(x) != null;
     }
 
+    /**
+     * The API key a request carries: {@code X-API-Key}, or else a Bearer token in {@code Authorization}, as in Go.
+     * Empty when it carries neither.
+     */
+    static String apiKeyFrom(HttpExchange x) {
+        String key = x.getRequestHeaders().getFirst("X-API-Key");
+        if (key != null && !key.isEmpty()) {
+            return key;
+        }
+        String authorization = x.getRequestHeaders().getFirst("Authorization");
+        if (authorization == null) {
+            return "";
+        }
+        int space = authorization.indexOf(' ');
+        if (space < 0 || !authorization.substring(0, space).equalsIgnoreCase("Bearer")) {
+            return "";
+        }
+        return authorization.substring(space + 1).trim();
+    }
+
     /** The API key check. Answers 401 or 503 itself and returns false when the request may not continue. */
     private boolean authorisedByKey(HttpExchange x) throws IOException {
-        String key = x.getRequestHeaders().getFirst("X-API-Key");
+        String key = apiKeyFrom(x);
         String want = config.apiKey();
-        if (key != null && !key.isEmpty() && !want.isEmpty()) {
+        if (!key.isEmpty() && !want.isEmpty()) {
             if (sameSecret(want, key)) {
                 return true;
             }

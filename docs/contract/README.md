@@ -2,7 +2,7 @@
 
 The files in this folder are the shared contract for the Go service and the Java service. Each service has a test that reads these files, starts itself, replays the requests and checks the answers. If a service disagrees with a file, that service's build fails, so "the two services behave the same" is checked by tests rather than by reading code.
 
-The contract covers milestones 34 to 39 (18 files that both services pass), milestone 41 (files 28 and 29, which both services pass) and milestone 40 (files 19 to 27, Go only): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
+The contract covers milestones 34 to 39 (18 files that both services pass), milestones 41 and 42 (files 28 to 30, which both services pass) and milestone 40 (files 19 to 27, Go only): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
 
 Files 19 to 27 (milestone 40, the `/v1` tenant API for app integrations) are **Go only**: they carry `"goOnly": true`, Go replays them and Java's `ContractTest` reports them as skipped (see [Go-only files](#go-only-files)). Their content:
 - `19-tenant-basics.json`: `/healthz` without a key. `X-API-Key` and `Authorization: Bearer`. Per-person contacts. Tenant `default` is refused in four letter cases on every verb.
@@ -14,11 +14,12 @@ Files 19 to 27 (milestone 40, the `/v1` tenant API for app integrations) are **G
 - `25-tenant-analytics.json`: `GET /v1/analytics/feedback`. Counts by event type and label, with several labels, none and a malformed `labels`. Repeats count once. Unattributed feedback is ignored. A critical notification is counted and still `sent`. Another tenant is not mixed in. Every 400 and the 405 are checked.
 - `26-tenant-learning.json`: `/v1/learning/suggestions`. Propose, list, approve, reject and retire. Nothing changes until approval. A critical event of an approved type stays critical and `sent`. Another tenant's event is not shifted. Protected types answer 403. The console never sees app suggestions.
 - `27-tenant-feed.json`: `GET .../in-app-feed`. Auth, statuses, newest-first paging by 2. A muted item is kept with its status. Action links. A feed item's action link opens without a key. Other people and tenants are never visible. A critical item comes first, as critical and `sent`.
-- `30-metrics.json` (milestone 42a, Go only until 42b): `GET /metrics` needs the key. It answers only GET (405 with `Allow: GET`). It also checks `GET /healthz`, and the exact text lines after a critical, a standard and a redelivered webhook. No line has a tenant label.
-
-Files 28 and 29 (milestone 41) run on both services:
+Files 28 to 30 (milestones 41 and 42) run on both services:
 - `28-sms.json` (milestone 41a): text messages.
 - `29-channels.json` (milestone 41d): `GET /api/channels` and `POST /api/channels/{id}/test`. It examines the masked targets, `receives`, the SMS mock and each status, but not 403 and 503. Each service tests those two statuses itself. The file uses loopback targets only.
+- `30-metrics.json` (milestones 42a and 42b): `GET /metrics` needs the key and answers only GET (405 with `Allow: GET`).
+  - It checks `GET /healthz`, and the exact text lines after a critical, a standard and a redelivered webhook. No line has a tenant label.
+  - It checks the key as `Authorization: Bearer`, the wrong forms, and which header wins.
 
 Milestone 40 is complete. A new contract file takes the next number, 31.
 
@@ -85,7 +86,7 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 - `textJson` parses the MCP tool result text, `result.content[0].text`, as JSON and subset-matches it like `json` (the text holds timestamps, and Go escapes `< > &` in it, so it is not compared as a string).
 - `traceparent` checks the response's W3C header: `present` (false means no header at all), and when present a valid header with `traceId`, not `notTraceId`, a span other than `notSpanId`, and `sampled`.
 - `headers` checks response headers. Each value must match exactly. Header names can use any letter case.
-- `textContains` lists lines that the body must hold exactly. Each entry is one whole line. `textAbsent` lists text that must appear nowhere in the body. Use both for bodies that are not JSON, such as `/metrics`. Go's runner applies `headers`, `textContains` and `textAbsent` now. Java's runner adds them in milestone 42b.
+- `textContains` lists lines that the body must hold exactly. Each entry is one whole line. `textAbsent` lists text that must appear nowhere in the body. Use both for bodies that are not JSON, such as `/metrics`. Both runners apply `headers`, `textContains` and `textAbsent`.
 - A `path` may be an absolute URL (for example an action link saved from an earlier answer); Go's runner sends its path and query, since the in-process service has no host.
 - `save` keeps a value of the answer by dotted path (`"rules.0.id"`; a number selects an array element); later `path` values and request bodies may use `{{variable}}`.
 - Fields that vary between runs (`createdAt`, generated ids) are never compared.
@@ -95,13 +96,13 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 Milestone 40 is Go only by the owner's decision, so its contract files cannot pass Java's build. A file with `"goOnly": true` is read by both runners, but:
 
 - Go's `TestContract` ignores the key and replays the file.
-- Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (`ContractTest`: 23 tests run, 5 skipped), never as passed and never silently absent.
+- Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (`ContractTest`: 31 tests run, 10 skipped: 9 files and 1 step), never as passed and never silently absent.
 
-Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json` (plus `30-metrics.json`, until milestone 42b). They are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. They are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
 
 ## Shared fixtures
 
-`providers/` holds files that the unit tests of both services read. The HTTP runners do not replay these files. `providers/metrics-render.txt` holds the `/metrics` text of a fixed set of counts (milestone 42a).
+`providers/` holds files that the unit tests of both services read. The HTTP runners do not replay these files. `providers/metrics-render.txt` holds the `/metrics` text of a fixed set of counts (milestone 42a). Each service renders the same counts and compares the bytes.
 
 ## Running
 
