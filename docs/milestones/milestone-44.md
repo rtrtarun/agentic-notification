@@ -118,6 +118,7 @@ No other job changes.
 **Folders.**
 - New: `sdk/typescript/` with `package.json`, `package-lock.json`, `tsconfig.json`, `tsconfig.build.json`, `tsconfig.example.json`, `vitest.config.ts`, `src/index.ts`, `src/run.ts`, `test/contract.test.ts`, `test/unit.test.ts`, `example.ts` and `README.md`.
 - Changed: `.github/workflows/ci.yml`, `sdk/README.md`, `agents.md` (CI jobs, commands, folder table), `.claude/skills/verify/SKILL.md`, `docs/architecture.md`, `docs/implementation-sync.md`.
+- `.gitleaksignore` gets one entry. The first commit of this phase had the documented local key `local-dev-key` in a `curl` comment of `example.ts`. The comment now uses `$AGENTPULSE_API_KEY`, but the history scan still reads the first commit.
 - `sdk/contract/` and `sdk/python/` are not changed.
 
 **Tests.** Local run on Windows 11, Node 24.18, Go 1.26.

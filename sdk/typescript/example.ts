@@ -8,7 +8,7 @@
 //
 // Then open the Traces screen in the console, or read the run back:
 //
-//   curl -H "X-API-Key: local-dev-key" http://localhost:8080/api/traces
+//   curl -H "X-API-Key: $AGENTPULSE_API_KEY" http://localhost:8080/api/traces
 
 import { AgentPulse } from './src/index.js'
 
