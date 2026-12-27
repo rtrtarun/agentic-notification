@@ -45,6 +45,15 @@ public final class Ports {
         String name();
     }
 
+    /** Sends one text message. The one place the service talks to a carrier. Implementations throw on failure. */
+    public interface SmsGateway {
+        /** Identifies the gateway in logs ("mock", "http"). */
+        String name();
+
+        /** Delivers {@code text} to one E.164 number. */
+        void send(String to, String text);
+    }
+
     /** What Attention Intelligence decided for one event. */
     public record Classification(String attentionClass, String model, double confidence, String reason, int score) {
         /** A classification that carries no score (0). */
@@ -122,5 +131,11 @@ public final class Ports {
         List<Delivery.Job> list(int limit);
 
         Map<String, Integer> counts();
+
+        /**
+         * How many jobs of the channel were sent at or after {@code since}. It counts every tenant, deliberately:
+         * the daily cap it serves limits what the whole deployment spends.
+         */
+        int countSent(String channel, Instant since);
     }
 }

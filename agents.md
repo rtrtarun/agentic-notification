@@ -171,7 +171,7 @@ curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
 
 - **Repo:** `github.com/rtrtarun/agentic-notification`, default branch `master`. Released version `0.40.0` (`VERSION`).
 - **Roadmap position:** milestones 1–40 built and merged (milestone 40, the Go-only `/v1` tenant API for app integrations such as Taskify: all phases 40a-1 to 40d-2, last merged 2026-12-14; the owner's milestone review of 39 and 40 is open). The roadmap is renumbered: the old milestones 40–49 are now 41–50, all with approved plans (`docs/milestones/`), none started. Tenant email needs an email provider and a Go dispatcher (`DISPATCHER_ENABLED=true`); tenant Slack direct messages need `SLACK_BOT_TOKEN`; layer 2 for tenant events is the heuristic only (with approved app learning adjustments). Java parity for `/v1` is not scheduled; contract files marked `goOnly` are skipped by Java.
-- **Go:** module `go 1.21`, toolchain pinned `go1.26.11` (security fix GO-2026-6859). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
+- **Go:** module `go 1.21`, toolchain pinned `go1.26.12` (security fixes GO-2026-6859, and GO-2026-7037, 7049, 7051, 7052 in `net/http`). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
 - **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `python-sdk`, `docs` (strict MkDocs build); PostgreSQL 16 and Redis 7 service containers; Node 20; Java 17. Coverage gate 80%.
 - **Publishing:** one GitHub Pages site from `pages.yml`: the documentation (MkDocs, `mkdocs.yml`, `docs/`) at `https://rtrtarun.github.io/agentic-notification/` and the console at `/console/`; Material for MkDocs reaches end of life on 2027-05-05 (successor: Zensical, which reads `mkdocs.yml`); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).
 - **Local defaults (Compose):** `API_KEY=local-dev-key`, `GITHUB_WEBHOOK_SECRET=local-dev-webhook-secret`, `DATABASE_URL=postgres://attention:attention@postgres:5432/attention`.
@@ -194,6 +194,7 @@ These hold until the owner withdraws them.
 - **Stop after every phase** and wait for review.
 - **Small reviewable phases:** split a milestone into phases (like 40a-1 to 40a-5) rather than ship a large one.
 - **Java stays at parity with Go**; each parity milestone needs its own approved plan and grows the contract suite.
+- **All documentation is written in ASD-STE100 Simplified Technical English** (owner, 2026-12-27). This covers every new or changed text in `docs/`, `CHANGELOG.md` entries, milestone records, package READMEs, ADRs and PR descriptions. The rules are in [docs/manual/README.md](docs/manual/README.md#writing-rules). Existing text is converted when it is next changed.
 
 ---
 

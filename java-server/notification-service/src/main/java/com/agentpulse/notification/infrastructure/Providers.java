@@ -4,6 +4,8 @@ import com.agentpulse.notification.application.Delivery;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.application.Ports.PortException;
+import com.agentpulse.notification.application.Ports.SmsGateway;
+import com.agentpulse.notification.application.Sms;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.mail.Authenticator;
@@ -29,6 +31,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * The delivery providers behind {@link NotificationProvider}. Each sends to the targets the notification carries
@@ -170,21 +176,85 @@ public final class Providers {
     }
 
     /**
-     * Sends through every provider and attempts all of them even when one fails, so a broken email channel cannot
-     * stop a critical Slack alert. It then fails if any failed (the failures are joined), exactly as the Go
-     * service's multi-provider does, so the caller never records a delivery that only partly happened.
+     * Texts every number on the notification through the gateway; a no-op without numbers. A number that is not
+     * E.164 is a permanent failure (nothing is sent, so retrying cannot help). Failures to send are joined, and the
+     * remaining numbers are still tried.
      */
-    public static NotificationProvider all(List<NotificationProvider> providers) {
+    public static NotificationProvider sms(SmsGateway gateway) {
         return new NotificationProvider() {
             @Override
             public void send(Notification n) {
+                List<String> numbers = n.targets().sms();
+                if (numbers.isEmpty()) {
+                    return;
+                }
+                for (String to : numbers) {
+                    if (!Sms.validNumber(to)) {
+                        throw new Delivery.PermanentException("sms number must be E.164, for example +14155550100");
+                    }
+                }
+                String text = Sms.text(n.title(), n.message());
                 List<String> failures = new ArrayList<>();
-                for (NotificationProvider p : providers) {
+                for (String to : numbers) {
                     try {
-                        p.send(n);
+                        gateway.send(to, text);
+                    } catch (Delivery.PermanentException e) {
+                        throw e;
                     } catch (RuntimeException e) {
-                        LOG.warn("channel failed channel={} error={}", p.name(), Delivery.redact(e.getMessage()));
-                        failures.add(p.name() + ": " + e.getMessage());
+                        failures.add(e.getMessage());
+                    }
+                }
+                if (!failures.isEmpty()) {
+                    throw new PortException(String.join("; ", failures), null);
+                }
+            }
+
+            @Override
+            public String name() {
+                return "sms";
+            }
+        };
+    }
+
+    /**
+     * Sends through every provider at once and waits for all of them, so a slow or hanging channel cannot hold back
+     * a critical Slack alert, and a broken email channel cannot stop it either. It then fails if any failed (the
+     * failures are joined in provider order), exactly as the Go service's multi-provider does, so the caller never
+     * records a delivery that only partly happened. Each provider keeps its own timeout.
+     */
+    public static NotificationProvider all(List<NotificationProvider> providers) {
+        ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, providers.size()), r -> {
+            Thread t = new Thread(r, "provider-fan-out");
+            t.setDaemon(true);
+            return t;
+        });
+        return new NotificationProvider() {
+            @Override
+            public void send(Notification n) {
+                List<Future<String>> results = new ArrayList<>();
+                for (NotificationProvider p : providers) {
+                    results.add(pool.submit(() -> {
+                        try {
+                            p.send(n);
+                            return null;
+                        } catch (RuntimeException e) {
+                            LOG.warn("channel failed channel={} error={}", p.name(), Delivery.redact(e.getMessage()));
+                            return p.name() + ": " + e.getMessage();
+                        }
+                    }));
+                }
+                List<String> failures = new ArrayList<>();
+                for (int i = 0; i < results.size(); i++) {
+                    try {
+                        String failure = results.get(i).get();
+                        if (failure != null) {
+                            failures.add(failure);
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        failures.add(providers.get(i).name() + ": interrupted");
+                    } catch (ExecutionException e) {
+                        failures.add(providers.get(i).name() + ": " + e.getCause());
                     }
                 }
                 if (!failures.isEmpty()) {
