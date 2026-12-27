@@ -1,0 +1,102 @@
+# The Java service: optional, a parity implementation beside the Go service on the
+# same database. It never migrates. Apply k8s/go/ first: until the Go service has
+# created the schema, the Java service waits up to 60 seconds, exits, and Kubernetes
+# restarts it. Those restarts stop once the Go service has migrated.
+# Bump the image tag with each release (see ../README.md).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service-java
+  labels:
+    app: notification-service-java
+spec:
+  # Two replicas share dedup through REDIS_URL. Without Redis, run one replica.
+  replicas: 2
+  selector:
+    matchLabels:
+      app: notification-service-java
+  template:
+    metadata:
+      labels:
+        app: notification-service-java
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: notification-service-java
+        image: ghcr.io/rtrtarun/agentic-notification/notification-service-java:0.40.0
+        ports:
+        - name: http
+          containerPort: 8080
+        envFrom:
+        - configMapRef:
+            name: notification-service-java-config
+        env:
+        # Secrets live in a Secret, never in this manifest. See ../secret.example.yaml.
+        - name: API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: notification-service-secrets
+              key: API_KEY
+        - name: GITHUB_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: notification-service-secrets
+              key: GITHUB_WEBHOOK_SECRET
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: notification-service-secrets
+              key: DATABASE_URL
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: notification-service-secrets
+              key: REDIS_URL
+              optional: true
+        - name: SMTP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: notification-service-secrets
+              key: SMTP_PASSWORD
+              optional: true
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        # The JVM starts slower than Go: the startup probe holds the other probes
+        # back for up to 150 seconds.
+        startupProbe:
+          httpGet:
+            path: /health
+            port: http
+          periodSeconds: 5
+          failureThreshold: 30
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          periodSeconds: 20
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            memory: 512Mi
+        volumeMounts:
+        # The JVM writes temporary files; the root file system is read-only.
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir: {}

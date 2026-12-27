@@ -299,6 +299,8 @@ func Migrate(ctx context.Context, db Execer) error {
 		`ALTER TABLE delivery_jobs ADD COLUMN IF NOT EXISTS recipient_id TEXT`,
 		`CREATE INDEX IF NOT EXISTS feedback_tenant_idx ON feedback (tenant_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS delivery_jobs_tenant_idx ON delivery_jobs (tenant_id, status, next_attempt_at)`,
+		// Serves CountSent (the daily SMS cap, pkg/delivery): jobs are never purged, so without it every capped send scans every sent row.
+		`CREATE INDEX IF NOT EXISTS delivery_jobs_sent_idx ON delivery_jobs (channel, updated_at) WHERE status = 'sent'`,
 		// How to reach a person, per tenant. Addresses are read at send time, never copied into jobs.
 		`CREATE TABLE IF NOT EXISTS contacts (
 			tenant_id     TEXT NOT NULL,

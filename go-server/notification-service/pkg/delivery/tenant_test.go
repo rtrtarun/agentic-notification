@@ -294,6 +294,9 @@ func TestRedactErrorMasksEmailAddresses(t *testing.T) {
 	if strings.Count(text, "<email>") != 2 {
 		t.Fatalf("want both addresses masked: %s", text)
 	}
+	if got := RedactError(errors.New("smtp rcpt: 550 <user@localhost>: unknown")); got != "smtp rcpt: 550 <<email>>: unknown" {
+		t.Fatalf("a dotless domain must be masked: %q", got)
+	}
 	if got := RedactError(errors.New("no at sign here: user@")); got != "no at sign here: user@" {
 		t.Fatalf("non-addresses must be left alone: %q", got)
 	}

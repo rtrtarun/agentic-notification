@@ -164,7 +164,22 @@ func (p *PostgresStore) List(ctx context.Context, limit int) ([]Job, error) {
 
 // Counts implements Store.
 func (p *PostgresStore) Counts(ctx context.Context) (map[Status]int, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM delivery_jobs WHERE tenant_id = 'default' GROUP BY status`)
+	return p.countByStatus(ctx, `SELECT status, COUNT(*) FROM delivery_jobs WHERE tenant_id = 'default' GROUP BY status`)
+}
+
+// Depth implements Store. It deliberately counts every tenant, and only unfinished and dead
+// rows, so it stays on the status index.
+func (p *PostgresStore) Depth(ctx context.Context) (map[Status]int, error) {
+	out, err := p.countByStatus(ctx, `SELECT status, COUNT(*) FROM delivery_jobs WHERE status IN ('pending', 'sending', 'dead') GROUP BY status`)
+	if err != nil {
+		return nil, fmt.Errorf("count queue depth: %w", err)
+	}
+	return out, nil
+}
+
+// countByStatus runs a query that returns (status, count) rows.
+func (p *PostgresStore) countByStatus(ctx context.Context, query string) (map[Status]int, error) {
+	rows, err := p.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}

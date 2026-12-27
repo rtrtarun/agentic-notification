@@ -87,7 +87,7 @@ func TestMigrateCreatesEveryStoreTableAndItsLookupIndexes(t *testing.T) {
 		}
 	}
 	for _, index := range []string{
-		"delivery_jobs_due_idx", "delivery_jobs_created_idx", "sessions_user_idx",
+		"delivery_jobs_due_idx", "delivery_jobs_created_idx", "delivery_jobs_sent_idx", "sessions_user_idx",
 		"feedback_event_idx", "feedback_created_idx", "events_trace_id_idx", "digests_created_idx", "learning_suggestions_status_idx",
 		"learning_adjustments_status_idx", "learning_runs_started_idx",
 	} {

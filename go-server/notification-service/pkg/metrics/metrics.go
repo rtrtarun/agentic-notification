@@ -1,11 +1,14 @@
-// Package metrics exposes request counters and latency histograms in the
-// Prometheus text format without pulling in a client library.
+// Package metrics exposes the service's counters, gauges and latency histograms in the
+// Prometheus text format without pulling in a client library. Every name is documented in
+// docs/metrics.md.
 package metrics
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,10 +19,13 @@ import (
 // service whose requests mostly finish in milliseconds but may take seconds.
 var latencyBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}
 
-// Registry counts requests and records latencies per route and status class.
+// Registry counts what the service did: requests and latencies per route and status class, and
+// the decisions, digests and deliveries of the pipeline and the workers.
 type Registry struct {
 	notifications atomic.Uint64
 	callbacksDead atomic.Uint64
+
+	in instruments
 
 	mu     sync.Mutex
 	routes map[routeKey]*routeStats
@@ -38,7 +44,7 @@ type routeStats struct {
 
 // NewRegistry creates an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{routes: map[routeKey]*routeStats{}}
+	return &Registry{routes: map[routeKey]*routeStats{}, in: newInstruments()}
 }
 
 // ObserveRequest records one finished request. route must be a fixed route
@@ -112,8 +118,9 @@ func (r *Registry) Notifications() uint64 {
 	return r.notifications.Load()
 }
 
-// WritePrometheus renders every metric in the Prometheus text exposition format.
-func (r *Registry) WritePrometheus(w io.Writer) {
+// WritePrometheus renders every metric in the Prometheus text exposition format. ctx bounds
+// the queue gauge's read. An error means only that gauge was left out; the rest is written.
+func (r *Registry) WritePrometheus(ctx context.Context, w io.Writer) error {
 	if r == nil {
 		r = NewRegistry()
 	}
@@ -157,9 +164,10 @@ func (r *Registry) WritePrometheus(w io.Writer) {
 				k.route, k.class, trimFloat(le), cumulative)
 		}
 		fmt.Fprintf(w, "http_request_duration_seconds_bucket{route=%q,code=%q,le=\"+Inf\"} %d\n", k.route, k.class, st.count)
-		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q,code=%q} %g\n", k.route, k.class, st.sumSecs)
+		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q,code=%q} %s\n", k.route, k.class, strconv.FormatFloat(st.sumSecs, 'f', -1, 64))
 		fmt.Fprintf(w, "http_request_duration_seconds_count{route=%q,code=%q} %d\n", k.route, k.class, st.count)
 	}
+	return r.writeInstruments(ctx, w)
 }
 
 func trimFloat(f float64) string {

@@ -89,9 +89,13 @@ Things that have broken, or will break, if forgotten.
 - **Upgrade order is Go first.** Java waits up to 60 seconds for the schema, then refuses to start without `events.tenant_id`. A Java-only deploy against an old schema fails.
 - **Java never migrates.** If Java needs a column, the Go migration adds it first, in an earlier or the same PR.
 - **Two services, one database, two dispatchers.** Both claim `delivery_jobs`. A job goes to whichever claims first and is dead-lettered by a service missing that channel. Run one implementation per database, or configure both alike.
-- **Tenant isolation (40a-3).** Every console read, claim, retry and delete on `events`, `delivery_jobs`, `notification_state`, `event_trail`, `digests`, `feedback`, `overrides`, `learning_suggestions`, `learning_adjustments` filters `tenant_id = 'default'`, in **both** services. A new console query that forgets it leaks tenant rows. Deliberate exceptions: the dedup id check, the retention purge, the daily SMS cap.
+- **Tenant isolation (40a-3).** Every console read, claim, retry and delete on `events`, `delivery_jobs`, `notification_state`, `event_trail`, `digests`, `feedback`, `overrides`, `learning_suggestions`, `learning_adjustments` filters `tenant_id = 'default'`, in **both** services. A new console query that forgets it leaks tenant rows. Deliberate exceptions:
+  - the dedup id check;
+  - the retention purge;
+  - the daily SMS cap;
+  - the queue gauge of `/metrics` (`delivery.Store.Depth`). It counts the whole deployment by status, with no tenant label.
 - **Tenant `default` is refused on every `/v1/` endpoint** in any letter case. Tenant ids are validated, never trimmed or case-folded. An object of another tenant answers 404, same as an unknown id.
-- **In-memory stores now filter tenants like PostgreSQL (40a-4b).** `event` and `delivery` list, claim, count and requeue only tenant `default` in memory too, and one contract (`tenantContract`, `lifecycleContract`) runs on both. A new store method must keep that, and must say whether it is a deliberate exception (`Exists`, `CountSent`, the retention purge).
+- **In-memory stores now filter tenants like PostgreSQL (40a-4b).** `event` and `delivery` list, claim, count and requeue only tenant `default` in memory too, and one contract (`tenantContract`, `lifecycleContract`) runs on both. A new store method must keep that rule. It must say whether it is a deliberate exception: `Exists`, `CountSent`, `Depth` or the retention purge.
 - **Tenant jobs need a Go dispatcher with a contact directory.** `Dispatcher.Claim` takes tenant `default` only; `ClaimTenant` runs only when `WithRecipients` is wired, and tenant jobs are email only, sent to the address read from `contacts` at send time. Java never claims them.
 - **Upserts on `overrides.scope_key` and learning ids are not tenant-filtered.** Tenant keys must never collide with a console key.
 - **Shared rules files.** Java refuses rules using `payloadMatch` or per-rule `channels`. Don't share such a `rules.yaml` with Java.
@@ -167,16 +171,16 @@ curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
 
 ---
 
-## 7. Live environment facts *(live, checked 2026-12-06)*
+## 7. Live environment facts *(live, checked 2026-12-27)*
 
 - **Repo:** `github.com/rtrtarun/agentic-notification`, default branch `master`. Released version `0.40.0` (`VERSION`).
-- **Roadmap position:** milestones 1–40 built and merged (milestone 40, the Go-only `/v1` tenant API for app integrations such as Taskify: all phases 40a-1 to 40d-2, last merged 2026-12-14; the owner's milestone review of 39 and 40 is open). The roadmap is renumbered: the old milestones 40–49 are now 41–50, all with approved plans (`docs/milestones/`), none started. Tenant email needs an email provider and a Go dispatcher (`DISPATCHER_ENABLED=true`); tenant Slack direct messages need `SLACK_BOT_TOKEN`; layer 2 for tenant events is the heuristic only (with approved app learning adjustments). Java parity for `/v1` is not scheduled; contract files marked `goOnly` are skipped by Java.
-- **Go:** module `go 1.21`, toolchain pinned `go1.26.11` (security fix GO-2026-6859). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
-- **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `python-sdk`, `docs` (strict MkDocs build); PostgreSQL 16 and Redis 7 service containers; Node 20; Java 17. Coverage gate 80%.
+- **Roadmap position:** milestones 1–40 built and merged (milestone 40, the Go-only `/v1` tenant API for app integrations such as Taskify: all phases 40a-1 to 40d-2, last merged 2026-12-14; the owner's milestone review of 39 and 40 is open). Milestone 41 (Java delivery parity) is built in phases 41a–41d, with PRs open and awaiting review. Phases 42a, 45a, 46d and 47g are built with PRs open. The rest of 42–50 is not started. The roadmap is renumbered: the old milestones 40–49 are now 41–50, all with approved plans (`docs/milestones/`). Tenant email needs an email provider and a Go dispatcher (`DISPATCHER_ENABLED=true`); tenant Slack direct messages need `SLACK_BOT_TOKEN`; layer 2 for tenant events is the heuristic only (with approved app learning adjustments). Java parity for `/v1` is not scheduled; contract files marked `goOnly` are skipped by Java.
+- **Go:** module `go 1.21`, toolchain pinned `go1.26.12` (security fixes GO-2026-6859, and GO-2026-7037, 7049, 7051, 7052 in `net/http`). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
+- **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `python-sdk`, `k8s` and `docs`. Job `k8s` runs kubeconform v0.8.0 in strict mode over `k8s/`. Job `docs` runs a strict MkDocs build. PostgreSQL 16 and Redis 7 service containers. Node 20. Java 17. Coverage gate 80%.
 - **Publishing:** one GitHub Pages site from `pages.yml`: the documentation (MkDocs, `mkdocs.yml`, `docs/`) at `https://rtrtarun.github.io/agentic-notification/` and the console at `/console/`; Material for MkDocs reaches end of life on 2027-05-05 (successor: Zensical, which reads `mkdocs.yml`); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).
 - **Local defaults (Compose):** `API_KEY=local-dev-key`, `GITHUB_WEBHOOK_SECRET=local-dev-webhook-secret`, `DATABASE_URL=postgres://attention:attention@postgres:5432/attention`.
 - **Not in use despite the intended stack:** NATS (workers poll PostgreSQL), AWS (SNS SMS is the only AWS touchpoint).
-- **Java gaps vs Go:** single sign-on, layer 2 AI, SMS, Novu, metrics, retention, agent traces, MCP. Tracked in [docs/java-service.md](docs/java-service.md).
+- **Java gaps vs Go:** single sign-on, layer 2 language-model AI, metrics, event retention and the `/v1` tenant API. [docs/java-service.md](docs/java-service.md) tracks them.
 - **Owner's machine:** Windows 11, PowerShell and Git Bash, VS Code. No local JDK. Docker Desktop must be started by hand.
 
 Update this section when one of these changes, in the same commit.
@@ -194,6 +198,7 @@ These hold until the owner withdraws them.
 - **Stop after every phase** and wait for review.
 - **Small reviewable phases:** split a milestone into phases (like 40a-1 to 40a-5) rather than ship a large one.
 - **Java stays at parity with Go**; each parity milestone needs its own approved plan and grows the contract suite.
+- **All documentation is written in ASD-STE100 Simplified Technical English** (owner, 2026-12-27). This covers every new or changed text in `docs/`, `CHANGELOG.md` entries, milestone records, package READMEs, ADRs and PR descriptions. The rules are in [docs/manual/README.md](docs/manual/README.md#writing-rules). Existing text is converted when it is next changed.
 
 ---
 

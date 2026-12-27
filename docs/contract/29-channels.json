@@ -1,0 +1,97 @@
+{
+  "name": "channels: every target is masked, receives follows the parsed routes, and a test send answers fixed statuses without naming a target",
+  "env": {
+    "SLACK_WEBHOOK_URL": "https://localhost/hooks/secret-path",
+    "TEAMS_WEBHOOK_URL": "",
+    "SMTP_HOST": "127.0.0.1",
+    "SMTP_PORT": "1",
+    "SMTP_SENDER": "attention@example.com",
+    "DEFAULT_NOTIFY_EMAIL": "alice@example.com",
+    "SMS_GATEWAY": "mock",
+    "SMS_RECIPIENTS": "+14155550100",
+    "NOTIFY_STANDARD_CHANNELS": "SMS",
+    "NOTIFY_BACKGROUND_CHANNELS": "Slack, Email"
+  },
+  "steps": [
+    {
+      "name": "the list needs a key",
+      "request": { "method": "GET", "path": "/api/channels" },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "the list holds four channels in order, each masked, with the classes it receives",
+      "request": { "method": "GET", "path": "/api/channels", "headers": { "X-API-Key": "contract-key" } },
+      "expect": {
+        "status": 200,
+        "json": {
+          "channels": [
+            { "id": "email", "name": "Email", "configured": true, "target": "a***@example.com", "receives": ["critical", "background"], "setup": "NOVU_API_KEY, or SMTP_HOST and SMTP_SENDER, plus DEFAULT_NOTIFY_EMAIL" },
+            { "id": "slack", "name": "Slack", "configured": true, "target": "localhost/…", "receives": ["critical", "background"], "setup": "SLACK_WEBHOOK_URL" },
+            { "id": "teams", "name": "Microsoft Teams", "configured": false, "receives": ["critical"], "setup": "TEAMS_WEBHOOK_URL" },
+            { "id": "sms", "name": "SMS", "configured": true, "target": "+14*******00", "receives": ["critical", "standard"], "setup": "SMS_GATEWAY (mock, http or sns) and SMS_RECIPIENTS", "mode": "mock" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the list answers only GET",
+      "request": { "method": "POST", "path": "/api/channels", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 405, "json": { "error": "method not allowed" }, "headers": { "Allow": "GET" } }
+    },
+    {
+      "name": "a test needs a key",
+      "request": { "method": "POST", "path": "/api/channels/sms/test" },
+      "expect": { "status": 401, "json": { "error": "missing or invalid api key" } }
+    },
+    {
+      "name": "a test answers only POST",
+      "request": { "method": "GET", "path": "/api/channels/sms/test", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 405, "json": { "error": "method not allowed" }, "headers": { "Allow": "POST" } }
+    },
+    {
+      "name": "a path that is not {id}/test is not found",
+      "request": { "method": "POST", "path": "/api/channels/sms", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "another action is not found",
+      "request": { "method": "POST", "path": "/api/channels/sms/send", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 404, "json": { "error": "not found" } }
+    },
+    {
+      "name": "an unknown channel",
+      "request": { "method": "POST", "path": "/api/channels/pager/test", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 404, "json": { "error": "unknown channel" } }
+    },
+    {
+      "name": "a channel that is not configured",
+      "request": { "method": "POST", "path": "/api/channels/teams/test", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 409, "json": { "error": "channel is not configured" } }
+    },
+    {
+      "name": "a text test through the mock is sent",
+      "request": { "method": "POST", "path": "/api/channels/sms/test", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 200, "json": { "ok": true } }
+    },
+    {
+      "name": "a second test of the same channel inside the gap is refused",
+      "request": { "method": "POST", "path": "/api/channels/sms/test", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 429, "json": { "error": "a test was just sent; wait a few seconds" }, "headers": { "Retry-After": "10" } }
+    },
+    {
+      "name": "a webhook on a loopback address is refused, and the answer is fixed text",
+      "request": { "method": "POST", "path": "/api/channels/slack/test", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 502, "json": { "error": "the test message could not be delivered; check the service logs" } }
+    },
+    {
+      "name": "a refused mail connection answers the same fixed text",
+      "request": { "method": "POST", "path": "/api/channels/email/test", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 502, "json": { "error": "the test message could not be delivered; check the service logs" } }
+    },
+    {
+      "name": "a channel test adds nothing to the delivery queue or log",
+      "request": { "method": "GET", "path": "/api/deliveries", "headers": { "X-API-Key": "contract-key" } },
+      "expect": { "status": 200, "json": { "deliveries": [], "counts": {} } }
+    }
+  ]
+}

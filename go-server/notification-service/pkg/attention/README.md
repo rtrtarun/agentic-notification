@@ -13,6 +13,7 @@ Promises, enforced in code:
 - `Heuristic.Classify` — scores 0 to 100 from the event type, action, sender and a few payload fields, with a reason for every point. Below 35 is background.
 - `Generator` — writes a `Digest` of events whose outcome is `digest` or `delayed` since the previous digest (never critical, never merged repeats), grouped by repository and source, with up to three highlights. Stores it and hands it to a `Notifier` (the delivery outbox).
 - `Scheduler` — runs the generator on an interval; a zero interval never runs.
+- `DigestRecorder` (set with `Generator.WithRecorder`) is told about each stored digest. It feeds `/metrics`.
 - `DigestStore` — `MemoryDigestStore` and `PostgresDigestStore` (table `digests`).
 
 A model is provided by `pkg/attention/llm` (Ollama or Claude, milestone 26): it implements these interfaces, is wrapped by `Guarded`, and falls back to `Heuristic` on any failure. `SourcedExplainer` and `SourceOf` let an API say whether the heuristic or a model wrote something.
