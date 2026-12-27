@@ -72,12 +72,29 @@ public record Config(
 
     /** The text message settings, with Go's names and defaults. */
     public record Sms(String gateway, List<String> recipients, String httpUrl, Map<String, String> httpHeaders,
-                      String httpBody, int dailyLimit) {
+                      String httpBody, int dailyLimit, Aws aws) {
         public static final int DEFAULT_DAILY_LIMIT = 50;
 
         /** Whether texts can be sent: a gateway and at least one number. */
         public boolean enabled() {
             return !gateway.isEmpty() && !recipients.isEmpty();
+        }
+    }
+
+    /** The AWS settings for the SNS gateway, with Go's names; taken as they are, never trimmed. */
+    public record Aws(String region, String accessKeyId, String secretAccessKey, String sessionToken) {
+        /** Refusal text shared with the Go service. */
+        static final String SNS_NEEDS = "sns needs AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY";
+
+        /** Whether SNS has what it needs; the session token is only for temporary credentials. */
+        public boolean complete() {
+            return !region.isEmpty() && !accessKeyId.isEmpty() && !secretAccessKey.isEmpty();
+        }
+
+        /** Never prints the keys or the token. */
+        @Override
+        public String toString() {
+            return "Aws[region=" + region + "]";
         }
     }
 
@@ -227,8 +244,15 @@ public record Config(
 
     private static Sms sms(Map<String, String> env) {
         String gateway = choice(env, "SMS_GATEWAY", "", "", "mock", "http", "sns");
+        Aws aws = new Aws(env.getOrDefault("AWS_REGION", ""), env.getOrDefault("AWS_ACCESS_KEY_ID", ""),
+                env.getOrDefault("AWS_SECRET_ACCESS_KEY", ""), env.getOrDefault("AWS_SESSION_TOKEN", ""));
+        if (gateway.equals("sns") && !aws.complete()) {
+            throw new InvalidConfigException(Aws.SNS_NEEDS);
+        }
         if (gateway.equals("sns")) {
-            throw new InvalidConfigException("SMS_GATEWAY=sns is not supported by this service yet; use mock or http");
+            requirePrintable("AWS_ACCESS_KEY_ID", aws.accessKeyId());
+            requirePrintable("AWS_SECRET_ACCESS_KEY", aws.secretAccessKey());
+            requirePrintable("AWS_SESSION_TOKEN", aws.sessionToken());
         }
         List<String> recipients = list(env, "SMS_RECIPIENTS", "");
         for (String number : recipients) {
@@ -249,7 +273,18 @@ public record Config(
             }
         }
         return new Sms(gateway, recipients, url, headers(text(env, "SMS_HTTP_HEADERS")), text(env, "SMS_HTTP_BODY"),
-                intValue(env, "SMS_DAILY_LIMIT", Sms.DEFAULT_DAILY_LIMIT, 0, 100000));
+                intValue(env, "SMS_DAILY_LIMIT", Sms.DEFAULT_DAILY_LIMIT, 0, 100000), aws);
+    }
+
+    /**
+     * AWS credentials are printable ASCII. A stray newline would otherwise pass the start and then fail every send,
+     * first noticed when a critical alert is due. The error names the setting, never its value.
+     */
+    private static void requirePrintable(String name, String value) {
+        if (value.chars().anyMatch(c -> c < 0x20 || c > 0x7E)) {
+            throw new InvalidConfigException(name
+                    + " holds a character that cannot be sent, such as a newline or another control character");
+        }
     }
 
     /** {@code Name=value,Name2=value2}; a pair with no name or no equals sign is refused. */

@@ -392,7 +392,8 @@ public final class Providers {
                     }
                 }
                 if (!failures.isEmpty()) {
-                    throw new PortException(String.join("; ", failures), null);
+                    // One line per number, as Go's errors.Join writes them.
+                    throw new PortException(String.join("\n", failures), null);
                 }
             }
 

@@ -31,7 +31,7 @@ The single place that says **what is built, what was proven, what is open and wh
 | MCP server (`/api/mcp`; stdio through Go's `cmd/mcp-server`) | Yes | Yes (M39b, contract 17; the stdio server also works against Java) | Protocol `2024-11-05`; Claude Code 2.1.328 and MCP Inspector 2.16.0 call all four tools against both (39d) |
 | `traceparent` propagation, spans and OTLP span export | Yes (M39c export) | Yes (M39c, contract 18) | Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; read back from Jaeger 2.11.0 by `scripts/verify_jaeger.py` (39d) |
 | `/v1` tenant API for app integrations (contacts, rules, notify, preferences, feedback and analytics, callbacks and action links, learning suggestions, in-app feed, Slack direct messages) | Yes (M40a-1 to 40d-2, contract 19 to 27) | **No** (Go only; Java reads and claims only tenant `default` since 40a-3; not scheduled) | [app-integration.md](app-integration.md), [milestones/milestone-40.md](milestones/milestone-40.md) |
-| SMS (mock and HTTP gateways, daily cap) | Yes | Yes (41a) | Amazon SNS in Java is 41c |
+| SMS (mock, HTTP and SNS gateways, daily cap) | Yes | Yes (41a; SNS in 41c, fixture `providers/sns-publish.json`) | SNS is tested with a fake server only. No real SNS call is verified (F9) |
 | Novu (email through the trigger API, SMTP fallback) | Yes | Yes (41b, fixture `providers/novu-trigger.json`) | Fakes only; a real Novu call is not verified (F9) |
 | Channels API | Yes | **No** (41d) | |
 | Metrics and analytics | Yes | **No** (M42) | |
