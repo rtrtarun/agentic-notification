@@ -45,7 +45,7 @@ jobs:
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt needed"; exit 1; }
       - name: Vet
-        run: go vet -tags integration ./...
+        run: go vet -tags "integration audit" ./...
       - name: Lint
         uses: golangci/golangci-lint-action@v7
         with:
@@ -133,6 +133,59 @@ jobs:
       - name: Build
         working-directory: apps/web
         run: npm ci && npm test && npm run build
+      # Milestone 49h (D4). The gate: no critical advisory in a runtime dependency of the console.
+      # High advisories in runtime dependencies are gated by Trivy in the security job, which has an
+      # allow-list with reasons (.trivyignore.yaml); npm audit has no allow-list.
+      - name: Audit runtime dependencies (npm audit, fails on critical)
+        working-directory: apps/web
+        run: npm audit --omit=dev --audit-level=critical
+      # Report only: the build and test tools (Vite, Vitest, jsdom) have advisories that need major
+      # upgrades. Finding S7 in docs/security/review.md tracks them. They do not go into the built console.
+      - name: Audit all dependencies (npm audit, report only)
+        working-directory: apps/web
+        run: npm audit || echo "::warning title=npm audit::advisories in build and test tools, see finding S7"
+
+  # Milestone 49h (owner decision D4): secret, dependency and image scanning. Each scanner fails the
+  # job only on a finding that is not in its allow-list file. Each allow-list entry has a reason.
+  security:
+    runs-on: ubuntu-latest
+    env:
+      # Pinned by version and digest. A container image pinned by digest cannot change under us; a
+      # movable action tag can (a supply-chain risk), so the Trivy GitHub action is not used.
+      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      TRIVY_ARGS: --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile /src/.trivyignore.yaml --timeout 15m
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks reads the whole history
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-server/notification-service/go.mod
+          cache-dependency-path: go-server/notification-service/go.sum
+      # Known test fixtures and documentation examples are in .gitleaksignore, with a reason each.
+      # --redact keeps a found value out of the log. --log-opts=HEAD scans the history of the checked-out
+      # commit only; without it gitleaks scans every fetched branch, so one open branch fails every PR.
+      - name: Secret scan of the whole history (gitleaks)
+        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --no-banner --exit-code 1 --log-opts=HEAD .
+      # Go modules and the console's runtime npm dependencies. The Maven dependencies are scanned in the
+      # Java image below (the jar holds all of them): resolving pom.xml from Maven Central in this step
+      # got "429 Too Many Requests" in the local run.
+      - name: Dependency scan (Trivy, Go and npm)
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            fs $TRIVY_ARGS --skip-dirs /src/java-server /src
+      - name: Build the service images
+        run: |
+          docker build -t scan/notification-service-go:ci go-server/notification-service
+          docker build -t scan/notification-service-java:ci java-server/notification-service
+      - name: Image scan (Trivy, operating system packages, the Go binary and the Java jar)
+        run: |
+          for image in scan/notification-service-go:ci scan/notification-service-java:ci; do
+            echo "::group::$image"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src:ro" \
+              -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" image $TRIVY_ARGS "$image"
+            echo "::endgroup::"
+          done
 
   python-sdk:
     runs-on: ubuntu-latest

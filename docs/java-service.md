@@ -33,11 +33,16 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 - **Learning** (38a, 38c; files 14, 15): suggestions (`GET /api/learning/suggestions`, admin apply and dismiss, the same suggestion id as Go) and offline score tuning (admin `POST /api/learning/runs`, `GET /api/learning/runs`, `GET /api/learning/adjustments?status=`, admin approve, reject and retire). **Nothing changes until an admin approves**; the heuristic reads only an in-memory snapshot; critical events are never counted and a scope a critical or locked rule covers is never proposed; an explicit override still wins. The arithmetic and ids match Go's, and the tables are shared with one running run across both services.
 - **Agent steps and traces** (39a; file 16): `POST /api/events` (one step of an agent run: `traceId`, `parentEventId`, `agentName`, `severity`, telemetry in `metadata`) through the same pipeline as a webhook; an agent's `severity` is only data for rules and never sets the class. `GET /api/events?traceId=` (and `/events`) narrows the list to one run; `GET /api/traces` and `GET /api/traces/{id}` group steps into runs with depth, totals, worst class and status, ties broken exactly as in Go. One run is one thread (`<source>:trace:<run>`), and two steps merge only when they share the run, type, parent, step kind and attempt, with Go's key text, so Redis deduplicates a step across the two services (fixed in 39d, finding F15; before it, Java put every agent step of one source in one thread). The Python SDK works against this service (39d).
 - **MCP server** (39b; file 17): `POST /api/mcp`, one JSON-RPC 2.0 message per request, protocol `2024-11-05` whatever the client proposes, tools `publish_event`, `get_recent_events`, `notify_user` and `explain_decision`, acting only as the REST API does; a notification gets 202 with no body. Go's stdio `cmd/mcp-server` pointed at this service (`AGENTPULSE_URL`) gives a stdio MCP server too; Claude Code 2.1.328 and the MCP Inspector 2.16.0 used it through that server in 39d.
-- **Tracing and span export** (39c; file 18): every response except `/health` carries a W3C `traceparent` that continues a valid incoming one and keeps its sampled flag (only bit 0 means sampled); requests, the pipeline and its steps are spans with Go's names and attributes, the span context passed explicitly as a parameter (no `ThreadLocal`). With `OTEL_EXPORTER_OTLP_ENDPOINT` set, sampled spans go to a collector as OTLP/HTTP JSON through a bounded, never-blocking buffer; retries only after a network error, 429 or 5xx; no payload or error text is ever exported. Read back from Jaeger 2.11.0 by `scripts/verify_jaeger.py` in 39d.
-- **Other API:** `GET /health` (open; returns `version`), `GET /events` (cursor-compatible with Go), the rules API (`/api/rules`, `/reorder`, `/test`), `GET /api/policies`, `GET /api/deliveries`, `POST /api/deliveries/{id}/retry`.
+- **Tracing and span export** (39c; file 18): every response except `/health` and `/healthz` carries a W3C `traceparent` that continues a valid incoming one and keeps its sampled flag (only bit 0 means sampled); requests, the pipeline and its steps are spans with Go's names and attributes, the span context passed explicitly as a parameter (no `ThreadLocal`). With `OTEL_EXPORTER_OTLP_ENDPOINT` set, sampled spans go to a collector as OTLP/HTTP JSON through a bounded, never-blocking buffer; retries only after a network error, 429 or 5xx; no payload or error text is ever exported. Read back from Jaeger 2.11.0 by `scripts/verify_jaeger.py` in 39d.
+- **Metrics** (42b; file 30, `providers/metrics-render.txt`):
+  - `GET /metrics` uses the Go names, labels and buckets. It needs the API key or a session. [metrics.md](metrics.md) lists the differences in the values.
+  - A queue that cannot be read in 2 seconds leaves out only the gauge.
+  - `Authorization: Bearer <key>` works on each protected route, as in Go. `X-API-Key` wins when a request has both.
+  - The counters only observe. They do not change a decision.
+- **Other API:** `GET /health` and `GET /healthz` (open; returns `version`), `GET /events` (cursor-compatible with Go), the rules API (`/api/rules`, `/reorder`, `/test`), `GET /api/policies`, `GET /api/deliveries`, `POST /api/deliveries/{id}/retry`.
 
 ## What it does not do yet (Go only)
-Metrics and analytics, the interactive API reference (`/docs`, `/openapi.json`), the inbox, event retention (shown by `/api/policies`, not enforced), single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
+Analytics and activity, the interactive API reference (`/docs`, `/openapi.json`), the inbox, event retention (shown by `/api/policies`, not enforced), single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
 ## Open items
 
@@ -53,9 +58,9 @@ com.agentpulse.notification
                     Mcp, RawJson, Telemetry, Channels, and the Ports (interfaces)
   infrastructure/   Config, Database, the PostgreSQL stores (events, rules, deliveries, accounts, feedback,
                     digests, learning, tuning), RedisDeduper, JedisKeyStore, the memory stores, Providers
-                    (SMTP, Novu, Slack, Teams), SmsGateways (mock, HTTP, SNS), OtlpExporter
+                    (SMTP, Novu, Slack, Teams), SmsGateways (mock, HTTP, SNS), OtlpExporter, Metrics
   interfaces/       HttpApi (routing), ApiSupport (auth, bodies), NotifyApi, RulesApi, DeliveriesApi, AuthApi,
-                    FeedbackApi, AttentionApi, LearningApi, TuningApi, AgentApi, McpApi, ChannelsApi, Routes, Signature, Cursor, Query
+                    FeedbackApi, AttentionApi, LearningApi, TuningApi, AgentApi, McpApi, ChannelsApi, MetricsApi, Routes, Signature, Cursor, Query
   Main              the only place concrete classes are built
 ```
 - Plain JDK `HttpServer`, Jackson, HikariCP, Jedis and BouncyCastle (argon2id); no Spring.
@@ -87,6 +92,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 `mvn verify` passes with no database: the PostgreSQL classes and the Redis adapter are outside the 80 percent gate and their tests skip. Set `TEST_DATABASE_URL` (a database migrated by the Go `cmd/migrate`) and `TEST_REDIS_URL` to run them; CI always does.
 
 ## Tests
+- Offline (milestone 45f): **508 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.5 percent of lines.
 - Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (17 cases): a collector that never answers does not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
@@ -95,7 +101,11 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 
 ## Known behaviours
 - **App tenants (milestone 40a-3).** The Go service can store data for an app integration's tenants in the shared tables. This service reads, claims, retries and deletes only the console workspace's rows (`tenant_id = 'default'`); the tenant API itself is Go only and its contract files are skipped here. It needs a schema with `events.tenant_id`, so upgrade the Go service first.
-- The SSRF check is pre-flight (resolve, refuse private addresses, connect), not dial-time as in Go (finding F6, milestone 45). Redirects are never followed.
+- **Webhook posts (milestone 45f).** The service finds the host address one time. It refuses the host if one address is not public. It connects to the first address. TLS checks the certificate against the host name. The service follows no redirect and uses no proxy.
+  - The service tries only the first address. The Go service tries the next address if one fails.
+  - The service sends no credentials from the URL. The Go service sends them.
+  - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks. The JDK client used them before.
+  - The service now refuses a host that has a record in `fc00::/7`.
 - Rule patterns support `*` and `?` as `path.Match` does; character classes and escapes are rejected at load.
 - Both services edit `policy_rules`; only the service that changed a rule reloads immediately. The overrides cache is per process, so a change made elsewhere reaches this one on restart.
 - Traces, MCP reads and explanations look at the newest 1000 events, as in Go (finding F10, milestone 43).

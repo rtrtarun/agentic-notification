@@ -161,7 +161,7 @@ class HttpApiTest {
         HttpResponse<String> r = send("GET", base + "/nope", null, Map.of());
         assertEquals(404, r.statusCode());
         assertEquals("not found", JSON.readTree(r.body()).get("error").asText());
-        assertEquals(404, send("GET", base + "/healthz", null, Map.of()).statusCode(), "paths match exactly");
+        assertEquals(404, send("GET", base + "/health/", null, Map.of()).statusCode(), "paths match exactly");
     }
 
     @Test

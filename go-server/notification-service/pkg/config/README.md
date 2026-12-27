@@ -9,3 +9,5 @@
 **Slack direct messages (40d-2, `slack.go`):** `SLACK_BOT_TOKEN` (`xoxb-`, a secret, unset means off) and `SLACK_API_URL` (tests only; https on slack.com or http(s) on localhost or 127.0.0.1). Errors name the setting and never repeat a value.
 
 `ValidateSlackAPIURL` (`slack.go`) is exported so `delivery.NewSlackBotProvider` applies the same host rule as the configuration.
+
+**Migrations at start (49h, owner decision D5):** `MIGRATE_ON_START` (bool, default `true`). `false` sets `MigrateOnStartDisabled`, and the server does not run the migrations when it starts. Use it with a runtime database role without DDL rights (`deploy/postgres/runtime-role.sql`); run `cmd/migrate` (`./migrate` in the image) with the owner role before each rollout. The field is negative, like `DispatcherDisabled`, so a `Config` built in code migrates by default.

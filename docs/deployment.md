@@ -2,7 +2,7 @@
 
 > **Status after milestone 40a-4a** (merged to `master` 2026-12-06; released as `0.40.0`; whether the live service has picked them up is in "Where we have deployed" and the log below).
 >
-> Two services exist: the Go service (the one the console talks to) and the Java service (milestones 34 to 39b; see "The Java service" at the end). Both have accounts and sign-up with admin approval, the delivery retry queue, feedback, heuristic Attention Intelligence, learning, agent traces and an MCP server; only the Go service has single sign-on, SMS, Novu, optional Ollama or Claude, metrics, the inbox and retention. The environment variables for all of it are in "Production reference" at the end of this document, and each milestone document lists its own settings.
+> Two services exist: the Go service (the one the console talks to) and the Java service (milestones 34 to 39b; see "The Java service" at the end). Both have accounts and sign-up with admin approval, the delivery retry queue, feedback, heuristic Attention Intelligence, learning, agent traces and an MCP server; only the Go service has single sign-on, SMS, Novu, optional Ollama or Claude, analytics, the inbox and retention. The environment variables for all of it are in "Production reference" at the end of this document, and each milestone document lists its own settings.
 
 The platform has two deployable parts. They are hosted differently.
 
@@ -287,8 +287,9 @@ The budget, the worker, agent traces and the Novu provider are implemented. Thei
 
 ### Metrics (milestone 42a)
 - `GET /metrics` needs the API key or a signed-in session. No setting is added. [metrics.md](metrics.md) describes each series and what it means.
-- Prometheus sends the key as a Bearer token. The token is read from a file: `authorization: {type: Bearer, credentials_file: ...}`. `deploy/prometheus/prometheus.yml` is a complete example. Keep the key file out of version control. The Java target shows as down until milestone 42b.
+- Prometheus sends the key as a Bearer token. The token is read from a file: `authorization: {type: Bearer, credentials_file: ...}`. `deploy/prometheus/prometheus.yml` is a complete example. Keep the key file out of version control. The Java service serves the same names (milestone 42b).
 - `deploy/grafana/attention-overview.json` is a dashboard. Import it into Grafana and choose your Prometheus data source. No Prometheus or Grafana container ships with the project.
+- With several replicas, set `REDIS_URL`. Live updates then reach the consoles of every Go replica through the channel `stream:default`. A proxy must not buffer `GET /api/stream`.
 - With several replicas, sum the counters across them. Use `max` for `delivery_queue_jobs`, because every replica reads the same database.
 
 ### Seeing traces locally (slice 39d)
@@ -344,6 +345,22 @@ Claude Desktop, Cursor and other clients take the usual JSON:
 - Redis needs no backup. Backups contain personal data: never commit them.
 - The procedure, the settings and the restore of a live install are in the runbook: [Backup and recovery](runbook.md#backup-and-recovery).
 
+### Least-privilege database roles (milestone 49h)
+By default the Go service migrates the schema when it starts. It then needs the owner role of the tables, which can create, change and drop tables. Owner decision D5: in production (AWS, milestone 49j), run the services with a runtime role without DDL rights. On other platforms this is optional.
+
+1. Keep the role that owns the tables as the **migrator**.
+2. As the migrator, run [`deploy/postgres/runtime-role.sql`](https://github.com/rtrtarun/agentic-notification/blob/master/deploy/postgres/runtime-role.sql) on the service database. It makes the role `attention_runtime`. That role can read and write rows only. The file is idempotent and contains no password.
+3. Set the password in `psql` with `\password attention_runtime`. Keep it in your secret store only.
+4. Before each rollout, run the migrator as a one-off job with the migrator `DATABASE_URL`. The Go image contains it from 49h: `docker run --rm -e DATABASE_URL=... <image> ./migrate`. From source, run `go run ./cmd/migrate`. Go first, as always.
+5. Run the Go service with the runtime `DATABASE_URL` and `MIGRATE_ON_START=false`. The Java service can use the same runtime URL; it never migrates.
+
+With `MIGRATE_ON_START=true` (the default) and the runtime role, the service does not start: the migration fails with `permission denied`. The integration test `TestRuntimeRoleWithoutDDLRunsTheServiceOnlyWithMigrateOnStartOff` runs the SQL file and proves both cases, and that a critical event is sent inline with the runtime role.
+
+### Security scanning (milestone 49h)
+- CI job `security` runs gitleaks on the whole history, Trivy on the Go and npm dependencies, and Trivy on the Go and Java images. The web job runs `npm audit`. The allow-lists are `.gitleaksignore` and `.trivyignore.yaml`, with a reason for each entry.
+- The workflow `zap-baseline.yml` runs an OWASP ZAP baseline scan of the Compose stack each night and on demand. It is report only.
+- The findings and their states are in the [security review](security/review.md).
+
 ## Worked example: Render and Neon
 One concrete path through "Order of work". Dashboard labels change; match by meaning. Not tested on these providers.
 
@@ -380,5 +397,5 @@ Image: `ghcr.io/rtrtarun/agentic-notification/notification-service-java` (publis
 - **Do not run both services against one database with different delivery settings.** Both run a dispatcher on `delivery_jobs`; a queued job goes to whichever claims it first and can be dead-lettered by a service that lacks the channel. Run one implementation per database, or configure both alike.
 - **Do not run both services against one database until the Java service reserves critical events (milestone 45b).** The Go service stores a critical event as `sending` before it sends the event. The Java service treats any stored id as a duplicate. If a Go process stops during a send, and the retry reaches Java, the alert is never sent.
 - **Accounts (milestone 36):** the same sign-in, sign-up with admin approval and sessions as Go, shared database tables, settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`. No CORS and no single sign-on, so the console uses the Go service.
-- **Not in Java:** single sign-on, a language model for Attention Intelligence, metrics, retention (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
+- **Not in Java:** single sign-on, a language model for Attention Intelligence, analytics, retention (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
 - **Smoke checks:** same as the Go service for `/health`, `/events`, `/webhooks/github` and `/notify`; the shared contract in [contract/](contract/README.md) is the reference for behaviour.

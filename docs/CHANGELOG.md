@@ -11,6 +11,47 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - With `rediss://`, the client now uses a TLS dialer that obeys the context. Before, the TLS handshake held the call for 5 seconds.
   - Open item: the Java service still runs the dedup check before the `critical` send, with a 2 second Redis timeout.
   - No database or API change.
+- Milestone 49h: security review and scanning (`chore/m49h-security-scan`; record: [milestones/milestone-49.md](milestones/milestone-49.md); review: [security/review.md](security/review.md)).
+  - New CI job `security`: gitleaks v8.30.1 on the whole history, and Trivy 0.77.0 (image pinned by digest) on the Go and npm dependencies and on the Go and Java images. It fails on high and critical issues with a fix, unless they are in `.gitleaksignore` or `.trivyignore.yaml`. Each entry has a reason, and each Trivy entry has an expiry date.
+  - The web job runs `npm audit`: a gate on critical issues in runtime dependencies, and a full report only (finding S7).
+  - New workflow `zap-baseline.yml`: an OWASP ZAP 2.17.1 baseline scan of the Compose stack, each night and on demand, report only.
+  - New pages: a threat model by entry point (STRIDE), a selected ASVS level 2 checklist, and the review with 12 findings S1 to S12 (1 high, 7 medium, 3 low, 1 info). The findings are also in `implementation-sync.md`. `THREAT_MODEL.md` has the new threat TM-28.
+  - New setting `MIGRATE_ON_START` (Go, default `true`, owner decision D5). With `false`, the service does not migrate at start, so it can run with a role without DDL rights.
+  - New file `deploy/postgres/runtime-role.sql` for the operator. It makes the role `attention_runtime` with row rights only. Agents and CI never run it on a real database.
+  - The Go image now also contains the migrator: `docker run <image> ./migrate`.
+  - New test `TestRuntimeRoleWithoutDDLRunsTheServiceOnlyWithMigrateOnStartOff`. It runs the SQL file, proves that a start with migrations fails with the runtime role, and that the service starts with `MIGRATE_ON_START=false` and sends a critical event inline.
+  - `TestDocumentsNameRealTests` now also checks the tests named in `docs/security/`.
+  - No other product code changes: each finding gets its own fix PR.
+- Security (milestone 45f, finding F6, Java): the Java service now connects to the address that it checked.
+  - Before, the JDK HTTP client found the address again to connect. A changed DNS answer could reach a private address.
+  - The new `PinnedWebhookPoster` finds the address one time, checks it and connects to it. Slack and Teams use it.
+  - TLS still checks the certificate against the host name. Redirects are not followed.
+  - The service now also refuses IPv6 unique local addresses (`fc00::/7`), as the Go service does.
+  - A webhook post has a `User-Agent` header, as before.
+  - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks.
+  - There is no new setting, route, database change or contract change.
+- Milestone 46a: audit of findings L2 to L5 in Go and Java (`chore/m46a-audit`; record: [milestones/milestone-46.md](milestones/milestone-46.md#phase-46a-what-was-built)).
+  - No product code changed. The owner selects the 46b fixes from the findings table.
+  - Two findings are high. Each inbox request reads all state rows of the workspace. "Mark all read" writes one statement for each event, and one run returned `500` part way.
+  - New findings F17 to F21 are in [implementation-sync.md](implementation-sync.md#6-audit-findings).
+  - New query plan harness in `pkg/db`, behind the build tags `integration` and `audit`. The CI `go vet` step now compiles it.
+- Milestone 42b: the Java service serves `/metrics` and `/healthz`, and accepts a Bearer key (`feature/m42b-java-metrics`; record: [milestones/milestone-42.md](milestones/milestone-42.md)).
+  - `GET /metrics` uses the same names, help texts, labels, buckets and order as the Go service. It needs the API key or a session.
+  - The answers are 200, 401, 405 with `Allow: GET`, and 503. A queue that cannot be read leaves out only the gauge.
+  - `GET /healthz` gives the same answer as `GET /health`. It needs no key and has no trace.
+  - Each protected route accepts `Authorization: Bearer <key>`. `X-API-Key` wins when a request has both.
+  - The Java route labels are now the Go route labels. The request log writes a `/v1/` path as its route label.
+  - The counters only observe. A critical event is delivered and stored the same with and without them.
+  - A count that fails does not stop a save or a queue update. The service logs the first failure.
+  - `docs/contract/30-metrics.json` now runs on both services. It has new steps for the Bearer form and for `/notify`.
+  - No migration. No new setting. No new library.
+- Milestone 48f: live updates across Go replicas (`feature/m48f-live-updates`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - With `REDIS_URL` set, a console on one replica hears about events that a different replica decides.
+  - The replicas send cues on the Redis pub/sub channel `stream:default`. A cue has no notification content.
+  - Without `REDIS_URL`, live updates stay in one process, as before.
+  - If Redis fails, each console still hears its own replica. The console also continues to poll.
+  - A publish never delays an event. A critical event goes out inline while Redis hangs.
+  - No API, database or setting changes. The Java service does not publish cues.
 - Milestone 43b: the Go service reads events by id and by keyset page (finding F10, part 1; record: [milestones/milestone-43.md](milestones/milestone-43.md)).
   - Events older than the newest 1,000 are now reachable in `GET /events` and `GET /api/events`, with `traceId` too.
   - The same applies to the MCP tools `get_recent_events` and `explain_decision`, and to `GET /api/explain/{id}`.

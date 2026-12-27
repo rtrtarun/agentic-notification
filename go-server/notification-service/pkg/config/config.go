@@ -142,6 +142,11 @@ type Config struct {
 	// DispatcherDisabled stops this process claiming queued deliveries (DISPATCHER_ENABLED=false), so one
 	// service can own the queue when two share a database. Critical delivery is inline and unaffected.
 	DispatcherDisabled bool
+	// MigrateOnStartDisabled stops this process creating or updating the schema when it starts
+	// (MIGRATE_ON_START=false; the default true keeps the old behaviour). Use it when the service runs
+	// with a database role without DDL rights and cmd/migrate runs as a one-off job before each rollout
+	// (milestone 49h, decision D5). The zero value migrates, like DispatcherDisabled.
+	MigrateOnStartDisabled bool
 	// OTLPEndpoint is the collector the service sends spans to (OTEL_EXPORTER_OTLP_ENDPOINT);
 	// empty turns span export off. OTLPHeaders go with every export and are never logged.
 	OTLPEndpoint string
@@ -246,6 +251,13 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 	cfg.DispatcherDisabled = !dispatcherOn
+	migrateOn := true
+	if os.Getenv("MIGRATE_ON_START") != "" {
+		if migrateOn, err = envBool("MIGRATE_ON_START"); err != nil {
+			return nil, err
+		}
+	}
+	cfg.MigrateOnStartDisabled = !migrateOn
 	if err = loadOTLP(&cfg); err != nil {
 		return nil, err
 	}

@@ -4,7 +4,7 @@ Plan: [milestone-49-plan.md](milestone-49-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-27): 49g is built. It awaits review** (branch `chore/m49g-backup-drills`). The other phases are not started.
+**State (2026-12-27): 49g is merged (PR #72). 49h is built. It awaits review** (branch `chore/m49h-security-scan`). The other phases are not started.
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -14,8 +14,8 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 | 49d | OpenID providers: Keycloak and one hosted provider | not started |
 | 49e | SLOs, alert rules and dashboard | not started |
 | 49f | Load tests against the SLOs | not started |
-| 49g | Backup and restore drills (self-hosted) | built, awaiting review |
-| 49h | Security review and scanning | not started |
+| 49g | Backup and restore drills (self-hosted) | merged (PR #72) |
+| 49h | Security review and scanning | built, awaiting review |
 | 49i | AWS deployment templates and guide | not started |
 | 49j | AWS deployment, drills and smoke checks (owner-run) | not started |
 
@@ -105,3 +105,75 @@ The drill on the owner's machine:
 - [ ] No password is in a script, a doc or an argument list (the drill password is random, and the URL goes through the environment).
 - [ ] The runbook targets match D9: nightly, encrypted, 14 days; RPO one interval or 5 minutes; RTO less than 1 hour.
 - [ ] Decide on the optional weekly CI drill.
+
+## Phase 49h: security review and scanning
+
+### What was built
+- **The review** in `docs/security/`:
+  - [review.md](../security/review.md): the scanners, their local results, the concrete checks and the findings S1 to S12, each with evidence, severity, state and a proposed fix.
+  - [threat-model.md](../security/threat-model.md): STRIDE for each entry point and trust boundary. It links to the threat register (`TM-nn`).
+  - [asvs-l2.md](../security/asvs-l2.md): a selected OWASP ASVS level 2 checklist. 22 pass, 5 partial, 2 gaps, 2 operator items.
+- **Scanners (owner decision D4):**
+  - CI job `security` in `ci.yml`: gitleaks v8.30.1 on the whole history; Trivy 0.77.0 on the Go and npm dependencies; the Go and Java images built and scanned by Trivy.
+  - The web job: `npm audit --omit=dev --audit-level=critical` (gate) and a full `npm audit` (report only).
+  - New workflow `zap-baseline.yml`: ZAP 2.17.1 baseline of the Go and Java services in the Compose stack, each night and on demand, report only, reports as an artifact.
+  - Allow-lists with reasons: `.gitleaksignore` (fingerprints) and `.trivyignore.yaml` (a statement and an expiry date for each entry).
+- **Least-privilege database roles (owner decision D5):**
+  - New setting `MIGRATE_ON_START` (default `true`). With `false`, the Go service does not migrate at start (`Config.MigrateOnStartDisabled`, `server.go` `initEventRepository`).
+  - New operator file `deploy/postgres/runtime-role.sql`: the role `attention_runtime` with `SELECT`, `INSERT`, `UPDATE`, `DELETE` and sequence use only, and default privileges for new tables. It is idempotent and has no password.
+  - The Go image now contains `./migrate`, for a one-off job before each rollout.
+  - Docs: `deployment.md` "Least-privilege database roles", `configuration.md`, `manual/environment.md`, `pkg/config/README.md`.
+- `THREAT_MODEL.md`: a link to the review, TM-25 updated, new TM-28 (a compromised service changes tables).
+- `implementation-sync.md` section 6: the findings S1 to S12.
+
+### Decisions made while building
+- **Finding IDs start with `S`.** Other phases of milestones 48 and 49 add `F` findings at the same time. A separate prefix prevents a clash.
+- **gitleaks scans the history of the checked-out commit only (`--log-opts=HEAD`).** By default it scans every fetched branch. Then an unmerged branch could fail every pull request.
+- **The Trivy image, not the Trivy action.** The image is pinned by version and digest, so it cannot change. An action tag can move.
+- **Maven dependencies are scanned in the Java image.** Trivy resolves `pom.xml` from Maven Central, which answered `429 Too Many Requests` in the local run. The jar in the image holds every Maven dependency.
+- **`npm audit` has no allow-list.** So it gates only critical runtime issues. Trivy gates high runtime issues with its allow-list. The full `npm audit` is report only until the tool chain is upgraded (S7).
+- **The field is `MigrateOnStartDisabled`, not `MigrateOnStart`.** A `Config` built in code (many tests do this) then keeps today's behaviour, like `DispatcherDisabled`.
+- **The migrator is in the Go image.** Before 49h, `cmd/migrate` was not in the image, so a one-off migrate job needed the source.
+- **The SQL file keeps the owner role as the migrator.** It adds a runtime role only. No table changes owner, so the change is additive and can be undone with `DROP ROLE`.
+- **ZAP starts at `/docs` for Go and `/health` for Java.** `/` answers 404, and the spider then finds nothing.
+- **No product fix for the findings in this phase** (plan, section 6). The exception is D5, which the plan puts in this phase.
+
+### Database changes
+None to the schema. `deploy/postgres/runtime-role.sql` is for the operator to run **[owner-only]**. The test runs it on a throwaway database only.
+
+### APIs
+None. One new setting: `MIGRATE_ON_START`.
+
+### Scan log
+
+| Date | Scanner | Versions | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|
+| 2026-12-27 | gitleaks, whole history | v8.30.1 | after `.gitleaksignore`: 0 findings | 8 before on `master`, 1 on branch `chore/m46a-audit` (all fixtures or examples, S12) | none necessary |
+| 2026-12-27 | Trivy, Go and npm dependencies | 0.77.0 | with `.trivyignore.yaml` | 12 high before (S5, S6) | to come (S5, S6) |
+| 2026-12-27 | Trivy, Go image | 0.77.0, `alpine:3.21.9` | with `.trivyignore.yaml` | 1 high OS, 11 high Go (S8, S5) | to come (S8) |
+| 2026-12-27 | Trivy, Java image | 0.77.0, Ubuntu 22.04, Jackson 2.17.2 | with `.trivyignore.yaml` | 8 high (S9) | to come (S9) |
+| 2026-12-27 | `npm audit` | npm 11.16.0, Node 24 (CI: Node 20) | runtime gate (critical) | full: 3 critical, 7 high (S7) | to come (S7) |
+| 2026-12-27 | ZAP baseline, Go service | 2.17.0 locally (CI: 2.17.1) | 0 fail | 8 warnings (S1, S11) | to come (S1, S11) |
+
+The local commands: gitleaks with `GOTOOLCHAIN=go1.26.12 go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact`; Trivy and ZAP in Docker; the Go service image on port 18080 against a throwaway PostgreSQL 16 container.
+
+### Not done in this phase
+- **No fix for S1, S2, S4 to S11.** Each gets a `fix/` PR. The proposed order is in the review.
+- **The ZAP scan of the Java service** did not run locally (port 8080 was in use by another project). The nightly workflow scans it.
+- **The CI jobs did not run on GitHub.** The branch is not pushed. Each scanner ran locally with the same flags and passed with the allow-lists.
+- **The runtime role is not used in production yet.** The owner runs the SQL file and changes the deployment (49j for AWS; optional on Render and Neon).
+- **The `-race` flag** was not used locally (no C compiler on Windows). CI runs it.
+
+### Tests
+- **Unit:** `TestMigrateOnStartDefaultsOnAndCanBeTurnedOff`; `MIGRATE_ON_START=maybe` is refused (`TestLoadConfigRejectsInvalidValues`); `TestEveryEnvironmentVariableIsDocumented`; `TestDocumentsNameRealTests` now covers `docs/security/`.
+- **Integration (PostgreSQL 16):** `TestRuntimeRoleWithoutDDLRunsTheServiceOnlyWithMigrateOnStartOff` runs the SQL file twice, starts the service with the runtime role (migrations on: `permission denied`; off: it starts), and checks that `CREATE`, `ALTER`, `DROP` and `TRUNCATE` fail for the role.
+- **Critical path:** the same test sends a critical event as the runtime role. It is `sent` inline. The pipeline did not change.
+- **Contract:** unchanged; no header changed in this phase.
+
+### Review checklist
+- [ ] The allow-list reasons are true (each `.trivyignore.yaml` statement, each `.gitleaksignore` comment).
+- [ ] The expiry dates are acceptable: 2027-01-31 for S8 and S9, 2027-02-28 for S5 and S6.
+- [ ] The severities and the order of the fix PRs in the review.
+- [ ] `MIGRATE_ON_START` defaults to `true`; nothing changes for current deployments.
+- [ ] `runtime-role.sql` gives row rights only, and contains no secret.
+- [ ] Decide when production moves to the runtime role (D5: AWS in 49j).
