@@ -33,6 +33,8 @@ docker compose up --build postgres redis go-notification-service java-notificati
 curl localhost:8081/health
 ```
 
+On Kubernetes: the optional manifests are in [`k8s/java/`](../../k8s/README.md). Apply them after `k8s/go/`.
+
 Settings use the Go service's names: `PORT`, `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `DEFAULT_NOTIFY_EMAIL`, `SMTP_*`, `SLACK_WEBHOOK_URL`, `LOG_LEVEL`. With no `API_KEY` the API refuses requests and with no `GITHUB_WEBHOOK_SECRET` the webhook does, unless `ALLOW_UNAUTHENTICATED_API=true` or `ALLOW_UNSIGNED_WEBHOOKS=true`. With no `DATABASE_URL` events are kept in memory.
 
 ## Test

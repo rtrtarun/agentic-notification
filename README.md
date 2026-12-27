@@ -7,7 +7,7 @@
 ![Java](https://img.shields.io/badge/Java-17-ED8B00?logo=openjdk&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![Python SDK](https://img.shields.io/badge/Python%20SDK-stdlib%20only-3776AB?logo=python&logoColor=white)
-![License](https://img.shields.io/badge/license-not%20chosen%20yet-lightgrey)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > **Notifications are cheap. Human attention is expensive.** This platform decides *when, where, whether and how* someone should be interrupted, and sits above delivery providers such as email, Slack, SMS and Novu.
 
@@ -426,7 +426,13 @@ Commit messages are short and imperative, and carry no `Co-Authored-By` trailer.
 
 ## License
 
-**No license has been chosen yet**, so by default all rights are reserved and nobody else may legally use, copy or modify the code. The design brief calls this an open-core project that stays self-hostable; before accepting outside contributions, add a `LICENSE` file (MIT or Apache 2.0 are the usual choices for that model) and update the badge above.
+The project uses the MIT License. The full text is in [LICENSE](LICENSE).
+
+You can use, copy, change, merge, publish, distribute, sublicense and sell the code. You must keep the copyright notice and the licence text in all copies. The software has no warranty.
+
+Third-party parts keep their own licences. For example, the embedded Swagger UI uses the Apache License 2.0. Its licence and notice are in `go-server/notification-service/pkg/apidocs/assets/` (`SWAGGER-UI-LICENSE` and `SWAGGER-UI-NOTICE`).
+
+All people who take part in the project must obey the [code of conduct](CODE_OF_CONDUCT.md).
 
 ---
 
