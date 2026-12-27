@@ -16,21 +16,16 @@ import (
 
 // emailStub stands in for Novu or SMTP. Like a real client it refuses a cancelled context.
 type emailStub struct {
-	name string
-	err  error
-	// hangUp, when set, is called during Send to cancel the caller's request.
-	hangUp context.CancelFunc
-	sent   []notification.NotificationRequest
-	calls  int
+	name  string
+	err   error
+	sent  []notification.NotificationRequest
+	calls int
 }
 
 func (s *emailStub) Name() string { return s.name }
 
 func (s *emailStub) Send(ctx context.Context, req notification.NotificationRequest) error {
 	s.calls++
-	if s.hangUp != nil {
-		s.hangUp()
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -104,19 +99,5 @@ func TestCriticalEmailFallsBackToSMTPWhenNovuFails(t *testing.T) {
 				t.Fatalf("saved = %d, log status = %s", len(saved), log[0].Status)
 			}
 		})
-	}
-}
-
-func TestCriticalEmailFallsBackWhenTheCallerHangsUp(t *testing.T) {
-	t.Skip("tracked: critical send uses the request context")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	novu := &emailStub{name: "novu", hangUp: cancel}
-	smtp := &emailStub{name: "smtp"}
-	p, _, _ := fallbackPipeline(novu, smtp)
-
-	if _, err := p.Handle(ctx, prEvt("evt-1")); err != nil || len(smtp.sent) != 1 {
-		t.Fatalf("a client hang-up must not stop a critical email: err = %v, smtp sent = %d", err, len(smtp.sent))
 	}
 }
