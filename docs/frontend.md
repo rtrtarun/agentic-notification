@@ -172,15 +172,26 @@ Visible keyboard focus (3px Signal blue ring), native `<dialog>` for settings (f
 cd apps/web
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 230 unit tests (clients, helpers, demo data, translations)
+npm test           # unit tests (clients, helpers, demo data, translations) and component tests
 npm run build      # type-check and production build
 ```
 
 Point it at a service with `VITE_BACKEND_URL` (default `http://localhost:8080`). To see it with data, run the service with `API_KEY=dev-key ALLOW_UNSIGNED_WEBHOOKS=true CORS_ALLOWED_ORIGINS=http://localhost:3000`, post a few events to `/webhooks/github`, then enter `dev-key` in Connection settings.
+
+### Writing a component test
+
+Logic belongs in `src/lib/` with a plain unit test. A component test covers what only shows on screen: which actions a person is offered, what a state says, what a click hands over.
+
+- Name it `*.test.tsx`, beside the component, and make the first line `// @vitest-environment jsdom`. Vitest runs everything else in Node, which keeps the `lib/` tests fast.
+- Render with `renderWithProviders` from `src/test/render.tsx`. It wraps the language, router, app state and toast providers, starts in demo mode, resets browser storage and the demo inbox after each test, and replaces `fetch` with a stub that always fails (returned as `network`, so a test can check that nothing was requested).
+- Data comes from the demo clients in `lib/`, or from a fake passed as a prop (see `LoginPage.test.tsx`). Never stub a response in `fetch`.
+- Find elements by role and label, the way a person or a screen reader would. No snapshots.
+- A test that says something is *absent* needs a control that shows the same query finds it when it should be there (see `NotificationDrawer.test.tsx`).
+- jsdom does no layout: it has no `matchMedia` and no `<dialog>` methods. Layout, motion and touch behaviour are still checked in a browser.
 
 ## Known limits
 
 - The inbox, All notifications and `GET /events` page by cursor or page number; the Traces screen has no filters or search yet.
 - Live updates use server-sent events; the screens that poll refresh every 15 to 60 seconds as a fallback.
 - Feedback is stored, becomes overrides, and feeds the suggestions on the Rules screen (architecture section 3).
-- Component rendering is not unit-tested (no DOM test runner); behaviour is covered at the `lib/` level and was checked in a browser at desktop and mobile widths.
+- Component tests cover the critical event's detail sheet, the sign-in states, the welcome screen and the demo banner. Other screens are covered at the `lib/` level and were checked in a browser at desktop and mobile widths.
