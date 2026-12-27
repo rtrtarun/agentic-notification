@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -8,7 +9,7 @@ import (
 
 func render(r *Registry) string {
 	var b strings.Builder
-	r.WritePrometheus(&b)
+	_ = r.WritePrometheus(context.Background(), &b)
 	return b.String()
 }
 

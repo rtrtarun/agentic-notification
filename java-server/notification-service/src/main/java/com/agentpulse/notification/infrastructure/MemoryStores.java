@@ -126,6 +126,12 @@ public final class MemoryStores {
         }
 
         @Override
+        public synchronized int countSent(String channel, Instant since) {
+            return (int) jobs.values().stream().filter(j -> j.channel().equals(channel)
+                    && Delivery.Status.SENT.equals(j.status()) && !j.updatedAt().isBefore(since)).count();
+        }
+
+        @Override
         public synchronized Map<String, Integer> counts() {
             Map<String, Integer> out = new HashMap<>();
             jobs.values().forEach(j -> out.merge(j.status(), 1, Integer::sum));

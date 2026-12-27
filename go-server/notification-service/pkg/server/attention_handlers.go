@@ -50,7 +50,7 @@ func (s *Server) initAttention(outbox *delivery.Outbox) {
 		classifier, summarizer, s.explainer = m, m, m
 	}
 	s.classifier = attention.Guarded(classifier)
-	s.digests = attention.NewGenerator(s.eventRepo, store, s.classifier, summarizer, digestNotifier{outbox}, s.logger)
+	s.digests = attention.NewGenerator(s.eventRepo, store, s.classifier, summarizer, digestNotifier{outbox}, s.logger).WithRecorder(s.metrics)
 	s.digestScheduler = attention.NewScheduler(s.digests, s.cfg.AttentionDigestEvery, s.logger)
 }
 

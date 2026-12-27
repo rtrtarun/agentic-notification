@@ -27,6 +27,27 @@ const (
 	maxErrorChars   = 300
 )
 
+// Recorder is told how dispatcher attempts ended, for metrics. Its methods must not block or
+// do I/O. *metrics.Registry implements it.
+type Recorder interface {
+	// DeliveryAttempted reports a finished attempt: sent, retry or dead.
+	DeliveryAttempted(channel, result string)
+	// DeliveryCapped reports a job dead-lettered by the channel's daily cap.
+	DeliveryCapped(channel string)
+}
+
+// Results of an attempt, as given to Recorder.DeliveryAttempted.
+const (
+	resultSent  = "sent"
+	resultRetry = "retry"
+	resultDead  = "dead"
+)
+
+type noRecorder struct{}
+
+func (noRecorder) DeliveryAttempted(string, string) {}
+func (noRecorder) DeliveryCapped(string)            {}
+
 // Dispatcher sends queued jobs. A failed job is retried with exponential
 // backoff; after MaxAttempts, or on a permanent error, it is dead-lettered and
 // stays visible until a person retries it.
@@ -49,6 +70,7 @@ type Dispatcher struct {
 	// tenantSlack sends the Slack direct messages of tenant jobs; links builds their buttons.
 	tenantSlack Provider
 	links       ActionLinker
+	recorder    Recorder
 }
 
 // ActionLinker builds the link buttons of a queued tenant Slack message when it is sent (milestone
@@ -88,7 +110,16 @@ func NewDispatcher(store Store, targets Targets, providers map[string]Provider, 
 	return &Dispatcher{
 		store: store, targets: targets, providers: providers, logger: logger,
 		maxAttempts: DefaultMaxAttempts, backoffBase: DefaultBackoffBase, interval: pollInterval, now: time.Now,
+		recorder: noRecorder{},
 	}
+}
+
+// WithRecorder counts how attempts end. A nil recorder is ignored.
+func (d *Dispatcher) WithRecorder(r Recorder) *Dispatcher {
+	if r != nil {
+		d.recorder = r
+	}
+	return d
 }
 
 // WithRetryPolicy overrides the attempt limit and the first backoff step.
@@ -225,11 +256,13 @@ func (d *Dispatcher) process(ctx context.Context, j Job) {
 	now := d.now()
 	switch {
 	case err == nil:
+		d.recorder.DeliveryAttempted(j.Channel, resultSent)
 		if e := d.store.Complete(ctx, j.ID, now); e != nil {
 			d.logger.Error("mark delivery sent failed", "id", j.ID, "error", e)
 		}
 		return
 	case errors.Is(err, ErrPermanent) || j.Attempts >= d.attemptLimit(j.Channel):
+		d.recorder.DeliveryAttempted(j.Channel, resultDead)
 		d.fail(ctx, j, err, nil, now)
 		d.logger.Warn("delivery dead-lettered", "id", j.ID, "channel", j.Channel, "attempts", j.Attempts, "error", RedactError(err))
 		if d.onDead != nil {
@@ -242,6 +275,7 @@ func (d *Dispatcher) process(ctx context.Context, j Job) {
 			wait = ra.After
 		}
 		retryAt := now.Add(wait)
+		d.recorder.DeliveryAttempted(j.Channel, resultRetry)
 		d.fail(ctx, j, err, &retryAt, now)
 		d.logger.Warn("delivery failed; will retry", "id", j.ID, "channel", j.Channel, "attempts", j.Attempts, "error", RedactError(err))
 	}
@@ -288,6 +322,7 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 			return err
 		}
 		if n >= limit {
+			d.recorder.DeliveryCapped(j.Channel)
 			return fmt.Errorf("%w: daily limit of %d %s messages reached", ErrPermanent, limit, j.Channel)
 		}
 	}
@@ -373,7 +408,7 @@ func startOfDay(t time.Time) time.Time {
 var urlPattern = regexp.MustCompile(`https?://[^\s"']+`)
 
 // emailPattern matches an address well enough to mask one quoted in a provider error.
-var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+`)
+var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*`)
 
 // RedactError returns the error text with every URL reduced to its scheme and
 // host (a webhook's path is its credential), every email address replaced by

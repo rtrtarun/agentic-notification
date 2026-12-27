@@ -49,3 +49,13 @@ The attention worker (milestone 29): `Handle` can defer the attention step with 
 `Tenants.Slack` (a `TenantSlack`, in practice the `delivery.SlackBotProvider`; the pipeline never imports a provider) and `Tenants.SlackLinks` turn the `slack` channel on for app people. Standard events: `routeTenant` queues one job per possible channel (`email`, `slack`), with one budget count and the same quiet hours; Slack is possible when the bot is set, the request and rule allow `slack` and the person has a Slack id. **Critical events:** `deliverTenantCriticalEmail` is exactly the old inline email path; only after it succeeds `sendCriticalSlack` (`tenant_slack.go`) builds the buttons (guarded) and sends the DM on its own goroutine with a 10 s context detached from the request, reads the Slack id there, logs a failure redacted and records it as a dead direct delivery on channel `slack`. It never returns an error, never queues, and cannot delay the email or the answer; `WaitBackground` waits for these sends. Tests: `tenant_slack_test.go` (a blocked, failing, panicking, timing-out Slack never delays or fails a critical event; a failed email sends no Slack; no model or budget call).
 
 **Hardening (40d-2).** The critical Slack DM starts only after `eventRepo.Complete` succeeded. A failed `Complete` sends no Slack message. The inline email is unchanged. At most `maxCriticalSlackSends` (16) run at once. Extra ones are skipped, and the service logs a warning with a count only. The service writes the delivery-log row of the DM on a fresh 5-second context. So a Slack call that used its whole timeout still leaves its failure record. `WaitBackgroundFor(timeout)` drains the sends at shutdown and returns how many were left.
+
+## Metrics (milestone 42a)
+
+`WithRecorder(Recorder)` counts. It never decides.
+
+- `Decided`: once for each decision that `Handle` returns. Not for a redelivery or an error.
+- `BudgetChecked`: for each budget check. Never for a critical event.
+- `InlineDelivered`: for each finished inline delivery of a critical event. This includes the background Slack message of a tenant critical event. A failed read of the person's Slack id counts as a failed delivery.
+
+The calls are in memory. Each call comes after the delivery or decision that it reports. `recorder_test.go` proves that a critical event is delivered and stored in the same way, with or without the recorder.

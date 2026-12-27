@@ -5,7 +5,7 @@ React and TypeScript operator console for the Attention Orchestration Platform. 
 ```bash
 npm install
 npm run dev      # http://localhost:3000
-npm test         # unit tests for src/lib
+npm test         # unit tests (src/lib) and component tests (*.test.tsx)
 npm run build    # type-check and production build
 ```
 

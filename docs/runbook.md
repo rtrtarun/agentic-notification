@@ -74,6 +74,16 @@ The database connection goes through a pooler (for Neon, a host with `-pooler`),
 - **"Something went wrong" (500):** a store failure; the link is not used up. The log line `action request failed` has the error text, never the token.
 - **The proxy answers 401 or 403:** it must let `/v1/actions/` through without an API key. Do not log the request path there: it holds the token.
 
+### Metrics show dead letters, a growing queue, dropped spans or missing gauge lines (milestone 42a)
+[metrics.md](metrics.md) describes every series. It also gives the query that shows each one.
+- **`delivery_jobs_total{result="dead"}` rising:** the dispatcher gives up on jobs. The `channel` label shows which channel. The log line `delivery dead-lettered` has `channel`, `attempts` and a redacted error. A channel that is not configured on this replica makes its jobs dead at once. Check that every replica has the same channel settings.
+- **`delivery_capped_total{channel="sms"}` rising:** the daily SMS cap (`SMS_DAILY_LIMIT`, default 50) holds messages. The cap never applies to critical events. Raise the limit only when you want that spend.
+- **`delivery_queue_jobs{status="pending"}` growing:** no dispatcher drains the queue. Check that at least one replica runs with `DISPATCHER_ENABLED=true`. Check that the dispatcher log lines appear.
+- **`delivery_inline_total{result="failed"}` above zero:** a critical event could not be delivered inline. Treat it as a critical alert. See "Critical alerts are not arriving" above. The pipeline logs each failed direct delivery.
+- **`span_export_spans_total{result="dropped"}` growing:** the collector is slower than the traffic. See "No spans reach the collector" above.
+- **`delivery_queue_jobs` lines missing from `/metrics`:** the queue read failed, or took longer than 2 seconds. The rest of the answer is still 200. The log line `metrics gauge unavailable` has the error. Check the database.
+- **`/metrics` answers 401:** the key is missing or wrong, or the Prometheus credentials file is out of date. **405:** the scraper used a method other than GET.
+
 ### Webhooks return 401
 Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitHub webhook settings. Logs show `rejected webhook with invalid signature`.
 
@@ -179,9 +189,16 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
 ## Deploying
 
 0. Pick the release: images are tagged with the version from the `VERSION` file (for example `0.40.0`, `0.40`, `latest`, `sha-<commit>`); deploy a version tag, not `latest`. After the rollout `GET /health` must return that `version`. See [deployment.md](deployment.md#releases-and-images).
-1. Create the Secret (`k8s/secret.example.yaml` shows the keys). Never commit real values.
-2. Apply the ConfigMap and Deployment. Rolling updates are safe: migrations are idempotent and run under an advisory lock.
-3. Verify: `/health` is 200, then send a signed test webhook.
+1. Create the Secret `notification-service-secrets` out of band. The file `k8s/secret.example.yaml` shows the keys and the command. Never commit real values.
+2. For Kubernetes, set the image tags in `k8s/go/deployment.yaml` to the release. Set the tags in `k8s/java/deployment.yaml` too, if you run Java. See [k8s/README.md](../k8s/README.md).
+3. Apply the Go manifests with `kubectl apply -f k8s/go/`. Rolling updates are safe: migrations are idempotent and run under an advisory lock.
+4. When the Go pods are ready, apply the Java manifests with `kubectl apply -f k8s/java/`. Skip this step if you do not run Java.
+   - **The Java pods restart at first.** The Java service never migrates. It waits up to 60 seconds for the schema, then exits. Kubernetes restarts it. The restarts stop when the Go service has migrated.
+   - If the restarts do not stop, check these items:
+     - The Go pods are ready.
+     - The Go pods use the correct `DATABASE_URL`.
+     - Both services read the same Secret.
+5. Verify: `/health` is 200, then send a signed test webhook.
 
 ## Backup and recovery
 

@@ -94,6 +94,9 @@ type Store interface {
 	// List returns the newest jobs first.
 	List(ctx context.Context, limit int) ([]Job, error)
 	Counts(ctx context.Context) (map[Status]int, error)
+	// Depth counts the pending, sending and dead jobs of every tenant, for the queue gauge:
+	// it describes the deployment, carries no tenant and is never shown to a person.
+	Depth(ctx context.Context) (map[Status]int, error)
 	// CountSent counts jobs of every tenant sent through channel since the given time: the
 	// daily cap it serves limits what the deployment spends.
 	CountSent(ctx context.Context, channel string, since time.Time) (int, error)
@@ -260,6 +263,19 @@ func (m *MemoryStore) Counts(_ context.Context) (map[Status]int, error) {
 	out := map[Status]int{}
 	for _, j := range m.jobs {
 		if j.IsDefaultTenant() {
+			out[j.Status]++
+		}
+	}
+	return out, nil
+}
+
+// Depth implements Store. It deliberately counts every tenant.
+func (m *MemoryStore) Depth(_ context.Context) (map[Status]int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[Status]int{}
+	for _, j := range m.jobs {
+		if j.Status == StatusPending || j.Status == StatusSending || j.Status == StatusDead {
 			out[j.Status]++
 		}
 	}
