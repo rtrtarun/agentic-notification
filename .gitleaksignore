@@ -1,0 +1,21 @@
+# gitleaks allow-list (milestone 49h). One fingerprint per line: commit:file:rule:line.
+# Each entry is a test fixture or a documentation example, not a real secret. Add an entry only with a
+# reason in the comment above it. Review: docs/security/review.md, section "Scanners".
+
+# AWS signing test vector with the documented example key id AKIDEXAMPLE (contract file for SNS).
+14289a7b6744774512b9adc76c313758688904ca:docs/contract/providers/sns-publish.json:generic-api-key:45
+# A fake Slack bot token in a config unit test.
+2ea13e765e95f0b3ad2a28384d173e6d400a06b5:go-server/notification-service/pkg/config/slack_config_test.go:generic-api-key:9
+# A fixed signing secret in the action token unit test.
+92413a12df5153d3dc80dfcd33ba0245e1267ff8:go-server/notification-service/pkg/actions/token_test.go:generic-api-key:13
+# The public callback signature test vector (0123456789abcdef...), for app developers.
+b2b403f434692f732986ab3b203288d562e81f1c:docs/app-integration.md:generic-api-key:275
+30059d925a6b4b5f055ec57f2827c74843051d5b:go-server/notification-service/pkg/callbacks/README.md:generic-api-key:26
+30059d925a6b4b5f055ec57f2827c74843051d5b:go-server/notification-service/pkg/callbacks/signer_test.go:generic-api-key:11
+# The documented local API key (local-dev-key) in an example curl command.
+cd41e6888c95114f8cc745d7de9cfb9736ea4d31:agents.md:curl-auth-header:157
+# A fake AWS key id in the redaction test of the model prompt (proves the key is redacted).
+2dd62d4961917e0074a87b90fe427c299ac3d0fe:go-server/notification-service/pkg/attention/llm/model_test.go:aws-access-token:248
+# The local example key `audit-key` in a command of the 46a audit record (branch chore/m46a-audit, not
+# merged when this list was made). Listed so that the merge of that branch does not fail this scan.
+cdfbf502b763c43723f43150d3c36f972b67da10:docs/milestones/milestone-46.md:curl-auth-header:293

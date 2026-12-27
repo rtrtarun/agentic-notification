@@ -140,6 +140,10 @@ nav:
           - 0012 Learning needs approval: adr/0012-learning-needs-admin-approval.md
           - 0013 Embedded API reference: adr/0013-api-reference-embedded-and-off-by-default.md
       - Threat model: THREAT_MODEL.md
+      - Security review (49h):
+          - Findings and scanners: security/review.md
+          - Threat model by entry point: security/threat-model.md
+          - ASVS level 2 checklist: security/asvs-l2.md
       - Edge cases: EDGE_CASES.md
       - Java service: java-service.md
       - Web console: frontend.md

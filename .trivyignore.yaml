@@ -1,0 +1,86 @@
+# Trivy allow-list (milestone 49h, owner decision D4). CI fails on a high or critical advisory that has a
+# fix, unless it is in this file. Each entry has a statement (the reason) and an expiry date: after the
+# date the entry stops working and CI fails again, so the reason must be checked again.
+# Findings and fixes: docs/security/review.md.
+
+vulnerabilities:
+  # Finding S5: golang.org/x/crypto v0.31.0. All these advisories are in the ssh, ssh/agent,
+  # ssh/knownhosts and openpgp packages. The service imports only argon2 from the module, and
+  # govulncheck (CI job go-service) finds no reachable call. Fix: bump the module in a fix PR.
+  - id: CVE-2025-22869
+    statement: "S5: x/crypto/ssh is not imported; govulncheck finds no reachable call"
+    expired_at: 2027-02-28
+  - id: CVE-2025-47913
+    statement: "S5: x/crypto/ssh/agent is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-39828
+    statement: "S5: x/crypto/ssh is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-39829
+    statement: "S5: x/crypto/ssh is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-39830
+    statement: "S5: x/crypto/ssh is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-39831
+    statement: "S5: x/crypto/ssh is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-39832
+    statement: "S5: x/crypto/ssh/agent is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-39835
+    statement: "S5: x/crypto/ssh is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-42508
+    statement: "S5: x/crypto/ssh/knownhosts is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-46597
+    statement: "S5: x/crypto/ssh is not imported"
+    expired_at: 2027-02-28
+  - id: CVE-2026-56854
+    statement: "S5: x/crypto/ssh is not imported"
+    expired_at: 2027-02-28
+
+  # Finding S6: react-router 6.30.6 in the console. The fix is in major version 7 (a migration).
+  # The console navigates only to fixed paths (no redirect to a value from the URL) and does no
+  # server-side rendering, so the open redirect and hydration advisories do not apply. The ReDoS
+  # runs in the browser of the person only.
+  - id: CVE-2026-139998
+    statement: "S6: ReDoS in matchPath runs only in the person's browser; upgrade to react-router 7 in a fix PR"
+    expired_at: 2027-02-28
+
+  # Finding S8: the Go image is built on alpine:3.21, which is past its end of support. BusyBox is
+  # used only by the image HEALTHCHECK (wget); the service does not run the BusyBox HTTP server.
+  # Fix: move the base image to a supported Alpine release in a fix PR.
+  - id: CVE-2026-140044
+    statement: "S8: BusyBox httpd is not run; move the base image to a supported Alpine in a fix PR"
+    expired_at: 2027-01-31
+
+  # Finding S9: Jackson 2.17.2 in the Java service. The two code execution advisories need
+  # polymorphic typing, which the Java service does not turn on (no default typing, no @JsonTypeInfo).
+  # The denial-of-service advisories apply to JSON from authenticated callers. Fix first: bump Jackson
+  # to 2.18.11 or later in a fix PR. The short expiry makes CI fail again if the fix waits.
+  - id: CVE-2026-54512
+    statement: "S9: needs polymorphic typing, not used; bump Jackson in a fix PR"
+    expired_at: 2027-01-31
+  - id: CVE-2026-54513
+    statement: "S9: needs polymorphic typing, not used; bump Jackson in a fix PR"
+    expired_at: 2027-01-31
+  - id: CVE-2026-68494
+    statement: "S9: async parser not used; bump Jackson in a fix PR"
+    expired_at: 2027-01-31
+  - id: CVE-2026-68497
+    statement: "S9: no javax.xml.datatype fields are bound; bump Jackson in a fix PR"
+    expired_at: 2027-01-31
+  - id: CVE-2026-89407
+    statement: "S9: denial of service by authenticated callers only; bump Jackson in a fix PR"
+    expired_at: 2027-01-31
+  - id: CVE-2026-89425
+    statement: "S9: denial of service by authenticated callers only; bump Jackson in a fix PR"
+    expired_at: 2027-01-31
+  - id: CVE-2026-91776
+    statement: "S9: name-based polymorphism not used; bump Jackson in a fix PR"
+    expired_at: 2027-01-31
+  - id: CVE-2026-91777
+    statement: "S9: @JsonIdentityInfo not used; bump Jackson in a fix PR"
+    expired_at: 2027-01-31

@@ -51,6 +51,7 @@ All other variables have a safe default.
 | `REDIS_URL` (**secret**) | none | Shares the dedup window, the budget and (Go only) live updates across replicas. | With two or more replicas. | If it is set but unreachable, the start fails. At run time, an outage lets events through. |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate. | Increase it for noisy sources. | A long window merges more events. It never merges a critical event. |
 | `RULES_PATH` | built-in rules | A YAML rules file. The service checks the attention classes. | To start with your own rules. | After the first start, the stored rules win. |
+| `MIGRATE_ON_START` | `true` | The Go service creates or updates the schema at start. | Set `false` when the service uses a runtime database role without DDL rights (`deploy/postgres/runtime-role.sql`). | With `false`, run `cmd/migrate` before each rollout. Otherwise the service starts on an old schema. |
 | `DISPATCHER_ENABLED` | `true` | Runs the delivery queue worker. | Set `false` on one service when the Go and Java services share a database. | Tenant email that is not critical needs it on one Go replica or more. |
 
 ## Delivery

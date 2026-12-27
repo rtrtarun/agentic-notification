@@ -345,6 +345,22 @@ Claude Desktop, Cursor and other clients take the usual JSON:
 - Redis needs no backup. Backups contain personal data: never commit them.
 - The procedure, the settings and the restore of a live install are in the runbook: [Backup and recovery](runbook.md#backup-and-recovery).
 
+### Least-privilege database roles (milestone 49h)
+By default the Go service migrates the schema when it starts. It then needs the owner role of the tables, which can create, change and drop tables. Owner decision D5: in production (AWS, milestone 49j), run the services with a runtime role without DDL rights. On other platforms this is optional.
+
+1. Keep the role that owns the tables as the **migrator**.
+2. As the migrator, run [`deploy/postgres/runtime-role.sql`](https://github.com/rtrtarun/agentic-notification/blob/master/deploy/postgres/runtime-role.sql) on the service database. It makes the role `attention_runtime`. That role can read and write rows only. The file is idempotent and contains no password.
+3. Set the password in `psql` with `\password attention_runtime`. Keep it in your secret store only.
+4. Before each rollout, run the migrator as a one-off job with the migrator `DATABASE_URL`. The Go image contains it from 49h: `docker run --rm -e DATABASE_URL=... <image> ./migrate`. From source, run `go run ./cmd/migrate`. Go first, as always.
+5. Run the Go service with the runtime `DATABASE_URL` and `MIGRATE_ON_START=false`. The Java service can use the same runtime URL; it never migrates.
+
+With `MIGRATE_ON_START=true` (the default) and the runtime role, the service does not start: the migration fails with `permission denied`. The integration test `TestRuntimeRoleWithoutDDLRunsTheServiceOnlyWithMigrateOnStartOff` runs the SQL file and proves both cases, and that a critical event is sent inline with the runtime role.
+
+### Security scanning (milestone 49h)
+- CI job `security` runs gitleaks on the whole history, Trivy on the Go and npm dependencies, and Trivy on the Go and Java images. The web job runs `npm audit`. The allow-lists are `.gitleaksignore` and `.trivyignore.yaml`, with a reason for each entry.
+- The workflow `zap-baseline.yml` runs an OWASP ZAP baseline scan of the Compose stack each night and on demand. It is report only.
+- The findings and their states are in the [security review](security/review.md).
+
 ## Worked example: Render and Neon
 One concrete path through "Order of work". Dashboard labels change; match by meaning. Not tested on these providers.
 

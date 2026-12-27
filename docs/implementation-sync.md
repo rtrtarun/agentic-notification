@@ -125,6 +125,18 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | F12 | Medium | Sessions need the console and the API on one site, or `AUTH_COOKIE_SAMESITE=none`; browsers that block third-party cookies still refuse it | Open; milestone 45 |
 | F13 | Medium | An approved member sees every event: one workspace, no tenancy | Open; milestone 50 |
 | F14 | Medium | CI did not run on `master`, the default branch | **Closed** in milestone 36; CI runs on `master` (runs above) |
+| S1 | Medium | API answers in Go and Java have no `nosniff`, `Cache-Control: no-store`, `Referrer-Policy` or `Permissions-Policy` (security review 49h) | Open; fix PR. Evidence and fix in [security/review.md](security/review.md) |
+| S2 | Medium | The console has no content security policy, and it keeps the API key in `sessionStorage` | Open; fix PR |
+| S3 | Medium | The services ran with the database owner role (DDL rights) | **Fixed in 49h:** `MIGRATE_ON_START=false`, `deploy/postgres/runtime-role.sql`, `./migrate` in the Go image. The owner applies it in production |
+| S4 | Medium | Java HTTP server: 16 fixed threads, no time limit to read a request | Open; fix PR (Java is not deployed) |
+| S5 | Low | `golang.org/x/crypto` v0.31.0: advisories in packages that are not imported | Allow-listed in Trivy until 2027-02-28; bump in a fix PR |
+| S6 | Low | `react-router` 6.30.6 advisories that do not apply to the console as used | Allow-listed until 2027-02-28; move to version 7 |
+| S7 | Medium | Console build and test tools (Vite 5, Vitest 2, jsdom 26) have critical and high advisories | Open; full `npm audit` is report only until fixed |
+| S8 | Medium | Go image on `alpine:3.21` (past end of support); a BusyBox advisory | Allow-listed until 2027-01-31; fix PR |
+| S9 | High | Jackson 2.17.2 in the Java service: 8 high advisories | Allow-listed until 2027-01-31; fix PR first |
+| S10 | Low | `Secure` cookie flag follows `X-Forwarded-Proto` in `auto` mode | Open; production checklist |
+| S11 | Medium | Swagger UI on `/docs` bundles a vulnerable DOMPurify (found by ZAP) | Open; update Swagger UI |
+| S12 | Info | gitleaks: 8 test fixtures and examples in the history (and 1 on an open branch), no real secret | Accepted; `.gitleaksignore` |
 | L1 | Low | Local secrets are hardcoded in `docker-compose.yml` (`local-dev-key`, webhook secret, SMTP password), local use only | Milestone 45 (secret management) |
 | F17 | High | Each inbox list, item, action, analytics and activity request reads every state row of the workspace (A01) | Open; milestone 46b candidate |
 | F18 | High | "Mark all read" writes one statement for each event, with no transaction. It can reach the request timeout and return `500` with a part of the rows written (A02) | Open; milestone 46b candidate |

@@ -3,6 +3,17 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49h: security review and scanning (`chore/m49h-security-scan`; record: [milestones/milestone-49.md](milestones/milestone-49.md); review: [security/review.md](security/review.md)).
+  - New CI job `security`: gitleaks v8.30.1 on the whole history, and Trivy 0.77.0 (image pinned by digest) on the Go and npm dependencies and on the Go and Java images. It fails on high and critical issues with a fix, unless they are in `.gitleaksignore` or `.trivyignore.yaml`. Each entry has a reason, and each Trivy entry has an expiry date.
+  - The web job runs `npm audit`: a gate on critical issues in runtime dependencies, and a full report only (finding S7).
+  - New workflow `zap-baseline.yml`: an OWASP ZAP 2.17.1 baseline scan of the Compose stack, each night and on demand, report only.
+  - New pages: a threat model by entry point (STRIDE), a selected ASVS level 2 checklist, and the review with 12 findings S1 to S12 (1 high, 7 medium, 3 low, 1 info). The findings are also in `implementation-sync.md`. `THREAT_MODEL.md` has the new threat TM-28.
+  - New setting `MIGRATE_ON_START` (Go, default `true`, owner decision D5). With `false`, the service does not migrate at start, so it can run with a role without DDL rights.
+  - New file `deploy/postgres/runtime-role.sql` for the operator. It makes the role `attention_runtime` with row rights only. Agents and CI never run it on a real database.
+  - The Go image now also contains the migrator: `docker run <image> ./migrate`.
+  - New test `TestRuntimeRoleWithoutDDLRunsTheServiceOnlyWithMigrateOnStartOff`. It runs the SQL file, proves that a start with migrations fails with the runtime role, and that the service starts with `MIGRATE_ON_START=false` and sends a critical event inline.
+  - `TestDocumentsNameRealTests` now also checks the tests named in `docs/security/`.
+  - No other product code changes: each finding gets its own fix PR.
 - Security (milestone 45f, finding F6, Java): the Java service now connects to the address that it checked.
   - Before, the JDK HTTP client found the address again to connect. A changed DNS answer could reach a private address.
   - The new `PinnedWebhookPoster` finds the address one time, checks it and connects to it. Slack and Teams use it.

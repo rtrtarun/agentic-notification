@@ -28,6 +28,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | none (in memory) | PostgreSQL connection string. Migrations run at start under an advisory lock. Without it everything is lost on restart |
+| `MIGRATE_ON_START` | `true` | The Go service creates or updates the schema when it starts. Set `false` when the service runs with a database role without DDL rights. Then run `cmd/migrate` with the owner role before each rollout (Go first). See [deployment.md](deployment.md#least-privilege-database-roles-milestone-49h) |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size |
 | `DB_CONN_MAX_LIFETIME` | `30m` | Recycle connections after this long |
 | `EVENT_RETENTION` | `2160h` (90 days) | Events older than this are deleted hourly. `0` disables retention. Keep it at 7 days or more when action links are on |

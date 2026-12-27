@@ -61,6 +61,7 @@ func TestLoadConfigRejectsInvalidValues(t *testing.T) {
 		{"LOG_LEVEL", "loud"},
 		{"ALLOW_UNSIGNED_WEBHOOKS", "maybe"},
 		{"DISPATCHER_ENABLED", "maybe"},
+		{"MIGRATE_ON_START", "maybe"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.env+"="+tt.value, func(t *testing.T) {
@@ -300,6 +301,23 @@ func TestLoadConfigCanDisableTheDispatcher(t *testing.T) {
 	}
 	if !cfg.DispatcherDisabled {
 		t.Fatal("DISPATCHER_ENABLED=false must disable the dispatcher")
+	}
+}
+
+// TestMigrateOnStartDefaultsOnAndCanBeTurnedOff (milestone 49h, D5): the service migrates at start
+// unless MIGRATE_ON_START=false, so a runtime role without DDL rights can run it.
+func TestMigrateOnStartDefaultsOnAndCanBeTurnedOff(t *testing.T) {
+	cfg, err := LoadConfig()
+	if err != nil || cfg.MigrateOnStartDisabled {
+		t.Fatalf("default: disabled=%v err=%v, want migrations on", cfg != nil && cfg.MigrateOnStartDisabled, err)
+	}
+	t.Setenv("MIGRATE_ON_START", "false")
+	if cfg, err = LoadConfig(); err != nil || !cfg.MigrateOnStartDisabled {
+		t.Fatalf("MIGRATE_ON_START=false must turn migrations off: %v", err)
+	}
+	t.Setenv("MIGRATE_ON_START", "true")
+	if cfg, err = LoadConfig(); err != nil || cfg.MigrateOnStartDisabled {
+		t.Fatalf("MIGRATE_ON_START=true must keep migrations on: %v", err)
 	}
 }
 
