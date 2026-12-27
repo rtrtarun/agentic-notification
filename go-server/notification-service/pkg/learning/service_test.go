@@ -27,7 +27,33 @@ func (f *fakeFeedback) List(_ context.Context, filter feedback.Filter) ([]feedba
 
 type fakeEvents struct{ list []event.Event }
 
-func (f *fakeEvents) List(context.Context) ([]event.Event, error) { return f.list, nil }
+// repo loads the listed events into the real memory repository, so every test reads them
+// through the same code the service uses.
+func (f *fakeEvents) repo(ctx context.Context) (*event.InMemoryRepository, error) {
+	r := event.NewInMemoryRepository()
+	for _, e := range f.list {
+		if err := r.Save(ctx, e); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}
+
+func (f *fakeEvents) GetMany(ctx context.Context, ids []string) ([]event.Event, error) {
+	r, err := f.repo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetMany(ctx, ids)
+}
+
+func (f *fakeEvents) Page(ctx context.Context, q event.PageQuery) ([]event.Event, bool, error) {
+	r, err := f.repo(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	return r.Page(ctx, q)
+}
 
 type fakeRules struct {
 	list    []policy.Rule
@@ -408,5 +434,85 @@ func TestEvidenceTotals(t *testing.T) {
 	e := Evidence{Dismissed: 2, Never: 3, Opened: 1, Reply: 4, Always: 5}
 	if e.Negative() != 5 || e.Positive() != 10 {
 		t.Fatalf("negative %d positive %d", e.Negative(), e.Positive())
+	}
+}
+
+// Feedback about an event older than the newest event.DefaultListLimit is counted: the events are
+// read by id, not from a window of recent ones (milestone 43b).
+func TestFeedbackAboutAnOldEventIsCounted(t *testing.T) {
+	r := newRig()
+	r.ev.list = []event.Event{{ID: "old", Source: "github", EventType: "star", AttentionClass: event.AttentionStandard,
+		CreatedAt: now.Add(-time.Hour), DecisionState: &event.DecisionState{Status: event.DecisionQueued}}}
+	for i := 0; i < event.DefaultListLimit; i++ {
+		r.ev.list = append(r.ev.list, event.Event{ID: fmt.Sprintf("new-%d", i), CreatedAt: now})
+	}
+	for i := 0; i < DefaultMinSignals; i++ {
+		r.fb.list = append(r.fb.list, feedback.EventFeedback{EventID: "old", Source: "github", EventType: "star",
+			Action: feedback.ActionDismissed, CreatedAt: now})
+	}
+	got, err := r.svc.Review(context.Background())
+	if err != nil || len(got) != 1 || got[0].Evidence.Dismissed != DefaultMinSignals {
+		t.Fatalf("Review = %+v, %v", got, err)
+	}
+}
+
+// A scope that a locked rule covers gets no suggestion, even when the feedback is about events that
+// another, changeable rule matched; and a suggestion made before the lock cannot be applied.
+func TestAScopeCoveredByAProtectedRuleIsNeverSuggestedFor(t *testing.T) {
+	locked := policy.Rule{ID: "r-lock", Name: "deploys", Locked: true, When: policy.RuleCondition{Source: "github", EventType: "deployment"},
+		Then: policy.RuleOutcome{AttentionClass: event.AttentionStandard, Reason: "x"}}
+	r := newRig(locked, standardRule("default", false))
+	r.signals(5, feedback.ActionDismissed, event.AttentionStandard, "default", "deployment", "")
+	r.signals(5, feedback.ActionDismissed, event.AttentionStandard, "", "deployment", "")
+	if got := r.review(t); len(got) != 0 {
+		t.Fatalf("a covered scope must get no suggestion: %+v", got)
+	}
+
+	r.ru.list[0].Locked = false
+	made := r.review(t)
+	if len(made) != 2 {
+		t.Fatalf("without the lock there are two suggestions: %+v", made)
+	}
+	r.ru.list[0].Locked = true
+	for _, sug := range made {
+		if _, err := r.svc.Apply(context.Background(), sug.ID, "admin"); !errors.Is(err, ErrGuardrail) {
+			t.Fatalf("Apply %s = %v, want ErrGuardrail", sug.Kind, err)
+		}
+	}
+	if len(r.ru.updates) != 0 || len(r.ov.made) != 0 {
+		t.Fatalf("nothing may be written: %+v %+v", r.ru.updates, r.ov.made)
+	}
+}
+
+// Feedback about a critical event older than the newest event.DefaultListLimit is read by id, and
+// teaches neither the suggestions nor the tuning. No rule protects the scope, so only the class of
+// the event keeps it out (milestone 43b).
+func TestOldCriticalFeedbackIsNeverLearnedFrom(t *testing.T) {
+	old := event.Event{ID: "old-critical", Source: "github", EventType: "outage", AttentionClass: event.AttentionCritical,
+		CreatedAt: now.Add(-time.Hour), DecisionState: &event.DecisionState{Status: event.DecisionSent}}
+	list := []event.Event{old}
+	for i := 0; i < event.DefaultListLimit; i++ {
+		list = append(list, event.Event{ID: fmt.Sprintf("new-%d", i), CreatedAt: now})
+	}
+	var signals []feedback.EventFeedback
+	for i := 0; i < 20; i++ {
+		action := []string{feedback.ActionDismissed, feedback.ActionNever}[i%2]
+		signals = append(signals, feedback.EventFeedback{ID: fmt.Sprintf("fb-%d", i), EventID: old.ID, UserID: twoPeople[i%2],
+			Source: old.Source, EventType: old.EventType, Action: action, CreatedAt: now})
+	}
+
+	suggest := newRig()
+	suggest.ev.list, suggest.fb.list = list, signals
+	if got := suggest.review(t); len(got) != 0 {
+		t.Fatalf("critical feedback must make no suggestion: %+v", got)
+	}
+
+	tune := newTuneRig(TunerConfig{})
+	tune.ev.list, tune.fb.list = list, signals
+	if run := tune.run(t); run.ProposalsMade != 0 || run.EventsRead != event.DefaultListLimit+1 {
+		t.Fatalf("run = %+v, want no proposal with the old event read", run)
+	}
+	if got := tune.list(t, ""); len(got) != 0 {
+		t.Fatalf("critical feedback must teach nothing: %+v", got)
 	}
 }

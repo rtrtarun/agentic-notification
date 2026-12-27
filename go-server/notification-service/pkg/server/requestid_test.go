@@ -83,6 +83,13 @@ type failingRepo struct{ err, reserveErr error }
 func (f failingRepo) Save(context.Context, event.Event) error      { return f.err }
 func (f failingRepo) List(context.Context) ([]event.Event, error)  { return nil, f.err }
 func (f failingRepo) Exists(context.Context, string) (bool, error) { return false, nil }
+func (f failingRepo) Get(context.Context, string) (event.Event, error) {
+	return event.Event{}, f.err
+}
+func (f failingRepo) GetMany(context.Context, []string) ([]event.Event, error) { return nil, f.err }
+func (f failingRepo) Page(context.Context, event.PageQuery) ([]event.Event, bool, error) {
+	return nil, false, f.err
+}
 func (f failingRepo) Lookup(context.Context, string) (event.ReservationState, error) {
 	return event.ReservationAbsent, nil
 }

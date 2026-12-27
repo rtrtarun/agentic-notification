@@ -807,9 +807,9 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 |---|---|
 | Real services | PostgreSQL stores, Redis budget, Ollama, Claude, Novu, SNS, OpenID Connect and MCP clients were not exercised end to end by the author |
 | Per-person delivery | Workspace: personal digests are stored, not delivered. App tenants: delivered per person (milestone 40) |
-| Learning | Suggests; never applies on its own; reads the newest 1000 events |
+| Learning | Suggests; never applies on its own. Go reads each event that has feedback (milestone 43b). Java reads the newest 1000 events |
 | Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
-| Event window | Digests, traces and learning read the newest 1000 events |
+| Event window | Digests and traces read the newest 1000 events. In Java, learning also does |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
 | Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). Metrics are served too (42b). To follow: analytics, inbox, retention, single sign-on and a language model (milestones 42 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
 | NATS | In the intended stack only; not in Compose and not used |
@@ -1120,7 +1120,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
   - GitHub stops after 10 seconds and does not redeliver automatically. The id check absorbs a manual redelivery.
   - Standard and background events use the queue. With `ATTENTION_ASYNC`, a worker does the attention step.
   - Critical events stay inline by design ([ADR 0001](adr/0001-critical-events-bypass-everything.md)).
-- `List` reads the newest 1,000 events for the inbox, analytics, digests and traces; `GET /events` and the in-app feed page through older events with a keyset cursor.
+- `List` reads the newest 1,000 events for the inbox, analytics, digests and traces. `GET /events` and the in-app feed read keyset pages, so they reach all stored events.
 
 ### 20.3 Reliability and failure modes
 
