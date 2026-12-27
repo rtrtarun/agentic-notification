@@ -98,7 +98,7 @@ Things that have broken, or will break, if forgotten.
 - **In-memory stores now filter tenants like PostgreSQL (40a-4b).** `event` and `delivery` list, claim, count and requeue only tenant `default` in memory too, and one contract (`tenantContract`, `lifecycleContract`) runs on both. A new store method must keep that rule. It must say whether it is a deliberate exception: `Exists`, `CountSent`, `Depth` or the retention purge.
 - **Tenant jobs need a Go dispatcher with a contact directory.** `Dispatcher.Claim` takes tenant `default` only; `ClaimTenant` runs only when `WithRecipients` is wired, and tenant jobs are email only, sent to the address read from `contacts` at send time. Java never claims them.
 - **Upserts on `overrides.scope_key` and learning ids are not tenant-filtered.** Tenant keys must never collide with a console key.
-- **Shared rules files.** Java refuses rules using `payloadMatch` or per-rule `channels`. Don't share such a `rules.yaml` with Java.
+- **Shared rules files.** Both services accept `payloadMatch` and per-rule `channels` (Java since milestone 37a), so one `rules.yaml` can serve both. Contract file `11` proves it on both.
 - **Secrets in URLs and logs.** Action tokens (40b) live in URL paths: route labels, logs and spans must use the template, never the real path.
 - **`-race` needs cgo.** On Windows without a C compiler, run without `-race` and say so; CI runs it.
 - **Git Bash path rewriting** mangles Docker volume paths: prefix with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)`.

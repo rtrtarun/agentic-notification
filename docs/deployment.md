@@ -337,6 +337,13 @@ Claude Desktop, Cursor and other clients take the usual JSON:
 - `GET https://<service>/api/attention/status` with the API key shows the provider and a closed breaker.
 - `GET https://<service>/metrics` with the API key answers 200. The answer holds `# TYPE delivery_queue_jobs gauge`. If the `delivery_queue_jobs` line is missing, the queue read failed. See the runbook.
 
+### Backups (milestone 49g)
+- **Self-hosted:** schedule `scripts/backup_postgres.sh` nightly. Keep the backups 14 days, on encrypted storage, with a copy away from the database host (owner decision D9).
+- **Managed PostgreSQL (Neon, RDS):** turn on point-in-time recovery. The target RPO is 5 minutes.
+- **Before you go live:** run `scripts/restore_drill.sh` on a recent backup. It must end with `RESULT: PASSED` in less than 1 hour (the RTO target).
+- Redis needs no backup. Backups contain personal data: never commit them.
+- The procedure, the settings and the restore of a live install are in the runbook: [Backup and recovery](runbook.md#backup-and-recovery).
+
 ## Worked example: Render and Neon
 One concrete path through "Order of work". Dashboard labels change; match by meaning. Not tested on these providers.
 
