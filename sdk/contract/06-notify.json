@@ -1,0 +1,105 @@
+{
+  "name": "notify sends the body that service contract file 07 pins to POST /notify, cannot send SMS numbers and handles each answer",
+  "cases": [
+    {
+      "name": "a notification without recipients sends the agent, the title and the message",
+      "client": { "agentName": "not-used-by-notify", "raiseErrors": true },
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "Deploy finished", "message": "all green" } } ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/notify",
+            "headers": { "X-API-Key": "sdk-contract-key", "Content-Type": "$regex:^application/json", "User-Agent": "$regex:^agentpulse-[a-z]+/[0-9]+\\.[0-9]+\\.[0-9]+$" },
+            "json": { "agent": { "name": "bot" }, "title": "Deploy finished", "message": "all green" },
+            "absent": [ "emailRecipients", "slackWebhookUrls", "teamsWebhookUrls", "smsRecipients", "agent.group" ] }
+        ],
+        "result": { "status": "accepted" }
+      }
+    },
+    {
+      "name": "the recipient lists are sent as given",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [
+        { "call": "notify", "args": {
+          "agentName": "bot", "title": "Report ready", "message": "see the link",
+          "emailRecipients": [ "ops@example.com", "lead@example.com" ],
+          "slackWebhookUrls": [ "https://hooks.slack.com/services/T/B/x" ],
+          "teamsWebhookUrls": [ "https://example.webhook.office.com/webhookb2/x" ] } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/notify",
+            "json": { "agent": { "name": "bot" }, "title": "Report ready", "message": "see the link",
+                      "emailRecipients": [ "ops@example.com", "lead@example.com" ],
+                      "slackWebhookUrls": [ "https://hooks.slack.com/services/T/B/x" ],
+                      "teamsWebhookUrls": [ "https://example.webhook.office.com/webhookb2/x" ] },
+            "absent": [ "smsRecipients" ] }
+        ],
+        "result": { "status": "accepted" }
+      }
+    },
+    {
+      "name": "a 400 gives the service's text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 400, "body": { "error": "invalid notification request: webhook host not allowed" } } ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "hi", "message": "", "teamsWebhookUrls": [ "https://169.254.169.254/x" ] } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/notify" } ],
+        "error": { "status": 400, "messageContains": "webhook host not allowed" }
+      }
+    },
+    {
+      "name": "a 401 gives the fixed text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 401, "body": { "error": "missing or invalid api key sdk-contract-key" } } ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "hi", "message": "" } } ],
+      "expect": { "requests": [ { "method": "POST", "path": "/notify" } ], "error": { "status": 401, "messageContains": "the API key was rejected" } }
+    },
+    {
+      "name": "a 413 gives the service's text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 413, "body": { "error": "request body too large" } } ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "hi", "message": "long" } } ],
+      "expect": { "requests": [ { "method": "POST", "path": "/notify" } ], "error": { "status": 413, "messageContains": "request body too large" } }
+    },
+    {
+      "name": "a 429 exposes Retry-After and is not retried",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 429, "body": { "error": "rate limit exceeded" }, "headers": { "Retry-After": "30" } } ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "hi", "message": "" } } ],
+      "expect": { "requests": [ { "method": "POST", "path": "/notify" } ], "error": { "status": 429, "retryAfter": 30 } }
+    },
+    {
+      "name": "a 5xx gives the fixed text and is not retried",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 500, "body": { "error": "internal detail" } } ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "hi", "message": "" } } ],
+      "expect": { "requests": [ { "method": "POST", "path": "/notify" } ], "error": { "status": 500, "messageContains": "AgentPulse had a problem" } }
+    },
+    {
+      "name": "nothing listening gives an error without a status",
+      "client": { "raiseErrors": true, "timeoutMs": 500 },
+      "server": [ "closed" ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "hi", "message": "" } } ],
+      "expect": { "error": { "status": null, "messageContains": "could not be reached" } }
+    },
+    {
+      "name": "an answer slower than the time limit gives an error without a status",
+      "client": { "raiseErrors": true, "timeoutMs": 200 },
+      "server": [ { "status": 202, "body": { "status": "accepted" }, "delayMs": 2000 } ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "hi", "message": "" } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/notify" } ],
+        "error": { "status": null, "messageContains": "did not answer in time" },
+        "maxDurationMs": 1500
+      }
+    },
+    {
+      "name": "by default a refused notification returns nothing",
+      "server": [ { "status": 400, "body": { "error": "invalid notification request: title required" } } ],
+      "steps": [ { "call": "notify", "args": { "agentName": "bot", "title": "", "message": "" } } ],
+      "expect": { "requests": [ { "method": "POST", "path": "/notify", "json": { "title": "" } } ], "result": null }
+    }
+  ]
+}

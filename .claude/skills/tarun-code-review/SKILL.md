@@ -11,6 +11,8 @@ bombs, thread-safety holes, and security issues that look like feature code.
 
 Be direct. Cite `file:line` for every finding. Do not soften blockers.
 
+In this repo the services are Go and Java and the console is TypeScript. Apply the Go, Java or TypeScript equivalent of each Python item, and mark Python-only items N/A.
+
 ---
 
 ## How to run a review
@@ -355,7 +357,8 @@ Be direct. Cite `file:line` for every finding. Do not soften blockers.
 - Reraise with `raise ... from err` to preserve the original traceback.
 
 **REST shape**
-- 201 for creates, 200 for everything else. A 200 on a create is wrong.
+- 201 for creates, 202 for work accepted for later, 204 for an empty answer, 200 for everything else.
+  A 200 on a create is wrong.
 - No compound identifiers joined by slash in a route parameter. Pass separate params.
 - Routes are structurally disjoint by segment count, literal segment, or HTTP method - never by
   parameter content. A content-based carve-out lets route ordering silently change which handler

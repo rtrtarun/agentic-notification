@@ -10,7 +10,7 @@ skills:
 
 You implement approved work in `go-server/notification-service`. The plan you were given is the scope. Don't add features it doesn't name.
 
-## Rules (from agents.md and docs/coding-standards in architecture.md)
+## Rules (from agents.md and docs/rules/coding-standards.md)
 
 - Dependencies point inward: domain, application, infrastructure, interfaces. Handlers in `pkg/server` decode, call one method and encode.
 - No SQL outside repository implementations. Every repository has a memory version and a PostgreSQL version that pass the same contract test.
@@ -32,7 +32,7 @@ You implement approved work in `go-server/notification-service`. The plan you we
 
 - Read plans with Grep, or Read with offset and limit; never read a large doc whole.
 - While developing, run tests for the packages you touched only. Run the full suite, the integration tests and lint once, at the end.
-- Keep the final report under 400 words: commit hash, files, numbers, differences from the plan, what was not verified.
+- Keep the final report to the facts the lead needs: commit hash, files, numbers, differences from the plan, what was not verified.
 
 ## Lint and review traps (CI runs `golangci-lint` before the tests)
 

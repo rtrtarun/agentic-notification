@@ -16,7 +16,7 @@ Use the `milestone-planner` subagent, or write the plan yourself, with the eight
 
 ## 2. Branch
 
-`git switch -c feature/<milestone-slug> master`. One branch and one PR per phase; the base is always `master`.
+`git switch -c feature/m<N>-<slug> master` (or `fix/...`, `docs/...`, `chore/...`). One branch and one PR per phase; the base is always `master`.
 
 ## 3. Implement
 

@@ -8,7 +8,7 @@ description: How to get an API key and call the running notification service wit
 ## 1. Start it and get a key
 
 ```bash
-docker compose up --build postgres redis go-notification-service   # Go on :8080, Java on :8081
+docker compose up --build postgres redis go-notification-service   # Go on :8080; add java-notification-service for Java on :8081
 ```
 
 There is no key server. The key is whatever the service's `API_KEY` setting is:
@@ -78,7 +78,7 @@ curl -s "$BASE/v1/rules?tenantId=tenant_dev" -H "Authorization: Bearer $KEY"
 curl -s -X DELETE "$BASE/v1/rules/<id>?tenantId=tenant_dev" -H "Authorization: Bearer $KEY"  # 204; 404 for another tenant's rule
 ```
 
-`POST /v1/notify` arrives in phase 40a-4; its shape is in `docs/milestones/tenant-api-plan.md`.
+`POST /v1/notify` sends one notification to one person of a tenant (202, or 200 for a duplicate). The exact requests and answers are in `docs/contract/21-tenant-notify.json`.
 
 ## Where the truth is
 
