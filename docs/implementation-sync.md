@@ -54,7 +54,7 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | Every Java feature is held to a shared contract file written and run against Go first; Go is the reference, and a Go behaviour found wrong is fixed in Go in the same slice | "The same" is proven by tests, not by reading code | M34 onward |
 | Java: PostgreSQL classes and the Redis adapter sit outside the 80 percent coverage gate | Owner decision: `mvn verify` must pass with no database; CI runs the integration tests | M35 |
 | Java: critical delivery fails if any channel fails | A partly delivered security alert must be retried, not recorded as sent | M35 |
-| Java SSRF check resolves and refuses private addresses just before connecting | The JDK HTTP client has no dial hook (finding F6) | M35 |
+| Java posts webhooks with its own small client (`PinnedWebhookPoster`), which connects to the address that it checked | The JDK HTTP client has no dial hook (finding F6) | M45f |
 | Two services on one database run one queue dispatcher (`DISPATCHER_ENABLED=false` on the other), one digest schedule and one learning schedule | Each runs its own background loops on shared tables | M35, PR #13, M37c, M38 |
 | Sign-up is off by default; when on, an account starts **pending** and an admin must approve it | One workspace: everyone signed in sees every event | M36 |
 | The API key is for services; the console hides it under "Advanced", and signing out forgets it | People use accounts; a key left in the tab is access | M36 |
@@ -115,7 +115,7 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | F3 | Medium | Critical delivery runs inside the webhook request; latency equals the slowest channel | Open question 2 |
 | F4 | Medium | Workers poll PostgreSQL, so deferred and retried work waits up to one interval; NATS unused | Milestone 48 |
 | F5 | Medium | Two dispatchers on one database can dead-letter a job for a missing channel | Mitigated by `DISPATCHER_ENABLED` (PR #13) |
-| F6 | Medium | Java SSRF check is pre-flight, not dial-time, so a changing DNS answer is not covered | Open; milestone 45 |
+| F6 | Medium | Java SSRF check was pre-flight, not dial-time, so a changing DNS answer was not covered | **Closed** in milestone 45f. Java connects to the address that it checked. The test is `aDnsAnswerThatChangesAfterTheCheckIsNeverUsed` |
 | F7 | Medium | Dedup, budget and classifier fail open by design: no alert is hidden, duplicates or extra interruptions are possible | Accepted behaviour; documented in [architecture.md](architecture.md) |
 | F8 | Medium | Java had no accounts; the API key was its only gate | **Closed** in milestone 36 |
 | F9 | Medium | Ollama, Claude, Novu, SNS, OpenID Connect and the Java SMTP success path have only run against fakes | Open; milestone 49. **Narrowed in slice 39d:** the MCP server has now been driven by real clients (Claude Code, MCP Inspector) and the span export read back from a real trace viewer (Jaeger) |

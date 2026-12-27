@@ -20,10 +20,7 @@ import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
-import java.net.InetAddress;
 import java.net.URI;
-import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -289,10 +286,15 @@ public final class Providers {
     /**
      * Posts {@code {"text": ...}} to every Slack and Teams webhook URL on the notification. A failing URL does not
      * stop the others. Redirects are never followed (they could point at a host the allow-list never saw). With
-     * {@code blockPrivate}, a URL whose host resolves to a loopback, private or link-local address is refused.
+     * {@code blockPrivate}, a URL whose host resolves to a loopback, private or link-local address is refused, and
+     * the connection goes to the address that was checked ({@link PinnedWebhookPoster}).
      */
     public static NotificationProvider webhook(boolean blockPrivate) {
-        HttpClient client = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
+        return webhook(new PinnedWebhookPoster(blockPrivate, TIMEOUT));
+    }
+
+    /** {@link #webhook(boolean)} with a given poster. */
+    public static NotificationProvider webhook(PinnedWebhookPoster poster) {
         return new NotificationProvider() {
             @Override
             public void send(Notification n) {
@@ -311,7 +313,7 @@ public final class Providers {
                 List<String> failures = new ArrayList<>();
                 for (String url : urls) {
                     try {
-                        post(url, body);
+                        poster.post(url, body);
                     } catch (RuntimeException e) {
                         failures.add(e.getMessage());
                     }
@@ -321,58 +323,11 @@ public final class Providers {
                 }
             }
 
-            private void post(String url, String body) {
-                // The path of a webhook URL is its credential, so no error here quotes the URL or keeps a cause
-                // that does.
-                URI uri;
-                HttpRequest request;
-                try {
-                    uri = URI.create(url);
-                    request = HttpRequest.newBuilder(uri).timeout(TIMEOUT)
-                            .header("Content-Type", "application/json")
-                            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-                } catch (IllegalArgumentException e) {
-                    throw new PortException("build webhook request: invalid URL", null);
-                }
-                if (blockPrivate) {
-                    refusePrivate(uri.getHost());
-                }
-                try {
-                    HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
-                    if (response.statusCode() / 100 != 2) {
-                        throw new PortException("webhook returned status " + response.statusCode(), null);
-                    }
-                } catch (IOException e) {
-                    throw new PortException("post webhook: " + e.getClass().getSimpleName(), null);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new PortException("interrupted posting webhook", e);
-                }
-            }
-
             @Override
             public String name() {
                 return "webhook";
             }
         };
-    }
-
-    /**
-     * Resolves the host and refuses any address that is not public. This is checked just before connecting, not at
-     * dial time as the Go service does, so a DNS answer that changes in between is not caught; the allow-list of
-     * hosts is the first defence and this is the second.
-     */
-    static void refusePrivate(String host) {
-        try {
-            for (InetAddress a : InetAddress.getAllByName(host)) {
-                if (a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress() || a.isAnyLocalAddress()
-                        || a.isMulticastAddress()) {
-                    throw new PortException("webhook target resolves to a blocked address", null);
-                }
-            }
-        } catch (UnknownHostException e) {
-            throw new PortException("webhook host cannot be resolved", e);
-        }
     }
 
     /**

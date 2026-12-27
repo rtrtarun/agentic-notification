@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Security (milestone 45f, finding F6, Java): the Java service now connects to the address that it checked.
+  - Before, the JDK HTTP client found the address again to connect. A changed DNS answer could reach a private address.
+  - The new `PinnedWebhookPoster` finds the address one time, checks it and connects to it. Slack and Teams use it.
+  - TLS still checks the certificate against the host name. Redirects are not followed.
+  - The service now also refuses IPv6 unique local addresses (`fc00::/7`), as the Go service does.
+  - A webhook post has a `User-Agent` header, as before.
+  - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks.
+  - There is no new setting, route, database change or contract change.
 - Milestone 46a: audit of findings L2 to L5 in Go and Java (`chore/m46a-audit`; record: [milestones/milestone-46.md](milestones/milestone-46.md#phase-46a-what-was-built)).
   - No product code changed. The owner selects the 46b fixes from the findings table.
   - Two findings are high. Each inbox request reads all state rows of the workspace. "Mark all read" writes one statement for each event, and one run returned `500` part way.
