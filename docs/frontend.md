@@ -172,15 +172,29 @@ Visible keyboard focus (3px Signal blue ring), native `<dialog>` for settings (f
 cd apps/web
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 230 unit tests (clients, helpers, demo data, translations)
+npm test           # unit tests (clients, helpers, demo data, translations) and component tests
 npm run build      # type-check and production build
 ```
 
 Point it at a service with `VITE_BACKEND_URL` (default `http://localhost:8080`). To see it with data, run the service with `API_KEY=dev-key ALLOW_UNSIGNED_WEBHOOKS=true CORS_ALLOWED_ORIGINS=http://localhost:3000`, post a few events to `/webhooks/github`, then enter `dev-key` in Connection settings.
+
+### Writing a component test
+
+Put logic in `src/lib/`. Test it with a plain unit test. Write a component test for what only shows on the screen. Such a test checks which actions a person is offered, what a state says and what a click passes on.
+
+- Name the file `*.test.tsx`. Put it beside the component. Make the first line `// @vitest-environment jsdom`. Vitest runs all other tests in Node. This keeps the `lib/` tests fast.
+- Render the component with `renderWithProviders`. Import it from `src/test/render.tsx`.
+  - The helper wraps the language, router, app state and toast providers. It starts in demo mode.
+  - After each test, it resets browser storage and the demo inbox.
+  - It replaces `fetch` with a stub that always fails. The stub returns `network`, so a test can check that nothing was requested.
+- Take data from the demo clients in `lib/`. Or pass a fake as a prop (see `LoginPage.test.tsx`). Never stub a response in `fetch`.
+- Find elements by role and label. Do this as a person or a screen reader does. Do not use snapshots.
+- A test that checks that something is *absent* also needs a control. The control shows that the same query finds the item when it should be there. See `NotificationDrawer.test.tsx`.
+- jsdom does no layout. It has no `matchMedia` and no `<dialog>` methods. Check layout, motion and touch behaviour in a browser.
 
 ## Known limits
 
 - The inbox, All notifications and `GET /events` page by cursor or page number; the Traces screen has no filters or search yet.
 - Live updates use server-sent events; the screens that poll refresh every 15 to 60 seconds as a fallback.
 - Feedback is stored, becomes overrides, and feeds the suggestions on the Rules screen (architecture section 3).
-- Component rendering is not unit-tested (no DOM test runner); behaviour is covered at the `lib/` level and was checked in a browser at desktop and mobile widths.
+- Component tests cover four areas: the detail sheet of a critical event, the sign-in states, the welcome screen and the demo banner. Other screens are covered at the `lib/` level. They were checked in a browser at desktop and mobile widths.

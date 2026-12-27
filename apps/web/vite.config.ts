@@ -14,6 +14,8 @@ export default defineConfig(({ mode }) => ({
     port: 3000,
   },
   test: {
+    // Node by default, so the lib/ tests stay fast. A component test (*.test.tsx) opts into a DOM
+    // for its own file with `// @vitest-environment jsdom`; see docs/frontend.md.
     environment: 'node',
   },
 }))
