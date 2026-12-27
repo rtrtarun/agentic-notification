@@ -67,7 +67,7 @@ TypeScript/JavaScript and Go SDKs, and a standard `/api/events` contract. Today 
 
 ## Milestone 46: Core resilience and audit
 - **L2 to L5** audit gaps: audit list queries for unbounded selects, profile inbox and analytics queries, inspect heavy query plans, search discarded errors. A written results table; fixes as small changes.
-- Housekeeping: raise packages below 80 percent coverage. Done in 46d: the two service-level `k8s/` directories are reconciled into one root `k8s/` (phase 46d, awaiting review).
+- Housekeeping: raise packages below 80 percent coverage. Phase 46d (awaiting review): the two service-level `k8s/` directories are one root `k8s/` now.
 
 ## Milestone 47: Identity and console
 - Account lifecycle: email verification and password reset (needs SMTP or Novu configured), single sign-on in Java.

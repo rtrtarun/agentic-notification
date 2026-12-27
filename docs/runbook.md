@@ -164,10 +164,16 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
 ## Deploying
 
 0. Pick the release: images are tagged with the version from the `VERSION` file (for example `0.40.0`, `0.40`, `latest`, `sha-<commit>`); deploy a version tag, not `latest`. After the rollout `GET /health` must return that `version`. See [deployment.md](deployment.md#releases-and-images).
-1. Create the Secret `notification-service-secrets` out of band (`k8s/secret.example.yaml` shows the keys and the command). Never commit real values.
-2. Kubernetes: bump the image tags in `k8s/go/deployment.yaml` (and `k8s/java/deployment.yaml` if you run Java) to the release, then `kubectl apply -f k8s/go/`, and only after the Go pods are ready `kubectl apply -f k8s/java/`. Rolling updates are safe: migrations are idempotent and run under an advisory lock. See [k8s/README.md](../k8s/README.md).
-   - **Java pods restart at first:** the Java service never migrates; it waits up to 60 seconds for the schema, exits, and Kubernetes restarts it. The restarts stop once the Go service has migrated. If they don't, check the Go pods and their `DATABASE_URL`, and that both services read the same Secret.
-3. Verify: `/health` is 200, then send a signed test webhook.
+1. Create the Secret `notification-service-secrets` out of band. The file `k8s/secret.example.yaml` shows the keys and the command. Never commit real values.
+2. For Kubernetes, set the image tags in `k8s/go/deployment.yaml` to the release. Set the tags in `k8s/java/deployment.yaml` too, if you run Java. See [k8s/README.md](../k8s/README.md).
+3. Apply the Go manifests with `kubectl apply -f k8s/go/`. Rolling updates are safe: migrations are idempotent and run under an advisory lock.
+4. When the Go pods are ready, apply the Java manifests with `kubectl apply -f k8s/java/`. Skip this step if you do not run Java.
+   - **The Java pods restart at first.** The Java service never migrates. It waits up to 60 seconds for the schema, then exits. Kubernetes restarts it. The restarts stop when the Go service has migrated.
+   - If the restarts do not stop, check these items:
+     - The Go pods are ready.
+     - The Go pods use the correct `DATABASE_URL`.
+     - Both services read the same Secret.
+5. Verify: `/health` is 200, then send a signed test webhook.
 
 ## Backup and recovery
 

@@ -25,7 +25,7 @@ What is running, where, and how to check it. No secrets here: values live in the
 | Image registry | GitHub Container Registry (public packages) | `ghcr.io/rtrtarun/agentic-notification/` | Two images, see "Releases and images" |
 | Java service | **Not deployed anywhere** | none | Images are published from milestone 36; no host runs one |
 | Releases | GitHub Releases, created by `publish-image.yml` | https://github.com/rtrtarun/agentic-notification/releases | One per version (`v0.36.0` once milestone 36 is merged); none exist yet |
-| CI | GitHub Actions | the repository's Actions tab | `ci.yml` (all six jobs, `docs` and `k8s` included), `pages.yml`, `publish-image.yml` (versioned images, then the GitHub Release) |
+| CI | GitHub Actions | the repository's Actions tab | `ci.yml` (six jobs, including `docs` and `k8s`), `pages.yml`, `publish-image.yml` (versioned images, then the GitHub Release) |
 
 **What the live service is running.** `GET https://agentpulse-rpyb.onrender.com/health` returns the release in `version` once it runs `0.36.0` or later. Before that it returns no `version` field, which means a release older than milestone 36 (the one deployed on 2026-11-07 predates it). Webhooks are not connected to a repository yet.
 
@@ -81,7 +81,14 @@ Every release publishes **two images** to GitHub Container Registry, built by [p
 - **Tags on each image:** `0.40.0` (this release), `0.40` (latest patch of that minor), `latest`, and `sha-<commit>` (always unique).
 - **Running service identification:** the version is baked into the image (`APP_VERSION`, also the `org.opencontainers.image.version` label) and `GET /health` returns it, so you can tell what is running without a commit hash. A build outside the workflow reports `dev`.
 - **GitHub Release:** after both images are pushed, the workflow creates a GitHub Release named `v<VERSION>` (for example `v0.36.0`) on the default branch only, targeting the merged commit. It is marked a **pre-release** while the version starts with `0.`; its notes list the two image references, how to check `/health`, the hand-written **"Changes included"** note from `docs/releases/<VERSION>.md` (highlights, what changed, upgrade notes, what was and was not checked, known issues), links to this changelog and deployment guide, and the pull requests merged since the previous release. A release that already exists is never changed (the run prints a notice), so a version is released once.
-- **To release:** edit `VERSION`, write `docs/releases/<VERSION>.md` (copy the previous one), update `docs/CHANGELOG.md`, bump the two image tags in `k8s/go/deployment.yaml` and `k8s/java/deployment.yaml` to the new version, merge to the default branch. The workflow runs when `VERSION`, either service or the workflow changes (or by hand from the Actions tab). Publishing a version that already exists moves the image tags to the new build and prints a warning, but leaves the existing GitHub Release alone; the `sha-` tag never moves. **Bump `VERSION` for every release you want a new GitHub Release for.**
+- **To release:** do these steps in order:
+  - Edit `VERSION`.
+  - Write `docs/releases/<VERSION>.md`. Copy the previous release file to start.
+  - Update `docs/CHANGELOG.md`.
+  - Set the image tags in `k8s/go/deployment.yaml` and `k8s/java/deployment.yaml` to the new version.
+  - Merge to the default branch. The workflow runs when `VERSION`, a service or the workflow changes. You can also run it by hand from the Actions tab.
+- **Existing version:** a version that already exists moves the image tags to the new build, and the workflow prints a warning. It leaves the existing GitHub Release unchanged. The `sha-` tag never moves.
+- **Bump `VERSION` for every release that needs a new GitHub Release.**
 - **To deploy a release:** point the host at a version tag instead of `latest`, for example `notification-service:0.40.0`, so a restart never picks up an unreviewed build. On Render: the service's settings, image URL, then redeploy.
 - **Check:** `docker run --rm -p 8080:8080 -e API_KEY=k ghcr.io/rtrtarun/agentic-notification/notification-service:0.39.0` then `curl localhost:8080/health`.
 
@@ -153,7 +160,7 @@ cd apps/web && npm install && npm run dev      # console on :3000
 
 Enter `http://localhost:8080` and the value of `API_KEY` in Connection settings. Compose allows the console origins `http://localhost:3000` and `http://localhost:5173` for CORS.
 
-On a server: build the service image from `go-server/notification-service/Dockerfile` (multi-stage, non-root, health check). Run it with the environment variables in the service README, or on Kubernetes with the manifests in `k8s/` (see "Kubernetes" below). Set secrets (`API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`) from your platform's secret store, never in the image or the repository.
+On a server, build the service image from `go-server/notification-service/Dockerfile`. The Dockerfile is multi-stage and non-root, and it has a health check. Run the image with the environment variables in the service README. On Kubernetes, use the manifests in `k8s/` instead (see "Kubernetes" below). Set secrets (`API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`) in your platform's secret store. Never put them in the image or the repository.
 
 ## Kubernetes
 
@@ -174,6 +181,29 @@ The manifests are in one directory, [`k8s/`](../k8s/README.md), since milestone 
 - **Images:** `ghcr.io/rtrtarun/agentic-notification/notification-service:0.40.0` and `notification-service-java:0.40.0`, pinned to the current release. Bump both tags with each release (see "Releases and images").
 - **Pods:** non-root (user 10001), read-only root file system, no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp, no service account token, probes on `/health`, resource requests and memory limits.
 - **Validation:** CI job `k8s` runs [kubeconform](https://github.com/yannh/kubeconform) (pinned, strict mode) over `k8s/`. Not included: Ingress, TLS and autoscaling (milestone 49).
+
+## Kubernetes
+
+The manifests are in one directory, [`k8s/`](../k8s/README.md). This directory was made in milestone 46d. The service-level directories `go-server/notification-service/k8s/` and `java-server/notification-service/k8s/` are deleted. Do not deploy from an old copy of them.
+
+| Path | What it holds |
+|---|---|
+| `k8s/secret.example.yaml` | The keys of the one Secret, `notification-service-secrets`, that both services read. A template: create the real Secret out of band |
+| `k8s/go/` | The Go service: Deployment (two replicas), Service (port 80 to 8080), ConfigMap |
+| `k8s/java/` | The optional Java service, with the same structure |
+
+1. Provision PostgreSQL. For two or more replicas, also provision Redis. Without Redis, set `replicas: 1`.
+2. Create the Secret with `API_KEY`, `GITHUB_WEBHOOK_SECRET` and `DATABASE_URL`. Optionally add `REDIS_URL` and `SMTP_PASSWORD`. The command is in `k8s/secret.example.yaml`. No secret value is in a ConfigMap or a Deployment.
+3. Apply the Go manifests: `kubectl apply -f k8s/go/`. The Go service migrates the schema when it starts.
+4. Optionally apply the Java manifests: `kubectl apply -f k8s/java/`.
+   - The Java service never migrates. It waits up to 60 seconds for the schema, then exits. Kubernetes restarts it until the Go service has migrated.
+   - The Java ConfigMap sets `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. So only the Go service claims queued deliveries, makes digests on a schedule and trains.
+   - The Java service refuses a bare `0` for a duration. Write `0s` instead.
+5. Check `/health` on each Service. For example, run `kubectl port-forward service/notification-service 8080:80`.
+
+- **Images:** the Go and Java images are pinned to release `0.40.0`: `ghcr.io/rtrtarun/agentic-notification/notification-service:0.40.0` and `ghcr.io/rtrtarun/agentic-notification/notification-service-java:0.40.0`. Bump both tags with each release. See "Releases and images".
+- **Pods:** the containers run as non-root user 10001. The root file system is read-only. Privilege escalation is off, all capabilities are dropped, and the seccomp profile is `RuntimeDefault`. No service account token is mounted. Probes use `/health`. Each container has resource requests and memory limits.
+- **Validation:** the CI job `k8s` runs [kubeconform](https://github.com/yannh/kubeconform) in strict mode over `k8s/`. The tool version is pinned. Ingress, TLS and autoscaling are not included. They belong to milestone 49.
 
 ## Notes on connecting a hosted console
 
