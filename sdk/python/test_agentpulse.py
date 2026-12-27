@@ -2,27 +2,32 @@
 
 import json
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from agentpulse import STEP_KINDS, AgentPulse, AgentPulseError
+from agentpulse import STEP_KINDS, USER_AGENT, AgentPulse, AgentPulseError, __version__
 
 
 class FakeService:
     """A local HTTP server that records requests and answers with a chosen status."""
 
-    def __init__(self, status=202, reply=None, raw=None):
+    def __init__(self, status=202, reply=None, raw=None, headers=None):
         self.status, self.reply, self.raw, self.requests = status, reply or {"status": "accepted"}, raw, []
+        self.headers = headers or {}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def _answer(self):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length)) if length else None
-                outer.requests.append({"method": self.command, "path": self.path, "key": self.headers.get("X-API-Key"), "body": body})
+                outer.requests.append({"method": self.command, "path": self.path, "key": self.headers.get("X-API-Key"), "body": body,
+                                       "agent": self.headers.get("User-Agent")})
                 raw = outer.raw if outer.raw is not None else json.dumps(outer.reply).encode()
                 self.send_response(outer.status)
                 self.send_header("Content-Type", "application/json")
+                for name, value in outer.headers.items():
+                    self.send_header(name, value)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -216,6 +221,93 @@ class FailureTests(unittest.TestCase):
             AgentPulse(svc.url, "k", raise_errors=True).publish({})
         self.assertIn("not JSON", str(caught.exception))
 
+
+    def test_the_chain_continues_when_errors_are_raised(self):
+        # Regression (44a): a raised error used to leave last_event_id unset, so the next step lost its parent.
+        svc = FakeService(status=500)
+        self.addCleanup(svc.close)
+        run = AgentPulse(svc.url, "k", raise_errors=True).run(trace_id="t")
+        with self.assertRaises(AgentPulseError):
+            run.plan()
+        svc.status = 202
+        run.reflect()
+        self.assertEqual(svc.bodies()[-1]["parentEventId"], "t-001")
+
+    def test_retry_after_is_read_from_a_429_or_503_and_nothing_is_retried(self):
+        for status, header, expected in ((429, "7", 7), (503, "5", 5), (503, "Wed, 21 Oct 2026 07:28:00 GMT", None), (500, None, None)):
+            svc = FakeService(status=status, reply={"error": "slow down"}, headers={"Retry-After": header} if header else None)
+            self.addCleanup(svc.close)
+            with self.assertRaises(AgentPulseError) as caught:
+                AgentPulse(svc.url, "k", raise_errors=True).publish({"id": "x"})
+            self.assertEqual(caught.exception.retry_after, expected)
+            self.assertEqual(len(svc.requests), 1, "the SDK must not retry")
+
+    def test_an_answer_slower_than_the_timeout_says_so(self):
+        svc = FakeService()
+        self.addCleanup(svc.close)
+        answer = svc.server.RequestHandlerClass.do_POST
+
+        def slow(handler):  # this server's handler class only
+            time.sleep(1)
+            answer(handler)
+
+        svc.server.RequestHandlerClass.do_POST = slow
+        with self.assertRaises(AgentPulseError) as caught:
+            AgentPulse(svc.url, "k", timeout=0.2, raise_errors=True).publish({})
+        self.assertIn("did not answer in time", str(caught.exception))
+        self.assertIsNone(caught.exception.status)
+
+    def test_no_error_text_or_log_record_contains_the_key(self):
+        key = "very-secret-key-123"
+        cases = ((401, {"error": "bad key " + key}), (500, {"error": "boom " + key}), (503, {"error": key}))
+        for status, reply in cases:
+            svc = FakeService(status=status, reply=reply)
+            self.addCleanup(svc.close)
+            with self.assertRaises(AgentPulseError) as caught:
+                AgentPulse(svc.url, key, raise_errors=True).publish({})
+            self.assertNotIn(key, str(caught.exception))
+            self.assertNotIn(key, repr(caught.exception))
+            with self.assertLogs("agentpulse", level="WARNING") as logs:
+                self.assertIsNone(AgentPulse(svc.url, key).publish({}))
+            self.assertFalse(any(key in line for line in logs.output))
+        with self.assertLogs("agentpulse", level="WARNING") as logs:
+            AgentPulse("http://127.0.0.1:1", key, timeout=0.5).notify("bot", "hi", "")
+        self.assertFalse(any(key in line for line in logs.output))
+
+
+class NotifyTests(unittest.TestCase):
+    def setUp(self):
+        self.svc = FakeService()
+        self.addCleanup(self.svc.close)
+        self.pulse = AgentPulse(self.svc.url, "secret-key", agent_name="researcher", raise_errors=True)
+
+    def test_notify_sends_the_body_of_service_contract_07(self):
+        answer = self.pulse.notify("bot", "Deploy finished", "all green")
+        self.assertEqual(answer, {"status": "accepted"})
+        request = self.svc.requests[0]
+        self.assertEqual((request["method"], request["path"], request["key"]), ("POST", "/notify", "secret-key"))
+        self.assertEqual(request["body"], {"agent": {"name": "bot"}, "title": "Deploy finished", "message": "all green"})
+
+    def test_notify_sends_the_recipient_lists_it_is_given(self):
+        self.pulse.notify("bot", "t", "m", email_recipients=["ops@example.com"], slack_webhook_urls=["https://hooks.slack.com/x"],
+                          teams_webhook_urls=["https://example.webhook.office.com/x"])
+        body = self.svc.requests[0]["body"]
+        self.assertEqual(body["emailRecipients"], ["ops@example.com"])
+        self.assertEqual(body["slackWebhookUrls"], ["https://hooks.slack.com/x"])
+        self.assertEqual(body["teamsWebhookUrls"], ["https://example.webhook.office.com/x"])
+        self.assertNotIn("smsRecipients", body)
+
+    def test_notify_cannot_send_sms_numbers(self):
+        with self.assertRaises(TypeError):
+            self.pulse.notify("bot", "t", "m", sms_recipients=["+15551234567"])
+        self.assertEqual(self.svc.requests, [])
+
+    def test_every_request_names_the_sdk_and_its_version(self):
+        self.pulse.notify("bot", "t", "m")
+        self.pulse.run(trace_id="t").plan()
+        self.pulse.traces()
+        self.assertEqual(USER_AGENT, "agentpulse-python/" + __version__)
+        self.assertEqual({r["agent"] for r in self.svc.requests}, {USER_AGENT})
 
 
 class ReadHelperTests(unittest.TestCase):

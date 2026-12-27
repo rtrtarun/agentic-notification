@@ -11,6 +11,43 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - A webhook post has a `User-Agent` header, as before.
   - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks.
   - There is no new setting, route, database change or contract change.
+- Claude Code setup: an audit of the agent instructions (`chore/claude-setup-audit`).
+  - `agents.md` section 7 gives the merged phases. Section 9 no longer calls milestone 40 the current milestone.
+  - `docs/milestones/README.md` gives the merged phases and the phases in progress.
+  - `go-service-engineer` points to `docs/rules/coding-standards.md`. Its report has no word limit.
+  - `milestone-planner` does not count NATS as existing infrastructure. NATS is not used yet.
+  - The `milestone` skill uses the branch names of `agents.md` section 8.
+  - The `api-requests` skill describes `POST /v1/notify`. The `verify` skill has the `kubeconform` check of the CI job `k8s`.
+  - The `tarun-code-review` skill applies to Go, Java and TypeScript, and accepts 202 and 204. The `tarun-design-eng` review format is stated once.
+  - The `golang-pro` skill optimizes only where a measurement shows a need. The `mobile-native` skill no longer names two skills that do not exist.
+- Milestone 44a: the SDK test contract (`feature/m44a-sdk-contract`; record: [milestones/milestone-44.md](milestones/milestone-44.md)).
+  - New `sdk/contract/`: seven language-neutral JSON files that pin what an SDK sends and how it reacts to each answer. `sdk/contract/README.md` gives the format.
+  - The Python SDK is the reference runner (`sdk/python/test_contract.py`). The TypeScript (44b) and Go (44c) SDKs add their own runners.
+  - Live run: `sdk/contract/start-service.sh` builds the Go service, starts it in memory on a free port, and runs the live file against it. The CI job `python-sdk` gains this step.
+  - The live file proves the critical path over HTTP. An `agent.incident` step is `critical` and `sent` in the same call. A step that only says `severity: "critical"` is `standard`.
+  - Python: new `notify()` for `POST /notify`, without an SMS argument. New `AgentPulseError.retry_after`. New header `User-Agent: agentpulse-python/1.1.0`.
+  - Python: a slow answer now gives `AgentPulse did not answer in time`. The SDK still does not retry.
+  - Fix (Python): the SDK does not follow redirects now. Before, a redirect of a `GET` sent `X-API-Key` to the new address.
+  - Fix (Python): with `raise_errors=True`, a failed step lost the chain, so the next step had no parent. Now the chain continues. A regression test proves it.
+  - No service, database or `docs/contract` change.
+- Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
+  - New `scripts/backup_postgres.sh`. It runs `pg_dump -Fc` in the `postgres:16` image and writes a `.sha256` checksum. It deletes its own backups after 14 days (owner decision D9).
+  - New `scripts/restore_drill.sh`. It restores a backup into a new container and runs the migrate command, which must change nothing. Then it starts the Go service and does smoke checks.
+  - The smoke checks are `/health`, the event count, the latest event time, a contract subset and sign-in with a test account. A critical event must be `sent` inline.
+  - The drill sends nothing to people. The service has no provider, Redis, model or dispatcher.
+  - First drill (2026-12-27, small database): all checks passed. The RTO was 69 s. The target is less than 1 hour.
+  - `docs/runbook.md` "Backup and recovery" now has the D9 targets, a backup procedure, the drill and the restore of a live install. It replaces the old proposed targets (RPO 5 minutes, RTO 30 minutes).
+  - `docs/deployment.md` has a new "Backups" checklist. Git ignores `backups/` and `*.dump`.
+  - Redis is not backed up, by design. Its loss lets dedup and the budget fail open for one window. Critical events are not affected.
+- Docs fix: `agents.md` section 4 and `docs/manual/features.md` said that the Java service refuses rules with `payloadMatch` or per-rule `channels`. This is false since milestone 37a. Both services accept them, and contract file `11` runs on both. The text is now correct. No code change.
+- Milestone 47h: the Rules screen now edits payload conditions and channels (console, `feature/m47h-rule-predicates-ui`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - An admin can add, change and remove a maximum of five payload conditions for each rule.
+  - An admin can select channels for a rule. The list comes from `/api/channels`.
+  - For a critical rule, the channel list is disabled. The saved rule has no channels.
+  - Fix: a rule that changed to critical kept **Let Attention refine this**, and the service refused it. The console now removes that setting.
+  - **Try an event** accepts a sample payload in JSON. It shows the channels of the rule that decides.
+  - Demo mode matches payload conditions and refuses the same mistakes as the service. It has one new sample rule.
+  - No API, database or runtime dependency changes. New texts are in English only until phase 47j.
 - Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
   - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.
   - The rule covers GitHub webhooks, `POST /api/events`, `POST /notify` and the MCP tools `publish_event` and `notify_user`.

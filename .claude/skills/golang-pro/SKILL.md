@@ -24,7 +24,7 @@ Senior Go developer with deep expertise in Go 1.21+, concurrent programming, and
 2. **Design interfaces** — Create small, focused interfaces with composition
 3. **Implement** — Write idiomatic Go with proper error handling and context propagation; run `go vet ./...` before proceeding
 4. **Lint & validate** — Run `golangci-lint run` and fix all reported issues before proceeding
-5. **Optimize** — Profile with pprof, write benchmarks, eliminate allocations
+5. **Optimize** — Only where a measurement shows a need: profile with pprof, write benchmarks, remove allocations on the hot path
 6. **Test** — Table-driven tests with `-race` flag, fuzzing, 80%+ coverage; confirm race detector passes before committing
 
 ## Reference Guide

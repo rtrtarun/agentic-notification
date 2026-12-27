@@ -409,6 +409,8 @@ The table lists the fifteen packages of the original pipeline. The service now h
 
 **Other deployables:** `apps/web` (the console, below), `java-server/notification-service` (parallel Java service), `deploy/`, `k8s/`, `docker-compose.yml`.
 
+**SDKs:** `sdk/python` (the Python SDK) and `sdk/contract` (the language-neutral SDK test contract, milestone 44a). Each SDK passes the contract against a fake server, and its CI job runs the live file against the real Go service. See [../sdk/README.md](../sdk/README.md).
+
 ### 9.1 Web console (`apps/web`)
 
 React 18 and TypeScript, built with Vite, one runtime dependency beyond React (a self-hosted variable font). Logic lives in `lib/` and is unit-tested; components only render.
