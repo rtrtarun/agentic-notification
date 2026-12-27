@@ -3,6 +3,22 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 47, phase 47g: component test harness for the console (`chore/m47g-component-tests`). Record: [milestones/milestone-47.md](milestones/milestone-47.md#phase-47g-what-was-built).
+  - Two dev-only dependencies are pinned: `jsdom` 26.1.0 and `@testing-library/react` 16.3.3 (owner decision D7). The runtime bundle does not change.
+  - Vitest keeps the `node` environment. A component test uses jsdom. Its first line is `// @vitest-environment jsdom`.
+  - New file `apps/web/src/test/render.tsx`. Its `renderWithProviders` function renders the language, router, app state and toast providers. It starts in demo mode. Its `fetch` stub always fails. After each test, it resets browser storage and the demo inbox.
+  - 24 component tests in four files:
+    - The detail sheet of a critical event does not offer "Never notify me". It says why. It does not offer a way to lower the priority. A standard event offers both.
+    - The sign-in states.
+    - The welcome screen.
+    - The demo banner.
+  - `npm test` runs 262 tests in 29 files. `npm run build` passes.
+  - Not done:
+    - The `unverified` sign-in state. It needs 47a.
+    - An `npm audit` CI step. 14 advisories already exist, 3 of them critical, so the step would fail on master. This change adds 2 dev-only high advisories through `jsdom`.
+    - The `react-router` advisory. The fix is a v7 upgrade, which is an owner decision.
+  - `frontend.md` gains "Writing a component test". The console README and the sync records are updated.
+  - No console behaviour or API changed.
 - Licence and code of conduct (`docs/mit-license-and-code-of-conduct`):
   - The project now uses the MIT License. The text is in `LICENSE`.
   - `CODE_OF_CONDUCT.md` adds the Contributor Covenant, version 2.1. Reports go to the repository owner through a private security advisory.
