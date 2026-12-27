@@ -17,6 +17,6 @@ Every change in this repo is documented in the same commit. You write that docum
 
 ## Style
 
-Sentence case, short plain sentences, no marketing words. State what is verified and what isn't. Don't claim a test exists unless you found it.
+Write every new or changed text in ASD-STE100 Simplified Technical English (`agents.md` section 8). Obey the rules in `docs/manual/README.md`, section "Writing rules": a procedural sentence has a maximum of 20 words, a descriptive sentence a maximum of 25; an instruction has one action and starts with a verb; use the active voice and simple tenses; a paragraph has a maximum of six sentences and one topic; use one word for one meaning; write technical names in `code` text. Use sentence case and no marketing words. State what is verified and what is not. Do not claim that a test exists unless you found it.
 
 Report the files you changed.
