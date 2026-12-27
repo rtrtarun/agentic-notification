@@ -1,0 +1,95 @@
+{
+  "name": "the read calls use GET on the documented paths, escape ids, send no body and handle each answer",
+  "cases": [
+    {
+      "name": "traces asks for a limit and returns the list of traces",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 200, "body": { "traces": [ { "traceId": "run-1", "steps": 4 } ] } } ],
+      "steps": [ { "call": "traces", "args": { "limit": 5 } } ],
+      "expect": {
+        "requests": [
+          { "method": "GET", "path": "/api/traces?limit=5", "headers": { "X-API-Key": "sdk-contract-key", "User-Agent": "$regex:^agentpulse-" }, "json": null }
+        ],
+        "result": [ { "traceId": "run-1", "steps": 4 } ]
+      }
+    },
+    {
+      "name": "traces asks for 30 when no limit is given",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 200, "body": { "traces": [] } } ],
+      "steps": [ { "call": "traces", "args": {} } ],
+      "expect": { "requests": [ { "method": "GET", "path": "/api/traces?limit=30", "json": null } ], "result": [] }
+    },
+    {
+      "name": "traces passes a 400 on with the service's text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 400, "body": { "error": "limit must be between 1 and 100" } } ],
+      "steps": [ { "call": "traces", "args": { "limit": 0 } } ],
+      "expect": {
+        "requests": [ { "method": "GET", "path": "/api/traces?limit=0" } ],
+        "error": { "status": 400, "messageContains": "limit must be between 1 and 100" }
+      }
+    },
+    {
+      "name": "traces gives the fixed text for a 401",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 401, "body": { "error": "missing or invalid api key" } } ],
+      "steps": [ { "call": "traces", "args": {} } ],
+      "expect": { "requests": [ { "method": "GET", "path": "/api/traces?limit=30" } ], "error": { "status": 401, "messageContains": "the API key was rejected" } }
+    },
+    {
+      "name": "trace escapes the id as one path segment and returns the run",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 200, "body": { "traceId": "run/1", "steps": 1, "stepList": [ { "eventId": "a", "depth": 0 } ] } } ],
+      "steps": [ { "call": "trace", "args": { "traceId": "run/1" } } ],
+      "expect": {
+        "requests": [ { "method": "GET", "path": "/api/traces/run%2F1", "json": null } ],
+        "result": { "traceId": "run/1", "stepList": [ { "eventId": "a", "depth": 0 } ] }
+      }
+    },
+    {
+      "name": "trace passes a 404 on with the service's text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 404, "body": { "error": "trace not found" } } ],
+      "steps": [ { "call": "trace", "args": { "traceId": "nope" } } ],
+      "expect": { "requests": [ { "method": "GET", "path": "/api/traces/nope" } ], "error": { "status": 404, "messageContains": "trace not found" } }
+    },
+    {
+      "name": "trace gives the fixed text for a 401",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 401, "body": { "error": "missing or invalid api key" } } ],
+      "steps": [ { "call": "trace", "args": { "traceId": "run-1" } } ],
+      "expect": { "requests": [ { "method": "GET", "path": "/api/traces/run-1" } ], "error": { "status": 401, "messageContains": "the API key was rejected" } }
+    },
+    {
+      "name": "explain escapes the id and returns the explanation",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 200, "body": { "eventId": "evt 1", "explanation": "because", "source": "heuristic" } } ],
+      "steps": [ { "call": "explain", "args": { "eventId": "evt 1" } } ],
+      "expect": {
+        "requests": [ { "method": "GET", "path": "/api/explain/evt%201", "json": null } ],
+        "result": { "eventId": "evt 1", "explanation": "because" }
+      }
+    },
+    {
+      "name": "explain passes a 404 on with the service's text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 404, "body": { "error": "event not found" } } ],
+      "steps": [ { "call": "explain", "args": { "eventId": "nope" } } ],
+      "expect": { "requests": [ { "method": "GET", "path": "/api/explain/nope" } ], "error": { "status": 404, "messageContains": "event not found" } }
+    },
+    {
+      "name": "explain gives the fixed text for a 401",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 401, "body": { "error": "missing or invalid api key" } } ],
+      "steps": [ { "call": "explain", "args": { "eventId": "e" } } ],
+      "expect": { "requests": [ { "method": "GET", "path": "/api/explain/e" } ], "error": { "status": 401, "messageContains": "the API key was rejected" } }
+    },
+    {
+      "name": "by default a failed read returns nothing",
+      "server": [ { "status": 404, "body": { "error": "trace not found" } } ],
+      "steps": [ { "call": "trace", "args": { "traceId": "nope" } } ],
+      "expect": { "requests": [ { "method": "GET", "path": "/api/traces/nope" } ], "result": null }
+    }
+  ]
+}

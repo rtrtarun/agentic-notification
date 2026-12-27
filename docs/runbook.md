@@ -202,9 +202,76 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
 
 ## Backup and recovery
 
-Events are in PostgreSQL; use the managed database's backups and point-in-time recovery. The service holds no other durable state (Redis only caches the dedup window; losing it just allows one window of duplicates). Test a restore into a scratch database before relying on it.
+All durable state is in PostgreSQL: events, accounts, rules, queues, feedback and tenant data. Redis holds only the dedup window and the budget counters.
 
-Targets (proposed, confirm with stakeholders): RPO 5 minutes, RTO 30 minutes.
+**Targets (owner decision D9, milestone 49).**
+
+| Install | Backup | RPO | RTO |
+|---|---|---|---|
+| Self-hosted | `scripts/backup_postgres.sh`, nightly, kept 14 days, on encrypted storage | One backup interval (24 hours when nightly) | Less than 1 hour |
+| Managed PostgreSQL (Neon, RDS) | The provider's point-in-time recovery | 5 minutes | Less than 1 hour |
+
+**Redis is not backed up.** This is by design. If you lose Redis, dedup and the budget fail open for one window. Some standard events can then repeat once. Critical events do not use Redis, and they are not affected.
+
+**Backups contain personal data**, for example email addresses and event payloads. Keep them on encrypted storage only. Examples are an encrypted disk (BitLocker, LUKS) or a bucket with server-side encryption. Never commit a backup. Git ignores `backups/` and `*.dump`.
+
+### Make a backup
+
+1. Set `DATABASE_URL` to the database. Use an environment variable. Do not write the password in a file in the repository.
+2. Run `sh scripts/backup_postgres.sh` from the repository root.
+3. Make sure that the script writes `backup done`.
+
+The script runs `pg_dump -Fc` in the `postgres:16` image, so you do not need a local PostgreSQL client. It writes `backups/attention-<UTC time>.dump` and a `.sha256` checksum file. It reads the archive back to make sure that it is complete. Then it deletes its own backups that are older than 14 days.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `BACKUP_DIR` | `./backups` | The folder for the backups. Put it on encrypted storage. |
+| `BACKUP_KEEP_DAYS` | `14` | The script deletes its backups that are older than this. `0` keeps all backups. |
+| `BACKUP_DOCKER_NETWORK` | none | Runs `pg_dump` on this Docker network, for example the Compose network with the host `postgres`. |
+| `PG_IMAGE` | `postgres:16` | The image with `pg_dump`. Its major version must be equal to the server version or newer. |
+
+The script changes a `localhost` or `127.0.0.1` host to `host.docker.internal`, because `pg_dump` runs in a container. On Windows, run it in Git Bash. The script sets `MSYS_NO_PATHCONV=1` itself.
+
+**Nightly schedule.** On Linux, add a cron line, for example `0 2 * * * cd /opt/attention && DATABASE_URL=... sh scripts/backup_postgres.sh`. Keep `DATABASE_URL` in a file that only the backup user can read. On Windows, use Task Scheduler with `bash.exe -lc "..."`. Copy each backup to a second location, because a backup on the database host is lost with the host.
+
+### Restore from backup
+
+**Do a drill first.** The drill restores into a new container. It never touches a live database.
+
+1. Start Docker. You also need Go, `curl` and `openssl` (Git Bash has `curl` and `openssl`).
+2. Optional: set `DRILL_LOGIN_EMAIL` and `DRILL_LOGIN_PASSWORD` to a test account that is in the backup.
+3. Run `sh scripts/restore_drill.sh backups/attention-<UTC time>.dump`.
+4. Make sure that the last line is `RESULT: PASSED`.
+5. Record the RTO line and the backup time in the drill log of the milestone 49 record.
+
+The drill does these steps, and it measures the time of each step:
+
+1. It compares the backup with its `.sha256` file.
+2. It starts a new `postgres:16` container. The name starts with `attention-restore-drill-`. The port is `DRILL_PG_PORT` (default `55440`), on `127.0.0.1` only.
+3. It runs `pg_restore` in one transaction. If the restore fails, the database stays empty.
+4. It builds the Go migrate command and the Go service.
+5. It runs the migrate command. The schema must not change. If it changes, the backup comes from an older release.
+6. It starts the Go service on `DRILL_SERVICE_PORT` (default `18090`). The service has no Redis, no delivery provider, no model and no dispatcher. Retention is off. Thus the drill sends nothing to people, and it does not change the restored queue.
+7. It does the smoke checks:
+   - `/health` answers 200.
+   - The event count and the latest event time. With `DRILL_EXPECT_EVENTS`, the count must be equal to that value.
+   - A contract subset: `/events` with and without the key, a signed webhook, a redelivery, an unsigned webhook (401).
+   - Sign-in with the test account (skipped without `DRILL_LOGIN_EMAIL`).
+   - A critical event is `critical` and `sent` inline.
+
+Then it removes the container. Set `DRILL_KEEP=1` to keep it for inspection.
+
+**Restore a live install.** Do this only after a drill of the same backup passed.
+
+1. Stop the services that write to the database: the Go service, the Java service and the workers.
+2. Create a new, empty database. Do not restore over the old database. Keep it until the new one works.
+3. Run `pg_restore --no-owner --no-acl --single-transaction --exit-on-error -d <new database URL> <backup file>`. You can use the `postgres:16` image, as the drill does.
+4. Set `DATABASE_URL` of the Go service to the new database. Start the Go service first. It migrates the schema.
+5. Start the Java service, if you run it.
+6. Do the [smoke checks](deployment.md#smoke-checks). Send one critical test event, and make sure that it arrives.
+7. Tell the users that the events after the backup time are lost. GitHub can redeliver recent webhooks from the webhook settings page.
+
+**Managed PostgreSQL.** Use the point-in-time recovery of the provider to a new branch or instance. Then do steps 4 to 7.
 
 ### Attention model (milestone 26)
 By default Attention Intelligence is the built-in rules-with-reasons heuristic. To use a model, set `ATTENTION_PROVIDER=ollama` (with `OLLAMA_URL` and `OLLAMA_MODEL`) or `ATTENTION_PROVIDER=claude` (with `ANTHROPIC_API_KEY`). Check `GET /api/attention/status` as an admin: `breaker` should be `closed`, and `fallbacks` should stay small compared with `calls`. A rising `fallbacks` count with a `lastError` means the model is down, too slow (raise `ATTENTION_TIMEOUT`) or answering outside the strict JSON format (use a stronger model). Nothing breaks meanwhile: the heuristic answers. A breaker that stays `open` is retried every 30 seconds. To stop any model use immediately, unset `ATTENTION_PROVIDER` and restart. Critical events are never sent to a model, and digests and explanations show a "Written by" badge so you can tell who wrote them.

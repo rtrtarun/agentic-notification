@@ -454,6 +454,56 @@
   grid-column: 1 / -1;
 }
 
+.form-section {
+  min-inline-size: 0;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.form-section > legend {
+  padding: 0;
+  font-weight: 750;
+}
+
+/* One condition: its three controls sit in a row and stack on a narrow screen. */
+.predicate-row {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: start;
+  margin-block-start: 0.5rem;
+}
+
+.predicate-row > legend {
+  font-size: var(--step--1);
+  color: var(--text-muted);
+}
+
+.predicate-remove {
+  align-self: end;
+  justify-self: start;
+}
+
+.check-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin-block-start: 0.5rem;
+}
+
+.form-section:disabled .switch {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.form-section + .switch {
+  margin-block-start: var(--space-2);
+}
+
+.form-grid .code-field {
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+}
+
 .form-help {
   margin: 0.25rem 0 0;
   font-size: var(--step--1);
