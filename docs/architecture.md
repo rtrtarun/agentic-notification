@@ -1103,8 +1103,12 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 ### 20.2 Performance and scalability
 
 - Stateless service; scale by replicas. Set `REDIS_URL` first, or each replica dedups alone.
-- Hot path: one `Exists` read, one dedup check, one insert, and for critical events concurrent sends bounded by `REQUEST_TIMEOUT`.
-- Known ceiling: critical delivery runs inside the webhook request. A slow provider holds the request until the timeout (25 s by default, but GitHub gives up at 10 s and redelivers, which the idempotency check absorbs). Non-critical delivery already runs on the queue and the attention step can move to a worker (`ATTENTION_ASYNC`); critical delivery stays inline by design ([ADR 0001](adr/0001-critical-events-bypass-everything.md)).
+- Hot path: one `Exists` read, one dedup check and one insert. Critical events also have concurrent sends. Their own 60-second deadline limits these sends.
+- Known ceiling: the service sends a critical event inside the webhook request.
+  - A slow provider holds the request until the send ends. The maximum is 60 seconds, also when the caller disconnects.
+  - GitHub stops after 10 seconds and does not redeliver automatically. The id check absorbs a manual redelivery.
+  - Standard and background events use the queue. With `ATTENTION_ASYNC`, a worker does the attention step.
+  - Critical events stay inline by design ([ADR 0001](adr/0001-critical-events-bypass-everything.md)).
 - `List` reads the newest 1,000 events for the inbox, analytics, digests and traces; `GET /events` and the in-app feed page through older events with a keyset cursor.
 
 ### 20.3 Reliability and failure modes

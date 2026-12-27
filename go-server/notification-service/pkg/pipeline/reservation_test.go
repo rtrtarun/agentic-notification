@@ -464,19 +464,16 @@ func (l *liveProvider) Send(ctx context.Context, req notification.NotificationRe
 	return l.recordingProvider.Send(ctx, req)
 }
 
+// A cancel that lands during Reserve stops neither the reservation nor the send.
 func TestCriticalCancelDuringReserveDoesNotLockTheEvent(t *testing.T) {
 	repo := event.NewInMemoryRepository()
 	ctx, cancel := context.WithCancel(context.Background())
 	provider := &liveProvider{}
 	p := newPipelineWith(cancelledReserve{EventStore: repo, cancel: cancel}, provider, []policy.Rule{criticalPRRule})
-	if _, err := p.Handle(ctx, prEvent("c1")); !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v", err)
+	if _, err := p.Handle(ctx, prEvent("c1")); err != nil || len(provider.sent) != 1 {
+		t.Fatalf("err = %v, sends %d", err, len(provider.sent))
 	}
-	wantState(t, repo, "c1", event.ReservationAbsent)
-	retry := newPipelineWith(repo, provider, []policy.Rule{criticalPRRule})
-	if _, err := retry.Handle(context.Background(), prEvent("c1")); err != nil || len(provider.sent) != 1 {
-		t.Fatalf("retry: %v, sends %d", err, len(provider.sent))
-	}
+	wantState(t, repo, "c1", event.ReservationDone)
 }
 
 type panickingProvider struct{}

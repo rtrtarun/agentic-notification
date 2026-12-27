@@ -136,7 +136,7 @@ func (p *Pipeline) handleTenant(ctx context.Context, evt event.Event) (event.Eve
 	dedupSpan.End(nil)
 
 	if evt.AttentionClass == event.AttentionCritical {
-		err = p.sendReserved(ctx, &evt, stale, func() error { return p.deliverTenantCritical(ctx, &evt) })
+		err = p.sendReserved(ctx, &evt, stale, func(ctx context.Context) error { return p.deliverTenantCritical(ctx, &evt) })
 		if err != nil {
 			return evt, err
 		}

@@ -11,7 +11,11 @@ A critical event, of the console workspace or a tenant, is sent by one request a
 
 1. `Lookup`: an id that is done gives `ErrDuplicateDelivery`; one being sent gives `ErrDeliveryInProgress` (the handlers answer 503 with `Retry-After: 5`, never "duplicate").
 2. `Reserve`: atomically stores the event with status `sending` and a lease of `criticalLease` (2 minutes). If `Reserve` fails for any other reason (read-only database, full disk, statement timeout, rejected payload) the event is **sent anyway** (owner decision, 2026-12-27): a warn log with `event_id` only, the inline delivery as usual, then `Complete` and `Save` as best effort. If those fail, the request answers as a failed save did before 45a and the retry sends again; the duplicate guard is lost only while the database refuses writes. A failed `Lookup` still fails the request, as the duplicate check did before. `Reserve` ignores the request's cancellation and is bounded by `reserveTimeout` (5 seconds), so a cancelled request cannot leave a reservation nobody releases.
-3. Delivery, inline, exactly as before.
+3. Send, inline. The send keeps the values of the request context, for example the request id and the trace span. It does not keep its cancellation or deadline.
+   - A disconnect or `REQUEST_TIMEOUT` cannot stop an alert.
+   - `criticalDeliveryTimeout` (60 seconds) limits the send and the SMTP fallback. It is shorter than `criticalLease`.
+   - The delivery log row has its own 2-second context.
+   - The steps before the send (`Lookup`, tenant rules, dedup) still use the request context.
 4. `Complete` on success, `Release` on failure or panic, both on a fresh bounded context. A failed `Release` leaves the row until the lease passes.
 
 A process that stops mid-send leaves a `sending` row. The first retry after the lease takes it over (logged at warn with `event_id`) and sends. A lease that passed under a live send would cost a second send, never a lost alert. Non-critical events are not reserved: `Save` replaces a stale reservation, and their delivery jobs are unique per event and channel.

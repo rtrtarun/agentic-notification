@@ -25,6 +25,10 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md) (approved by the owner 2026-1
   - Absent or stale continues. A stale reservation is taken over, and the takeover is logged at warn with the event id.
 - **A failed `Reserve` sends anyway.** See the owner decision below.
 - **`Reserve` outlives the request.** It runs without the request's cancellation, bounded at 5 seconds, and the release is deferred, so a panic releases too.
+- **The send continues after the request** (fix after 45a). The send ignores the cancellation of the request. A 60-second deadline limits it. A caller that disconnects does not lose the alert.
+  - `critical-invariant-guard` result: pass with notes.
+  - Known limit: Novu can hang with about 6 or more recipients. Then the 60 seconds end before the service tries SMTP. A follow-up can give Novu a separate time limit.
+  - Known limit: a disconnect before the send still stops the request, as before. Examples are a disconnect during `Lookup` or during the tenant `Rules.List`.
 - **A failed `Complete` also releases.** If the send succeeded but the final write failed, the reservation is released, so the retry sends again. This is the at-least-once rule the runbook already states.
 - **Fresh cleanup context.** `Complete` and `Release` run with a new 2-second context. A cancelled request cannot leave a sent alert marked `sending`.
 - **Non-critical events.** `Save` replaces a stale reservation with the same rule as `Reserve`. A live reservation is left alone. Delivery of standard events is unchanged.

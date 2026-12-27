@@ -37,6 +37,7 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-23 | The request is cancelled during a critical send. | The reservation is still released with a fresh context. | `TestCriticalCancelledRequestStillReleases` |
 | EC-24 | A process stops during a critical send, and its reservation expires. | The first retry after the 2-minute lease takes it over and sends the alert. | `TestCriticalStaleReservationIsTakenOver` |
 | EC-25 | The database refuses the reservation of a critical event. | The alert is sent. The service then stores the outcome if it can; if not, a retry sends it again. | `TestCriticalReserveFailureStillSends`, `TestTenantCriticalReserveFailureStillSends` |
+| EC-85 | The caller disconnects while a provider is slow on a critical event. | The send continues, with the SMTP fallback. It has its own 60-second deadline. | `TestCriticalEmailFallsBackWhenTheCallerHangsUp`, `TestTenantCriticalEmailFallsBackWhenTheCallerHangsUp`, `TestCriticalWebhookIsDeliveredWhenTheClientDisconnects`, `TestCriticalDeliveryDeadlineBoundsAHangingProvider` |
 
 ## Failure of a dependency
 
