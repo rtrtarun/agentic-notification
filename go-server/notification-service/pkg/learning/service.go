@@ -211,6 +211,11 @@ func (s *Service) suggest(g *group, rules []policy.Rule) (Suggestion, bool) {
 	if hasRule && !changeable(rule) {
 		return Suggestion{}, false // locked or critical: never the subject of a suggestion
 	}
+	// The matched rule can be open to change while another locked or critical rule covers the
+	// same source and event type, so the scope is checked too, as tuning does.
+	if coveredByProtectedRule(rules, g.source, g.eventType) {
+		return Suggestion{}, false
+	}
 	repo := ""
 	if len(g.repositories) == 1 {
 		for r := range g.repositories {
@@ -284,6 +289,13 @@ func (s *Service) Apply(ctx context.Context, id, actor string) (Suggestion, erro
 	sug, err := s.pending(ctx, id)
 	if err != nil {
 		return Suggestion{}, err
+	}
+	rules, err := s.rules.List(ctx)
+	if err != nil {
+		return Suggestion{}, fmt.Errorf("read rules: %w", err)
+	}
+	if coveredByProtectedRule(rules, sug.Source, sug.EventType) {
+		return Suggestion{}, ErrGuardrail // a protected rule can cover the scope after the suggestion was made
 	}
 	switch sug.Kind {
 	case KindAdaptive, KindDemote, KindPromote:

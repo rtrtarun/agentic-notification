@@ -9,7 +9,8 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The service now accepts feedback about an old event.
   - Behaviour change for large data: learning and tuning now count all feedback in the `LEARNING_LOOKBACK` window. Before, they ignored feedback about old events. An admin must still approve each change.
   - Response shapes and status codes do not change. Old cursors stay valid.
-  - Database change: the index `events_tenant_created_id_idx`. The migration builds it, and writes wait during the build.
+  - Database change: the index `events_tenant_created_id_idx`. Reads and writes of `events` wait during the migration that builds it. [The runbook](runbook.md#deploying) tells you how to build it before the upgrade.
+  - Go learning suggestions now skip a source and event type that a locked or critical rule covers. The service also refuses to apply such a suggestion. The Java service does not do this yet.
   - The inbox, analytics, activity, traces, digests and integrations still read the newest 1,000 events. Phases 43c to 43e move them.
 - Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
   - New `scripts/backup_postgres.sh`. It runs `pg_dump -Fc` in the `postgres:16` image and writes a `.sha256` checksum. It deletes its own backups after 14 days (owner decision D9).

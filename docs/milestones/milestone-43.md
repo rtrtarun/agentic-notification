@@ -31,7 +31,9 @@ This record describes phase 43b. It does not record the status of the other phas
 
 **Tenant filter.** The three new methods read tenant `default` only. They have no exception. The isolation test has a case for each method.
 
-**Database changes.** `CREATE INDEX IF NOT EXISTS events_tenant_created_id_idx ON events (tenant_id, created_at DESC, id COLLATE "C" DESC)` in `pkg/db/migrate.go` (owner `pkg/event`). It is additive and idempotent. The migration builds it in its transaction, so writes wait during the build. On a test machine, the build took 0.7 seconds for 100,000 events. Java adds nothing.
+**Database changes.** `CREATE INDEX IF NOT EXISTS events_tenant_created_id_idx ON events (tenant_id, created_at DESC, id COLLATE "C" DESC)` in `pkg/db/migrate.go` (owner `pkg/event`). It is additive and idempotent. The migration builds it in its transaction, so reads and writes of `events` wait until the migration commits. On a test machine, the build took 0.7 seconds for 100,000 events. [The runbook](../runbook.md#deploying) tells you how to build the index before the upgrade. Java adds nothing.
+
+The lock comes from the `ALTER TABLE events` statements earlier in the same transaction. It occurs at each start of the service, but usually for a very short time. The advisory lock does not help, because requests do not use it. The order of the statements did not change: the index needs `tenant_id`, which an earlier statement adds to an old database.
 
 **Tests.**
 - `queryContract` on the memory store and on PostgreSQL: order, equal times, cursors, the trace filter, limits and other tenants.
@@ -42,6 +44,14 @@ This record describes phase 43b. It does not record the status of the other phas
 - All contract files pass without a change.
 
 **Benchmark.** `BenchmarkPage` reads 50 events from a cursor. On the owner's machine, one page took 3.0 ms at 1,000 events, 6.4 ms at 10,000 events and 5.6 ms at 100,000 events.
+
+**Changes after the invariant review.**
+- A suggestion now also skips a source and event type that a locked or critical rule covers, not only the matched rule. Tuning already did this.
+- `Apply` refuses such a suggestion with the guardrail error.
+- A critical rule without `source` and `eventType` covers all events. With such a rule, there are no suggestions.
+- New tests: explanation and `never` feedback for an old critical event, learning from old critical feedback, and the covered scope.
+
+**Follow-up.** The Java suggestions still check only the matched rule. A Java parity phase must add the scope check.
 
 **Not done.** `-race` did not run, because the machine has no cgo. CI runs it.
 

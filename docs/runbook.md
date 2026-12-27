@@ -200,7 +200,30 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
      - Both services read the same Secret.
 5. Verify: `/health` is 200, then send a signed test webhook.
 
-**Upgrade to milestone 43b.** The migration builds the index `events_tenant_created_id_idx`. Writes to `events` wait during the build. On a test machine, the build took 0.7 seconds for 100,000 events. The build occurs one time.
+**Upgrade to milestone 43b.** The migration builds the index `events_tenant_created_id_idx`.
+
+- The migration is one transaction. Its `ALTER TABLE events` statements lock the table until the commit.
+- Thus all reads and writes of `events` wait, not only writes. This includes the duplicate check of a critical event on an old replica.
+- The wait lasts for the full migration. The index build adds about 0.7 seconds for each 100,000 events (measured on a test machine). The build occurs one time.
+- A waiting request can reach its time limit and fail. GitHub does not send a failed webhook again automatically.
+
+To prevent the long wait, build the index before the upgrade. The old version continues to work during this build.
+
+1. Run this statement outside a transaction. Do not change the definition:
+
+   ```sql
+   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_tenant_created_id_idx
+     ON events (tenant_id, created_at DESC, id COLLATE "C" DESC);
+   ```
+
+2. Make sure that the index is valid. The result must be `t`:
+
+   ```sql
+   SELECT indisvalid FROM pg_index WHERE indexrelid = 'events_tenant_created_id_idx'::regclass;
+   ```
+
+3. If the result is `f`, the build failed. Run `DROP INDEX CONCURRENTLY events_tenant_created_id_idx;` and do step 1 again. The migration does not repair an invalid index.
+4. Upgrade the service. The migration finds the index and does not build it again. The short lock of each migration stays.
 
 ## Backup and recovery
 
