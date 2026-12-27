@@ -7,6 +7,7 @@ import com.agentpulse.notification.application.PolicyEngine;
 import com.agentpulse.notification.application.QueueOutbox;
 import com.agentpulse.notification.application.RulesService;
 import com.agentpulse.notification.Main;
+import com.agentpulse.notification.application.Channels;
 import com.agentpulse.notification.application.Targets;
 import com.agentpulse.notification.application.Digests;
 import com.agentpulse.notification.application.Feedback;
@@ -171,11 +172,13 @@ class ContractTest {
         Tuning.Tuner tuner = new Tuning.Tuner(new TuningStores.MemoryAdjustments(), new TuningStores.MemoryRuns(), feedbackStore::list,
                 () -> repository.listRecent(1000), rules::list, snapshot, new Tuning.Config(5, 1, 20, null, null), Clock.systemUTC());
         tuner.refreshSnapshot();
+        Channels.Settings channelSettings = Main.channelSettings(config);
         return new HttpApi(config, pipeline, repository, notify, rules, deliveries, Clock.systemUTC(), accounts, overrides, feedback)
                 .withLearning(new Learning.Service(new LearningStores.Memory(), feedbackStore::list,
                         () -> repository.listRecent(1000), Learning.ruleEditor(rules), overrides::upsert,
                         new Learning.Config(5, 0, null), Clock.systemUTC()), accounts)
                 .withTuning(tuner, accounts, Duration.ZERO)
+                .withChannels(channelSettings, new Channels.Tester(provider, channelSettings, Channels.TEST_GAP, Clock.systemUTC()))
                 .withAttention(digests, digestStore, id -> repository.listRecent(1000).stream().filter(e -> e.getId().equals(id)).findFirst(),
                         Duration.ZERO, accounts)
                 .start(0);
@@ -262,6 +265,11 @@ class ContractTest {
         }
         if (expect.path("bodyEmpty").asBoolean(false)) {
             assertTrue(response.body().isEmpty(), step + ": want no body, got " + response.body());
+        }
+        for (Iterator<Map.Entry<String, JsonNode>> it = expect.path("headers").fields(); it.hasNext(); ) {
+            Map.Entry<String, JsonNode> h = it.next();
+            assertEquals(h.getValue().asText(), response.headers().firstValue(h.getKey()).orElse(""),
+                    step + ": header " + h.getKey());
         }
         boolean needsJson = expect.has("json") || expect.has("absent") || expect.has("present") || expect.has("absentInEach")
                 || expect.has("textJson");

@@ -1,5 +1,6 @@
 package com.agentpulse.notification.infrastructure;
 
+import com.agentpulse.notification.application.Channels;
 import com.agentpulse.notification.application.Delivery;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
@@ -42,6 +43,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
  * The delivery providers behind {@link NotificationProvider}. Each sends to the targets the notification carries
@@ -53,6 +55,7 @@ public final class Providers {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String NOVU_TRIGGER_PATH = "/v1/events/trigger";
     private static final int MAX_NOVU_REPLY = 64 * 1024;
+    private static final Pattern ADDRESS = Pattern.compile("[^\\s<>\"'(),;:\\[\\]]+@[^\\s<>\"'(),;:\\[\\]]+");
 
     private Providers() {}
 
@@ -98,7 +101,9 @@ public final class Providers {
                             + "\r\nGroup: " + n.agentGroup());
                     Transport.send(message);
                 } catch (MessagingException e) {
-                    throw new PortException("send email: " + e.getMessage(), e);
+                    // A mail error can quote a recipient, and addresses are never logged. The cause is dropped too.
+                    throw new PortException("send email: " + maskAddresses(e.getMessage(), smtp.sender(),
+                            n.targets().email()), null);
                 }
             }
 
@@ -317,20 +322,28 @@ public final class Providers {
             }
 
             private void post(String url, String body) {
-                URI uri = URI.create(url);
+                // The path of a webhook URL is its credential, so no error here quotes the URL or keeps a cause
+                // that does.
+                URI uri;
+                HttpRequest request;
+                try {
+                    uri = URI.create(url);
+                    request = HttpRequest.newBuilder(uri).timeout(TIMEOUT)
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+                } catch (IllegalArgumentException e) {
+                    throw new PortException("build webhook request: invalid URL", null);
+                }
                 if (blockPrivate) {
                     refusePrivate(uri.getHost());
                 }
                 try {
-                    HttpRequest request = HttpRequest.newBuilder(uri).timeout(TIMEOUT)
-                            .header("Content-Type", "application/json")
-                            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
                     HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
                     if (response.statusCode() / 100 != 2) {
                         throw new PortException("webhook returned status " + response.statusCode(), null);
                     }
                 } catch (IOException e) {
-                    throw new PortException("post webhook " + Delivery.redact(url) + ": " + e.getClass().getSimpleName(), e);
+                    throw new PortException("post webhook: " + e.getClass().getSimpleName(), null);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new PortException("interrupted posting webhook", e);
@@ -468,6 +481,22 @@ public final class Providers {
 
     private static String text(String s) {
         return s == null ? "" : s;
+    }
+
+    /** A mail error with every address masked: the ones in use, then anything else that looks like one. */
+    static String maskAddresses(String error, String sender, List<String> recipients) {
+        String out = text(error);
+        List<String> known = new ArrayList<>(recipients);
+        known.add(sender);
+        // Longest first, so bob@x.com never half masks jimbob@x.com.
+        known.sort(java.util.Comparator.comparingInt(String::length).reversed());
+        for (String address : known) {
+            if (!address.isEmpty()) {
+                out = out.replace(address, Channels.maskEmail(address));
+            }
+        }
+        return ADDRESS.matcher(out).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(
+                m.group().contains("***@") ? m.group() : Channels.maskEmail(m.group())));
     }
 
     private static String oneLine(String s) {

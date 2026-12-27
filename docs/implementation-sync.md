@@ -33,7 +33,7 @@ The single place that says **what is built, what was proven, what is open and wh
 | `/v1` tenant API for app integrations (contacts, rules, notify, preferences, feedback and analytics, callbacks and action links, learning suggestions, in-app feed, Slack direct messages) | Yes (M40a-1 to 40d-2, contract 19 to 27) | **No** (Go only; Java reads and claims only tenant `default` since 40a-3; not scheduled) | [app-integration.md](app-integration.md), [milestones/milestone-40.md](milestones/milestone-40.md) |
 | SMS (mock, HTTP and SNS gateways, daily cap) | Yes | Yes (41a; SNS in 41c, fixture `providers/sns-publish.json`) | SNS is tested with a fake server only. No real SNS call is verified (F9) |
 | Novu (email through the trigger API, SMTP fallback) | Yes | Yes (41b, fixture `providers/novu-trigger.json`) | Fakes only; a real Novu call is not verified (F9) |
-| Channels API | Yes | **No** (41d) | |
+| Channels API (`GET /api/channels`, `POST /api/channels/{id}/test`) | Yes | Yes (41d, contract 29) | Tests run against loopback targets only; no real channel is verified (F9) |
 | Metrics and analytics | Yes | **No** (M42) | |
 | Inbox, event retention | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |

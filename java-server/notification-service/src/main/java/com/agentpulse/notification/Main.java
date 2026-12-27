@@ -207,10 +207,13 @@ public final class Main {
         }
 
         Notify.Service notify = new Notify.Service(config.notifyLimits(), provider);
+        var channelSettings = channelSettings(config);
         HttpServer server = new HttpApi(config, pipeline, repository, notify, rules, deliveryStore, clock, accounts, overrides, feedback)
                 .withLearning(learning, accounts)
                 .withTuning(tuner, accounts, config.learningTrainEvery())
                 .withTracer(tracer)
+                .withChannels(channelSettings, new com.agentpulse.notification.application.Channels.Tester(provider, channelSettings,
+                        com.agentpulse.notification.application.Channels.TEST_GAP, clock))
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()
                         .filter(e -> e.getId().equals(id)).findFirst(), config.attentionDigestEvery(), accounts)
                 .start(config.port());
@@ -272,6 +275,14 @@ public final class Main {
             byChannel.put(Targets.SMS, sms);
         }
         return new Channels(config.targets(), Providers.all(all), byChannel);
+    }
+
+    /** What the channels API describes: the same settings the delivery side is built from. */
+    public static com.agentpulse.notification.application.Channels.Settings channelSettings(Config config) {
+        return new com.agentpulse.notification.application.Channels.Settings(config.smtpHost(), config.smtpSender(),
+                config.novu().enabled(), config.emailRecipients(), config.slackWebhookUrl(), config.teamsWebhookUrl(),
+                config.sms().gateway(), config.sms().recipients(), config.standardChannels(),
+                config.backgroundChannels());
     }
 
     /** The one provider that owns email: Novu with SMTP behind it, Novu alone, or SMTP. */

@@ -109,7 +109,12 @@ public final class SmsGateways {
             HttpRequest.Builder request = HttpRequest.newBuilder(uri).timeout(TIMEOUT)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body));
-            headers.forEach(request::setHeader);
+            try {
+                headers.forEach(request::setHeader);
+            } catch (IllegalArgumentException e) {
+                // A refused header is quoted in the exception text, and its value can be a key.
+                throw new PortException("send sms: a header in SMS_HTTP_HEADERS cannot be sent", null);
+            }
             try {
                 HttpResponse<Void> response = client.send(request.build(), HttpResponse.BodyHandlers.discarding());
                 if (response.statusCode() / 100 != 2) {

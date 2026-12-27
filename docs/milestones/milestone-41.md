@@ -7,7 +7,9 @@ Plan: [milestone-41-plan.md](milestone-41-plan.md) (approved 2026-12-05). Phases
 | 41a | SMS in Java (mock and HTTP gateways, daily cap, routes), concurrent fan-out | built, awaiting review |
 | 41b | Novu in Java (trigger API, SMTP fallback), closeable fan-out, Go retry fix | built, awaiting review |
 | 41c | Amazon SNS gateway in Java | built, awaiting review |
-| 41d | Channels API in Java | not started |
+| 41d | Channels API in Java | built, awaiting review |
+
+Milestone 41 is complete in code. All four phases await review. The owner's review decides when the milestone is done.
 
 **Contract numbering.** The plan names the 41d file `28-channels.json`. It is `29-channels.json` instead, because 41a took 28 (`28-sms.json`; the plan's `27` is the tenant feed).
 
@@ -199,4 +201,106 @@ The guard notes that are not fixed:
 - [ ] Coverage is at least 80 percent: Java 90.9% lines. The Go `pkg/sms` run is not recorded.
 - [x] Guard review: pass with notes; follow-ups applied.
 - [ ] Real SNS checked with one test text (not done; F9).
+- [ ] Docs and CHANGELOG updated (this commit).
+
+## Phase 41d: what was built
+
+**Behaviour.** The Java service serves the channels API, as Go does.
+- `GET /api/channels` lists `email`, `slack`, `teams` and `sms`, in that order. Each entry has `id`, `name`, `configured`, a masked `target`, `receives`, `setup` and, for SMS, `mode`.
+- `POST /api/channels/{id}/test` sends one test message through that channel only. The title is `[TEST] Attention channel check`. The text is `[TEST] This is a test message from the Attention console. No action is needed.` Webhooks do not post the title, so the text carries the label in both services.
+- A test needs an admin or the API key. A session without the CSRF header is refused.
+- A channel accepts one test each 10 seconds. A test inside that gap gets 429 and `Retry-After: 10`.
+- A test does not use the pipeline, the queue or the SMS daily cap. It stores no event and writes no `delivery_jobs` row.
+- Masking follows Go's rules. An email keeps its first character and its domain. A webhook shows only its host and `/…`. SMS uses the number mask.
+
+**Statuses.**
+- `GET /api/channels`:
+  - 200 with the channel list.
+  - 401 `missing or invalid api key`.
+  - 405 `method not allowed`, with `Allow: GET`.
+  - 503 `api key not configured`.
+- `POST /api/channels/{id}/test`:
+  - 200 `{"ok":true}`.
+  - 401.
+  - 403 `admin access required`, or `missing or invalid csrf token`.
+  - 404 `unknown channel` for an id other than the four, or `not found` for another path.
+  - 405 `method not allowed`, with `Allow: POST`.
+  - 409 `channel is not configured`.
+  - 429 `a test was just sent; wait a few seconds`, with `Retry-After: 10`.
+  - 502 `the test message could not be delivered; check the service logs`. The cause is only logged.
+  - 503 `channel tests are not available`, or `api key not configured`.
+
+**Code (Java).**
+- `application/Channels`:
+  - `describe` builds the channel list and masks each target.
+  - `Tester` sends one test. It takes a clock and enforces the 10-second gap.
+- `interfaces/ChannelsApi` decodes the request, calls one method and encodes the answer.
+- `interfaces/HttpApi` adds the two routes. `Main` builds the channel list from the configuration.
+- Leak fixes, found while writing the contract:
+  - Webhook, Slack and Teams errors read `post webhook: <exception class>` or `build webhook request: invalid URL`. The URL is not in them.
+  - SMTP errors mask the addresses and drop the cause.
+  - A request header that the SMS HTTP gateway refuses gives a fixed message.
+
+**Code (Go).**
+- `pkg/server/channels_handlers.go`: `channelSettings` passes the parsed route table (`s.routes`) to `Describe`, not the raw settings.
+- `pkg/delivery/webhook_provider.go`: the error keeps only the cause. The parse error is replaced by a fixed text, and the `url.Error` wrapper is removed.
+- `pkg/server/contract_test.go`: the runner examines `expect.headers`.
+- `pkg/channels/README.md`: updated for the route table and the Slack bot.
+
+**Shared proof.** `docs/contract/29-channels.json` is new. Its `env` sets:
+- the Slack webhook to `https://localhost/hooks/secret-path`. A test send to loopback is refused and gives 502;
+- Teams empty;
+- SMTP to `127.0.0.1:1`, which refuses the connection and gives 502;
+- SMS to `mock`;
+- standard events to `SMS`, and background events to `Slack, Email`.
+
+The steps are: 401; the 200 list; 405 with `Allow: GET`; 405 with `Allow: POST`; 404 for an unknown path; 404 for an unknown channel; 409; 200 for the SMS test; 429 with `Retry-After: 10`; 502 with the fixed text; and an empty `/api/deliveries`. Both runners pass the file. The file uses loopback targets only.
+
+**Database changes.** None. Java adds no table and no DDL.
+
+**APIs.** The two channel endpoints, as above. No other route changes.
+
+**Tests.**
+- Go:
+  - `TestChannelsReceivesFollowsTheParsedRoutes`. Written first; it failed before the fix.
+  - `TestWebhookProviderErrorsNeverNameTheURL`.
+  - The channels handler test shows that `Describe` lists no tenant Slack direct messages, with `SLACK_BOT_TOKEN` set.
+  - `TestContract` runs `29-channels.json`.
+- Java:
+  - `ChannelsTest` (7 tests): the channel list and the tester.
+  - `ChannelsApiTest` (5 tests): the statuses. A channel test leaves `delivery_jobs` empty, sends no SMS and stores no event. A log capture shows that a secret path does not reach the log.
+  - `ProviderSecretsTest` (3 tests): the provider error text.
+  - `ContractTest` runs `29-channels.json`.
+- Results:
+  - Java: `mvn clean verify` shows 479 tests, 0 failures and 5 skipped. Line coverage is 91.1%.
+  - Go: total coverage 84.1%. `pkg/server` 86.0%, `pkg/delivery` 83.2%, `pkg/channels` 94.5%.
+  - The Go `-race` run is not recorded in this phase.
+
+**Guard review.** The `critical-invariant-guard` review result is pass with notes. The follow-ups are applied:
+- The channel test text carries the `[TEST]` label in both services. Before, only the title had it, and webhooks do not post the title. Tests: `TestChannelTestIsLabelledOnEveryChannel` (Go; it failed before the fix). Java: `ChannelsTest.slackAndTeamsPostAMessageLabelledAsATest` checks the Slack and Teams text. It posts through the Java webhook provider to a local server, so it checks the webhook text.
+- Go logged raw SMTP errors at the channel test, `/notify`, the critical webhook, agent event and MCP log sites. These sites now log `delivery.RedactError(err)`. `RedactError` also masks dotless domains, such as `user@localhost`. Tests: `TestChannelTestFailureLogsNoAddress` (Go; it failed before the fix) and the `localhost` case in `TestRedactErrorMasksEmailAddresses`.
+- Go tests added for behaviour that already held: `TestChannelTestNeedsAdminAndCSRF` and `TestChannelTestStoresNoEventAndQueuesNothing`.
+- Java `maskAddresses` replaces the known addresses longest first, so `bob@x.com` does not half-mask `jimbob@x.com`. Test: `ProviderSecretsTest.aShorterAddressNeverHalfMasksALongerOne`.
+
+**Divergences from Go (recorded, not fixed).**
+- Java keeps the first character of an email. Go keeps the first byte. The two differ only when the first letter is not ASCII.
+- Java reads the webhook host by hand. For a rare malformed URL, Java shows `host/…` as the target, and Go shows `configured`.
+
+**Not done in this phase.**
+- No real channel is tested. The contract uses loopback targets only. Real Slack, Teams, SMTP, Novu and SMS are not verified in either service (F9).
+- Slack direct messages to app users (40d) are not listed in either service.
+- `GET /api/integrations` is not built. It is outside the 41d scope.
+
+**Open questions (41d).**
+1. Accept the Go `receives` fix? It is built and listed in the CHANGELOG. The owner decides on review.
+2. Slack direct messages (40d): should the list show that channel as not configured, or omit it? Both services omit it now. 40d decides.
+
+## Review checklist (41d)
+- [ ] Java answers both endpoints as Go. `29-channels.json` passes in `ContractTest` and `TestContract`.
+- [ ] The Go `receives` fix has its own test and CHANGELOG line (`TestChannelsReceivesFollowsTheParsedRoutes`).
+- [ ] No webhook URL, webhook path or recipient address in an error or a log, in either service (`TestWebhookProviderErrorsNeverNameTheURL`, `ChannelsApiTest`, `ProviderSecretsTest`).
+- [ ] A channel test leaves no delivery job, sends no SMS and stores no event (`ChannelsApiTest`).
+- [ ] Coverage is at least 80 percent: Java 91.1% lines; Go total 84.1%.
+- [x] Guard review: pass with notes; follow-ups applied.
+- [ ] Real channel checked with one test message (not done; F9).
 - [ ] Docs and CHANGELOG updated (this commit).

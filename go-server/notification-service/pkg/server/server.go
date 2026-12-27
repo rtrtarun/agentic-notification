@@ -88,6 +88,7 @@ type Server struct {
 	insights        *insights.Service
 	rules           *rules.Service
 	channelTester   *channels.Tester
+	routes          map[string][]string // parsed (lower-cased) route table, per attention class
 	preferences     *preferences.Service
 	contacts        *contacts.Service
 	// tenantPreferences are app integration people's preferences, applied to their non-critical events.
@@ -185,6 +186,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		s.releaseOnStartupFailure()
 		return nil, err
 	}
+	s.routes = routes
 	provider := newProviderWith(cfg, logger, smsGateway)
 	policyEngine := policy.NewEngine(seedRules)
 	deliverySvc := delivery.NewService(provider)
