@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Licence and code of conduct (`docs/mit-license-and-code-of-conduct`):
+  - The project now uses the MIT License. The text is in `LICENSE`.
+  - `CODE_OF_CONDUCT.md` adds the Contributor Covenant, version 2.1. Reports go to the repository owner through a private security advisory.
+  - The README badge and the "License" section show the MIT License. The README also tells you that third-party parts keep their own licences.
+  - `CONTRIBUTING.md` says that contributions are released under the MIT License, and it links to the code of conduct.
+  - The licence text and the Contributor Covenant are standard texts. They are not rewritten in ASD-STE100.
 - Docs rule (`docs/ste100-default`): all documentation now uses ASD-STE100 Simplified Technical English. This is an owner decision of 2026-12-27. The rule applies to new and changed text in `docs/`, the changelog, the milestone records, the package READMEs, the ADRs and the pull request descriptions. Existing text is converted when it is next changed. `agents.md` section 8 records the preference. The writing rules are in `docs/manual/README.md`. The `docs-sync` subagent follows them.
 - Fix (security, `fix/go-toolchain-1.26.12`): the Go toolchain pin moves from `go1.26.11` to `go1.26.12` (`go.mod` `toolchain` line, which CI's `setup-go` reads through `go-version-file`). `govulncheck` reported four standard-library vulnerabilities in `net/http` that the service reaches (GO-2026-7037, GO-2026-7049, GO-2026-7051, GO-2026-7052), all fixed in 1.26.12, so the CI `govulncheck` step failed on every branch. No code changed. The Dockerfile's `golang:1.26-alpine` base already follows the latest 1.26 patch. `agents.md` section 7 records the new pin.
 - Fix (flaky Go test): `TestPostgresStoreContract/session_lifecycle` (`pkg/auth`) failed one time in CI with `pq: deadlock detected (40P01)`. The integration tests of all packages run at the same time on one database. The test now uses a database of its own (`dbtest.OpenIsolated`). Test-only change.
