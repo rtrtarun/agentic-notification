@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ConfirmDialog } from '../design/ConfirmDialog'
 import { useToast } from '../design/Toast'
@@ -6,8 +6,10 @@ import { LoadGate, useLoad } from '../features/manage/useLoad'
 import { LearningPanel } from '../features/manage/LearningPanel'
 import { RuleForm } from '../features/manage/RuleForm'
 import { useRulesClient } from '../features/manage/useRules'
+import { useApp } from '../app/AppState'
+import { channelsClientFor } from '../lib/channels'
 import { useI18n } from '../lib/i18n/I18nContext'
-import { MAX_RULES, EMPTY_DRAFT, describeWhen, draftOf, type Rule, type RuleDraft, type Sample, type TestResult } from '../lib/rules'
+import { MAX_RULES, EMPTY_DRAFT, channelName, describeWhen, draftOf, parseSamplePayload, type Rule, type RuleDraft, type Sample, type TestResult } from '../lib/rules'
 
 type Editing = { kind: 'new' } | { kind: 'edit'; rule: Rule } | null
 
@@ -17,6 +19,9 @@ export default function RulesPage() {
   const toast = useToast()
   const client = useRulesClient()
   const { state, reload } = useLoad((signal) => client.list(signal), [client])
+  const { settings } = useApp()
+  const channelsClient = useMemo(() => channelsClientFor(settings), [settings])
+  const { state: channels } = useLoad((signal) => channelsClient.channels(signal), [channelsClient])
   const [editing, setEditing] = useState<Editing>(null)
   const [deleting, setDeleting] = useState<Rule | null>(null)
   const [busy, setBusy] = useState(false)
@@ -77,6 +82,8 @@ export default function RulesPage() {
           ownId={editing.kind === 'edit' ? editing.rule.id : undefined}
           others={state.data ?? []}
           busy={busy}
+          channels={channels.data}
+          channelsFailed={channels.status === 'error'}
           serverError={formError}
           onSubmit={save}
           onCancel={() => setEditing(null)}
@@ -101,7 +108,7 @@ export default function RulesPage() {
                 </thead>
                 <tbody>
                   {rules.map((rule, i) => {
-                    const when = describeWhen(rule.when)
+                    const when = describeWhen(rule.when, t)
                     const prevLocked = i > 0 && rules[i - 1].locked
                     return (
                       <tr key={rule.id}>
@@ -117,6 +124,7 @@ export default function RulesPage() {
                             {t(`class.${rule.then.attentionClass}`)}
                           </span>
                           <div className="form-help">{rule.then.reason}</div>
+                          {!!rule.then.channels?.length && <div className="form-help">{t('rules.channels.then', { names: rule.then.channels.map(channelName).join(', ') })}</div>}
                           {rule.then.adaptive && <div className="form-help">{t('rules.adaptiveTag')}</div>}
                         </td>
                         <td>
@@ -181,6 +189,8 @@ export default function RulesPage() {
   )
 }
 
+const PAYLOAD_EXAMPLE = '{"severity": 8, "branch": "main"}'
+
 /** Dry-runs a sample event through the current rules. Nothing is stored or sent. */
 function RuleTester() {
   const { t } = useI18n()
@@ -188,18 +198,26 @@ function RuleTester() {
   const [sample, setSample] = useState<Sample>({ source: 'github', eventType: 'pull_request', repository: 'acme/api' })
   const [result, setResult] = useState<TestResult | null>(null)
   const [error, setError] = useState('')
+  const [payload, setPayload] = useState('')
+  const [payloadInvalid, setPayloadInvalid] = useState(false)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
+    const parsed = parseSamplePayload(payload)
+    setPayloadInvalid(!parsed.ok)
+    if (!parsed.ok) {
+      setResult(null)
+      return
+    }
     try {
-      setResult(await client.test(sample))
+      setResult(await client.test({ ...sample, payload: parsed.payload }))
     } catch (err) {
       setResult(null)
       setError(err instanceof Error ? err.message : '')
     }
   }
-  const field = (key: keyof Sample, label: string) => (
+  const field = (key: 'source' | 'eventType' | 'repository', label: string) => (
     <label>
       <span className="field-label">{label}</span>
       <input className="field" value={sample[key]} onChange={(e) => setSample({ ...sample, [key]: e.target.value })} />
@@ -216,6 +234,25 @@ function RuleTester() {
         {field('source', t('all.source'))}
         {field('eventType', t('all.event'))}
         {field('repository', t('all.repository'))}
+        <label className="span-all">
+          <span className="field-label">{t('rules.test.payload')}</span>
+          <textarea
+            className="field code-field"
+            rows={4}
+            value={payload}
+            placeholder={PAYLOAD_EXAMPLE}
+            spellCheck={false}
+            autoCapitalize="none"
+            autoCorrect="off"
+            aria-invalid={payloadInvalid}
+            onChange={(e) => setPayload(e.target.value)}
+          />
+          {payloadInvalid && (
+            <span className="field-error" role="alert">
+              {t('rules.test.payloadInvalid', { example: PAYLOAD_EXAMPLE })}
+            </span>
+          )}
+        </label>
       </div>
       <div className="form-actions">
         <button type="submit" className="button button-primary">
@@ -235,6 +272,7 @@ function RuleTester() {
             {result.matched ? t('rules.test.matched', { name: result.matchedRule ?? '' }) : t('rules.test.none')}
           </p>
           <p className="form-help">{result.reason}</p>
+          {!!result.channels?.length && <p className="form-help">{t('rules.test.channels', { names: result.channels.map(channelName).join(', ') })}</p>}
           {result.aiBypassed && <p className="form-help">{t('rules.test.bypass')}</p>}
           <ol className="bars" aria-label={t('rules.test.steps')}>
             {result.steps.map((s) => (

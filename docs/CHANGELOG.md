@@ -11,6 +11,24 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - Response shapes and status codes do not change. Old cursors stay valid.
   - Database change: the index `events_tenant_created_id_idx`. The migration builds it, and writes wait during the build.
   - The inbox, analytics, activity, traces, digests and integrations still read the newest 1,000 events. Phases 43c to 43e move them.
+- Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
+  - New `scripts/backup_postgres.sh`. It runs `pg_dump -Fc` in the `postgres:16` image and writes a `.sha256` checksum. It deletes its own backups after 14 days (owner decision D9).
+  - New `scripts/restore_drill.sh`. It restores a backup into a new container and runs the migrate command, which must change nothing. Then it starts the Go service and does smoke checks.
+  - The smoke checks are `/health`, the event count, the latest event time, a contract subset and sign-in with a test account. A critical event must be `sent` inline.
+  - The drill sends nothing to people. The service has no provider, Redis, model or dispatcher.
+  - First drill (2026-12-27, small database): all checks passed. The RTO was 69 s. The target is less than 1 hour.
+  - `docs/runbook.md` "Backup and recovery" now has the D9 targets, a backup procedure, the drill and the restore of a live install. It replaces the old proposed targets (RPO 5 minutes, RTO 30 minutes).
+  - `docs/deployment.md` has a new "Backups" checklist. Git ignores `backups/` and `*.dump`.
+  - Redis is not backed up, by design. Its loss lets dedup and the budget fail open for one window. Critical events are not affected.
+- Docs fix: `agents.md` section 4 and `docs/manual/features.md` said that the Java service refuses rules with `payloadMatch` or per-rule `channels`. This is false since milestone 37a. Both services accept them, and contract file `11` runs on both. The text is now correct. No code change.
+- Milestone 47h: the Rules screen now edits payload conditions and channels (console, `feature/m47h-rule-predicates-ui`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - An admin can add, change and remove a maximum of five payload conditions for each rule.
+  - An admin can select channels for a rule. The list comes from `/api/channels`.
+  - For a critical rule, the channel list is disabled. The saved rule has no channels.
+  - Fix: a rule that changed to critical kept **Let Attention refine this**, and the service refused it. The console now removes that setting.
+  - **Try an event** accepts a sample payload in JSON. It shows the channels of the rule that decides.
+  - Demo mode matches payload conditions and refuses the same mistakes as the service. It has one new sample rule.
+  - No API, database or runtime dependency changes. New texts are in English only until phase 47j.
 - Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
   - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.
   - The rule covers GitHub webhooks, `POST /api/events`, `POST /notify` and the MCP tools `publish_event` and `notify_user`.
