@@ -22,6 +22,7 @@ func TestRedisBudgetAgainstARealRedis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	opts.ContextTimeoutEnabled = true // as the server sets it (dedup.RedisOptions)
 	client := redis.NewClient(opts)
 	t.Cleanup(func() { _ = client.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

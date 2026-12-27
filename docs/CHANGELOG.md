@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
+  - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
+  - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.
+  - A sender that hangs up does not stop this check. Later duplicates still merge into the `critical` event.
+  - The Redis client now sets `ContextTimeoutEnabled`. For other events and for the attention budget, a Redis call now also stops at the deadline of its context. For example, a request stops at `REQUEST_TIMEOUT`.
+  - With `rediss://`, the client now uses a TLS dialer that obeys the context. Before, the TLS handshake held the call for 5 seconds.
+  - Open item: the Java service still runs the dedup check before the `critical` send, with a 2 second Redis timeout.
+  - No database or API change.
 - Milestone 49h: security review and scanning (`chore/m49h-security-scan`; record: [milestones/milestone-49.md](milestones/milestone-49.md); review: [security/review.md](security/review.md)).
   - New CI job `security`: gitleaks v8.30.1 on the whole history, and Trivy 0.77.0 (image pinned by digest) on the Go and npm dependencies and on the Go and Java images. It fails on high and critical issues with a fix, unless they are in `.gitleaksignore` or `.trivyignore.yaml`. Each entry has a reason, and each Trivy entry has an expiry date.
   - The web job runs `npm audit`: a gate on critical issues in runtime dependencies, and a full report only (finding S7).
