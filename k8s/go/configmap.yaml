@@ -1,7 +1,11 @@
+# Settings for the Go service that are not secret. Secrets come from the Secret
+# notification-service-secrets (see ../secret.example.yaml), never from here.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: notification-service-config
+  labels:
+    app: notification-service
 data:
   SMTP_HOST: "smtp.example.com"
   SMTP_PORT: "587"
@@ -13,3 +17,6 @@ data:
   # Events older than this are deleted hourly. 0 disables retention.
   EVENT_RETENTION: "2160h"
   REQUEST_TIMEOUT: "25s"
+  # The Go service runs the delivery queue, the digest schedule and learning.
+  # The Java service, if you add it beside this one, has all three turned off.
+  DISPATCHER_ENABLED: "true"

@@ -825,7 +825,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | **Observability** | Done in milestone 39c (OTLP/HTTP exporter, both services) |
 | **Product** | Event replay, an agent registry, multi-tenancy and billing for the hosted offering |
 | **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Next: span export (39c), then channels, metrics, inbox and retention (milestones 41 to 43), extending the contract each time |
-| **Housekeeping** | Reconcile the two `k8s/` directories; raise packages below 80 percent coverage |
+| **Housekeeping** | Raise packages below 80 percent coverage (the Kubernetes directories became one `k8s/` in milestone 46d) |
 
 ---
 

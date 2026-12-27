@@ -47,7 +47,7 @@ Same names as Go: `PORT`, `API_KEY`, `ALLOW_UNAUTHENTICATED_API`, `GITHUB_WEBHOO
 
 No `API_KEY` means the API refuses requests. No `GITHUB_WEBHOOK_SECRET` means the webhook refuses, unless the matching `ALLOW_*` flag is set. No `DATABASE_URL` keeps everything in memory.
 
-**Two services on one database:** run one queue dispatcher (`DISPATCHER_ENABLED=false` on the other), one digest schedule (`ATTENTION_DIGEST_EVERY=0` on the other) and one learning schedule (`LEARNING_TRAIN_EVERY=0` on the other).
+**Two services on one database:** run one queue dispatcher (`DISPATCHER_ENABLED=false` on the other), one digest schedule (`ATTENTION_DIGEST_EVERY=0s` on the other) and one learning schedule (`LEARNING_TRAIN_EVERY=0s` on the other). The Java service needs the unit: it refuses to start on a bare `0` for a duration (Go accepts both). The optional Kubernetes manifests in [`k8s/java/`](../k8s/README.md) are set up this way.
 
 ## Run and test
 ```bash
