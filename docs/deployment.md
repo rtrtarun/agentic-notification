@@ -2,7 +2,7 @@
 
 > **Status after milestone 40a-4a** (merged to `master` 2026-12-06; released as `0.40.0`; whether the live service has picked them up is in "Where we have deployed" and the log below).
 >
-> Two services exist: the Go service (the one the console talks to) and the Java service (milestones 34 to 39b; see "The Java service" at the end). Both have accounts and sign-up with admin approval, the delivery retry queue, feedback, heuristic Attention Intelligence, learning, agent traces and an MCP server; only the Go service has single sign-on, SMS, Novu, optional Ollama or Claude, metrics, the inbox and retention. The environment variables for all of it are in "Production reference" at the end of this document, and each milestone document lists its own settings.
+> Two services exist: the Go service (the one the console talks to) and the Java service (milestones 34 to 39b; see "The Java service" at the end). Both have accounts and sign-up with admin approval, the delivery retry queue, feedback, heuristic Attention Intelligence, learning, agent traces and an MCP server; only the Go service has single sign-on, SMS, Novu, optional Ollama or Claude, analytics, the inbox and retention. The environment variables for all of it are in "Production reference" at the end of this document, and each milestone document lists its own settings.
 
 The platform has two deployable parts. They are hosted differently.
 
@@ -287,8 +287,9 @@ The budget, the worker, agent traces and the Novu provider are implemented. Thei
 
 ### Metrics (milestone 42a)
 - `GET /metrics` needs the API key or a signed-in session. No setting is added. [metrics.md](metrics.md) describes each series and what it means.
-- Prometheus sends the key as a Bearer token. The token is read from a file: `authorization: {type: Bearer, credentials_file: ...}`. `deploy/prometheus/prometheus.yml` is a complete example. Keep the key file out of version control. The Java target shows as down until milestone 42b.
+- Prometheus sends the key as a Bearer token. The token is read from a file: `authorization: {type: Bearer, credentials_file: ...}`. `deploy/prometheus/prometheus.yml` is a complete example. Keep the key file out of version control. The Java service serves the same names (milestone 42b).
 - `deploy/grafana/attention-overview.json` is a dashboard. Import it into Grafana and choose your Prometheus data source. No Prometheus or Grafana container ships with the project.
+- With several replicas, set `REDIS_URL`. Live updates then reach the consoles of every Go replica through the channel `stream:default`. A proxy must not buffer `GET /api/stream`.
 - With several replicas, sum the counters across them. Use `max` for `delivery_queue_jobs`, because every replica reads the same database.
 
 ### Seeing traces locally (slice 39d)
@@ -380,5 +381,5 @@ Image: `ghcr.io/rtrtarun/agentic-notification/notification-service-java` (publis
 - **Do not run both services against one database with different delivery settings.** Both run a dispatcher on `delivery_jobs`; a queued job goes to whichever claims it first and can be dead-lettered by a service that lacks the channel. Run one implementation per database, or configure both alike.
 - **Do not run both services against one database until the Java service reserves critical events (milestone 45b).** The Go service stores a critical event as `sending` before it sends the event. The Java service treats any stored id as a duplicate. If a Go process stops during a send, and the retry reaches Java, the alert is never sent.
 - **Accounts (milestone 36):** the same sign-in, sign-up with admin approval and sessions as Go, shared database tables, settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`. No CORS and no single sign-on, so the console uses the Go service.
-- **Not in Java:** single sign-on, a language model for Attention Intelligence, metrics, retention (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
+- **Not in Java:** single sign-on, a language model for Attention Intelligence, analytics, retention (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
 - **Smoke checks:** same as the Go service for `/health`, `/events`, `/webhooks/github` and `/notify`; the shared contract in [contract/](contract/README.md) is the reference for behaviour.

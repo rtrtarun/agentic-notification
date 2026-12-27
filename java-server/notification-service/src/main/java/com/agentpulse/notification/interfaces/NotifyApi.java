@@ -18,9 +18,13 @@ final class NotifyApi {
     private final ApiSupport api;
     private final Notify.Service service;
 
-    NotifyApi(ApiSupport api, Notify.Service service) {
+    private final Runnable accepted;
+
+    /** {@code accepted} runs once for each accepted request, for the metrics. */
+    NotifyApi(ApiSupport api, Notify.Service service, Runnable accepted) {
         this.api = api;
         this.service = service;
+        this.accepted = accepted;
     }
 
     void handle(HttpExchange x) throws IOException {
@@ -54,6 +58,7 @@ final class NotifyApi {
             api.error(x, 500, "internal error");
             return;
         }
+        accepted.run();
         api.reply(x, 202, Map.of("status", "accepted"));
     }
 }

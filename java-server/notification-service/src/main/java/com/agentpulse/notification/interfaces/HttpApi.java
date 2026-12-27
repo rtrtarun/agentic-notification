@@ -17,12 +17,14 @@ import com.agentpulse.notification.application.RulesService;
 import com.agentpulse.notification.application.Telemetry;
 import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.infrastructure.Config;
+import com.agentpulse.notification.infrastructure.Metrics;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.time.Clock;
@@ -63,6 +65,8 @@ public final class HttpApi {
     private volatile TuningApi tuning;
     private volatile Telemetry.Tracer tracer;
     private volatile ChannelsApi channels;
+    private volatile Metrics metrics = new Metrics();
+    private final MetricsApi metricsApi;
 
     public HttpApi(Config config, Pipeline pipeline, EventRepository events, Notify.Service notifyService,
                    RulesService rulesService, DeliveryStore deliveryStore, Clock clock) {
@@ -78,7 +82,8 @@ public final class HttpApi {
         this.events = events;
         this.api = new ApiSupport(config).withAccounts(accounts);
         this.auth = accounts == null ? null : new AuthApi(api, accounts);
-        this.notify = new NotifyApi(api, notifyService);
+        this.notify = new NotifyApi(api, notifyService, () -> metrics.notificationAccepted());
+        this.metricsApi = new MetricsApi(api);
         this.rules = new RulesApi(api, rulesService);
         this.deliveries = new DeliveriesApi(api, deliveryStore, clock);
         this.feedbackApi = new FeedbackApi(api, feedback, overrides, accounts);
@@ -95,7 +100,8 @@ public final class HttpApi {
         this.events = events;
         this.api = new ApiSupport(config).withAccounts(accounts);
         this.auth = accounts == null ? null : new AuthApi(api, accounts);
-        this.notify = new NotifyApi(api, notifyService);
+        this.notify = new NotifyApi(api, notifyService, () -> metrics.notificationAccepted());
+        this.metricsApi = new MetricsApi(api);
         this.rules = new RulesApi(api, rulesService);
         this.deliveries = new DeliveriesApi(api, deliveryStore, clock);
         this.feedbackApi = new FeedbackApi(api, null, null, accounts);
@@ -129,6 +135,12 @@ public final class HttpApi {
     /** Turns on the channels API. With a null {@code tester} the list works and a test answers 503. */
     public HttpApi withChannels(Channels.Settings settings, Channels.Tester tester) {
         this.channels = new ChannelsApi(api, settings, tester);
+        return this;
+    }
+
+    /** Serves and counts requests on these metrics: the ones the pipeline and the dispatcher record on. */
+    public HttpApi withMetrics(Metrics metrics) {
+        this.metrics = metrics;
         return this;
     }
 
@@ -176,7 +188,8 @@ public final class HttpApi {
             auth.handle(x);
         } else {
             switch (path) {
-                case "/health" -> api.reply(x, 200, Map.of("status", "ok", "service", "attention-orchestration", "version", config.appVersion()));
+                case "/health", "/healthz" -> api.reply(x, 200, Map.of("status", "ok", "service", "attention-orchestration", "version", config.appVersion()));
+                case MetricsApi.PATH -> metricsApi.handle(x, metrics);
                 case "/webhooks/github" -> webhook(x, span);
                 case "/events" -> listEvents(x);
                 case AgentApi.EVENTS_PATH -> agent.events(x, span);
@@ -356,7 +369,8 @@ public final class HttpApi {
     // ---- shared --------------------------------------------------------------------------------------------
 
     /**
-     * Every request: a server span named {@code "<method> <route>"} (none for /health) that continues a valid incoming
+     * Every request: a count and a latency by route and status class, a server span named
+     * {@code "<method> <route>"} (none for the health checks) that continues a valid incoming
      * traceparent and keeps its sampled flag, the traceparent returned in the response, the request handled with the
      * span's context passed explicitly, and one log line. A 5xx answer marks the span failed.
      */
@@ -372,14 +386,16 @@ public final class HttpApi {
             span.setAttribute(Telemetry.ATTR_HTTP_ROUTE, route);
             x.getResponseHeaders().set(Telemetry.HEADER, span.context().traceparent());
         }
+        Runnable count = countOnce(x, Routes.label(path), started);
         try {
             route(x, span == null ? null : span.context());
         } catch (RuntimeException e) {
-            LOG.error("unhandled error path={} error={}", path, e.toString());
+            LOG.error("unhandled error path={} error={}", Routes.logPath(path), e.toString());
             api.error(x, 500, "internal error");
         } finally {
+            count.run(); // an answer without a body
             int status = x.getResponseCode() < 0 ? 200 : x.getResponseCode();
-            LOG.info("request method={} path={} status={} ms={}", x.getRequestMethod(), path, status,
+            LOG.info("request method={} path={} status={} ms={}", x.getRequestMethod(), Routes.logPath(path), status,
                     (System.nanoTime() - started) / 1_000_000);
             if (span != null) {
                 span.setIntAttribute(Telemetry.ATTR_HTTP_STATUS_CODE, status);
@@ -387,5 +403,38 @@ public final class HttpApi {
             }
             x.close();
         }
+    }
+
+    /**
+     * Records the request once, just before the first byte of the answer leaves, so a caller that has the answer also
+     * finds it counted. A path this service does not know is not counted, as Go does not count a path it does not
+     * serve.
+     */
+    private Runnable countOnce(HttpExchange x, String route, long started) {
+        if (Routes.OTHER.equals(route)) {
+            return () -> {};
+        }
+        boolean[] counted = new boolean[1]; // one request is handled by one thread
+        Runnable count = () -> {
+            if (!counted[0]) {
+                counted[0] = true;
+                int status = x.getResponseCode() < 0 ? 200 : x.getResponseCode();
+                metrics.observeRequest(route, status, System.nanoTime() - started);
+            }
+        };
+        x.setStreams(null, new FilterOutputStream(x.getResponseBody()) {
+            @Override
+            public void write(int b) throws IOException {
+                count.run();
+                out.write(b);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                count.run();
+                out.write(b, off, len);
+            }
+        });
+        return count;
     }
 }
