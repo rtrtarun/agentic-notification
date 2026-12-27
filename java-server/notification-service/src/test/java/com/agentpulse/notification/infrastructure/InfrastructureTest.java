@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -204,19 +205,26 @@ class InfrastructureTest {
 
     @Test
     void everyChannelIsAttemptedEvenWhenOneFailsAndThenTheFailureIsReported() {
-        List<String> calls = new ArrayList<>();
+        // The channels run at the same time, so the list must be safe for threads and the order is not fixed.
+        List<String> calls = Collections.synchronizedList(new ArrayList<>());
         NotificationProvider all = Providers.all(List.of(stub("email", true, calls), stub("webhook", false, calls)));
         PortException e = assertThrows(PortException.class, () -> all.send(note(Targets.none())));
-        assertEquals(List.of("email", "webhook"), calls, "a failing channel does not stop the others");
+        assertEquals(List.of("email", "webhook"), sorted(calls), "a failing channel does not stop the others");
         assertTrue(e.getMessage().contains("email down") && !e.getMessage().contains("webhook down"));
         assertEquals("email+webhook", all.name());
     }
 
     @Test
     void whenNothingFailsTheCompositeSucceeds() {
-        List<String> calls = new ArrayList<>();
+        List<String> calls = Collections.synchronizedList(new ArrayList<>());
         Providers.all(List.of(stub("a", false, calls), stub("b", false, calls))).send(note(Targets.none()));
-        assertEquals(List.of("a", "b"), calls);
+        assertEquals(List.of("a", "b"), sorted(calls));
+    }
+
+    private static List<String> sorted(List<String> calls) {
+        synchronized (calls) {
+            return calls.stream().sorted().toList();
+        }
     }
 
     @Test
