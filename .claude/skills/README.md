@@ -18,8 +18,8 @@ Reusable reference guides for contributors and AI agents working in this repo. E
 ## Sources
 
 - `tarun-code-review`: written by the repo owner. Its checklist is Python-flavoured; apply the Go equivalents and mark Python-only items N/A.
-- `golang-pro`: [Jeffallan/claude-skills](https://github.com/jeffallan/claude-skills/tree/main/skills/golang-pro), MIT license, v1.1.1.
+- `golang-pro`: [Jeffallan/claude-skills](https://github.com/jeffallan/claude-skills/tree/main/skills/golang-pro), MIT license, v1.1.1. Changed here: step 5 of its workflow optimizes only where a measurement shows a need (`agents.md`: no premature optimisation).
 - `tarun-design-eng`, `mobile-native`, `pick-ui-library`: Tarun's design engineering skills, supplied by the repo owner. `pick-ui-library` only runs when explicitly invoked.
 - `milestone`, `verify`, `api-requests`: written for this repo from `agents.md`, the CI workflow and the shared contract in `docs/contract/`.
 
-To add a skill: create `.claude/skills/<name>/SKILL.md`, list it above and note its source. `AGENTS.md` takes precedence over any skill.
+To add a skill: create `.claude/skills/<name>/SKILL.md`, list it above and note its source. `agents.md` takes precedence over any skill.
