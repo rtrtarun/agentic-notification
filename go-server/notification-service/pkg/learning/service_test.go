@@ -27,7 +27,33 @@ func (f *fakeFeedback) List(_ context.Context, filter feedback.Filter) ([]feedba
 
 type fakeEvents struct{ list []event.Event }
 
-func (f *fakeEvents) List(context.Context) ([]event.Event, error) { return f.list, nil }
+// repo loads the listed events into the real memory repository, so every test reads them
+// through the same code the service uses.
+func (f *fakeEvents) repo(ctx context.Context) (*event.InMemoryRepository, error) {
+	r := event.NewInMemoryRepository()
+	for _, e := range f.list {
+		if err := r.Save(ctx, e); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}
+
+func (f *fakeEvents) GetMany(ctx context.Context, ids []string) ([]event.Event, error) {
+	r, err := f.repo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetMany(ctx, ids)
+}
+
+func (f *fakeEvents) Page(ctx context.Context, q event.PageQuery) ([]event.Event, bool, error) {
+	r, err := f.repo(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	return r.Page(ctx, q)
+}
 
 type fakeRules struct {
 	list    []policy.Rule
@@ -408,5 +434,24 @@ func TestEvidenceTotals(t *testing.T) {
 	e := Evidence{Dismissed: 2, Never: 3, Opened: 1, Reply: 4, Always: 5}
 	if e.Negative() != 5 || e.Positive() != 10 {
 		t.Fatalf("negative %d positive %d", e.Negative(), e.Positive())
+	}
+}
+
+// Feedback about an event older than the newest event.DefaultListLimit is counted: the events are
+// read by id, not from a window of recent ones (milestone 43b).
+func TestFeedbackAboutAnOldEventIsCounted(t *testing.T) {
+	r := newRig()
+	r.ev.list = []event.Event{{ID: "old", Source: "github", EventType: "star", AttentionClass: event.AttentionStandard,
+		CreatedAt: now.Add(-time.Hour), DecisionState: &event.DecisionState{Status: event.DecisionQueued}}}
+	for i := 0; i < event.DefaultListLimit; i++ {
+		r.ev.list = append(r.ev.list, event.Event{ID: fmt.Sprintf("new-%d", i), CreatedAt: now})
+	}
+	for i := 0; i < DefaultMinSignals; i++ {
+		r.fb.list = append(r.fb.list, feedback.EventFeedback{EventID: "old", Source: "github", EventType: "star",
+			Action: feedback.ActionDismissed, CreatedAt: now})
+	}
+	got, err := r.svc.Review(context.Background())
+	if err != nil || len(got) != 1 || got[0].Evidence.Dismissed != DefaultMinSignals {
+		t.Fatalf("Review = %+v, %v", got, err)
 	}
 }

@@ -22,9 +22,9 @@ type FeedbackReader interface {
 	List(ctx context.Context, f feedback.Filter) ([]feedback.EventFeedback, error)
 }
 
-// EventReader reads recent events. event.Repository satisfies it.
+// EventReader reads the events that feedback is about. event.Repository satisfies it.
 type EventReader interface {
-	List(ctx context.Context) ([]event.Event, error)
+	GetMany(ctx context.Context, ids []string) ([]event.Event, error)
 }
 
 // RuleEditor reads and edits rules. *rules.Service satisfies it.
@@ -98,6 +98,16 @@ func (s *Service) Review(ctx context.Context) ([]Suggestion, error) {
 	return s.repo.List(ctx, StatusPending)
 }
 
+// feedbackEventIDs lists the events the signals are about. It can repeat an id; GetMany reads
+// each event once.
+func feedbackEventIDs(signals []feedback.EventFeedback) []string {
+	ids := make([]string, 0, len(signals))
+	for _, f := range signals {
+		ids = append(ids, f.EventID)
+	}
+	return ids
+}
+
 // Analyze reads recent feedback and stores a pending suggestion wherever the
 // evidence is clear. A suggestion that was already applied or dismissed is not made again.
 func (s *Service) Analyze(ctx context.Context) error {
@@ -112,7 +122,7 @@ func (s *Service) Analyze(ctx context.Context) error {
 	if len(signals) == 0 {
 		return nil
 	}
-	events, err := s.events.List(ctx)
+	events, err := s.events.GetMany(ctx, feedbackEventIDs(signals))
 	if err != nil {
 		return fmt.Errorf("read events: %w", err)
 	}
@@ -145,7 +155,7 @@ func (s *Service) Analyze(ctx context.Context) error {
 	for _, f := range signals {
 		evt, ok := byID[f.EventID]
 		if !ok || evt.AttentionClass == event.AttentionCritical {
-			continue // gone from the recent window, or critical: never learned from
+			continue // deleted by retention, or critical: never learned from
 		}
 		if evt.AttentionClass != event.AttentionStandard && evt.AttentionClass != event.AttentionBackground {
 			continue

@@ -28,7 +28,7 @@ The web console (`apps/web`) reads `GET /events` and posts to `/feedback`. Its o
 | "The service has no API key, so it refuses every request." | `API_KEY` is unset on the service | Set `API_KEY` and restart |
 | "Can't reach http://..." | Service down, wrong address, or the browser blocked the call (CORS) | Start the service, or add the console's origin to `CORS_ALLOWED_ORIGINS` |
 | "No events yet." | Healthy service, nothing ingested | Add the GitHub webhook as the screen describes |
-| Events missing that you expect | The list shows only the newest 200 (the service returns at most 500, and keeps the newest 1,000 in memory per call) | Check the database directly; pagination is on the roadmap |
+| Events missing that you expect | The console shows only the first page (200 events). The API returns at most 500 events in one page | Send `GET /events` again with `cursor` set to `nextCursor`. The Java service reaches only the newest 1,000 events |
 
 The API key is entered in the browser and kept per tab. Rotate it by changing `API_KEY` on the service and entering the new value; no console deploy is needed.
 
@@ -199,6 +199,8 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
      - The Go pods use the correct `DATABASE_URL`.
      - Both services read the same Secret.
 5. Verify: `/health` is 200, then send a signed test webhook.
+
+**Upgrade to milestone 43b.** The migration builds the index `events_tenant_created_id_idx`. Writes to `events` wait during the build. On a test machine, the build took 0.7 seconds for 100,000 events. The build occurs one time.
 
 ## Backup and recovery
 

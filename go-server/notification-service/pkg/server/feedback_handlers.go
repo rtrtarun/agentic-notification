@@ -51,18 +51,13 @@ func (s *Server) initTenantFeedback(fbStore feedback.Store) error {
 	return nil
 }
 
-// lookupEvent finds an event among the recent ones, the same window the inbox reads.
+// lookupEvent finds a console event of any age by its id.
 func (s *Server) lookupEvent(ctx context.Context, id string) (event.Event, error) {
-	events, err := s.eventRepo.List(ctx)
-	if err != nil {
-		return event.Event{}, err
+	evt, err := s.eventRepo.Get(ctx, id)
+	if errors.Is(err, event.ErrNotFound) {
+		return event.Event{}, feedback.ErrEventNotFound
 	}
-	for i := len(events) - 1; i >= 0; i-- {
-		if events[i].ID == id {
-			return events[i], nil
-		}
-	}
-	return event.Event{}, feedback.ErrEventNotFound
+	return evt, err
 }
 
 // mayOverride says whether the caller may create or remove always/never overrides.

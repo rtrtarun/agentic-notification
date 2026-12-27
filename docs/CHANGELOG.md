@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 43b: the Go service reads events by id and by keyset page (finding F10, part 1; record: [milestones/milestone-43.md](milestones/milestone-43.md)).
+  - Events older than the newest 1,000 are now reachable in `GET /events` and `GET /api/events`, with `traceId` too.
+  - The same applies to the MCP tools `get_recent_events` and `explain_decision`, and to `GET /api/explain/{id}`.
+  - The service now accepts feedback about an old event.
+  - Behaviour change for large data: learning and tuning now count all feedback in the `LEARNING_LOOKBACK` window. Before, they ignored feedback about old events. An admin must still approve each change.
+  - Response shapes and status codes do not change. Old cursors stay valid.
+  - Database change: the index `events_tenant_created_id_idx`. The migration builds it, and writes wait during the build.
+  - The inbox, analytics, activity, traces, digests and integrations still read the newest 1,000 events. Phases 43c to 43e move them.
 - Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
   - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.
   - The rule covers GitHub webhooks, `POST /api/events`, `POST /notify` and the MCP tools `publish_event` and `notify_user`.

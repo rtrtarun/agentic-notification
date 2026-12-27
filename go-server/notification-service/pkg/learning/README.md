@@ -33,3 +33,8 @@ Every dependency is a small interface (`FeedbackReader`, `EventReader`, `RuleEdi
 - **Ceiling:** the heuristic never answers `critical` and `attention.Tuning` clamps every offset, so no adjustment, tenant or workspace, can make an event critical (tests with `+20` and a huge offset).
 - **Statuses on the wire:** `PENDING_APPROVAL`, `APPROVED`, `REJECTED`, `RETIRED` (stored: `proposed`, `active`, `rejected`, `retired`). Nothing about the tenant, the people or the app's text is logged.
 - Java is not changed: its tuning reads filter tenant `default`, so it never loads these rows, and its upserts cannot meet a `ta-` id.
+
+## Event reads (milestone 43b)
+
+The console analysis and the tuning run read the feedback first. Then they read each event that the feedback is about, by id (`GetMany`). Thus they count feedback about old events. A tuning run also reads the newest 1,000 events (`Page`). The impact estimate uses only those newest events. `events_read` in a run is the number of different events read.
+
