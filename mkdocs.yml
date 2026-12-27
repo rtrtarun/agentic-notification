@@ -161,6 +161,7 @@ nav:
       - Milestones:
           - milestones/README.md
           - Milestone 40: milestones/milestone-40.md
+          - Milestone 41: milestones/milestone-41.md
           - Tenant API plan: milestones/tenant-api-plan.md
           - Milestone 39: milestones/milestone-39.md
           - Milestone 39 plan: milestones/milestone-39-plan.md

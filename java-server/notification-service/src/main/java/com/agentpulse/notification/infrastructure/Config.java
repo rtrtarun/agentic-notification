@@ -53,6 +53,7 @@ public record Config(
         List<String> allowedEmailDomains,
         List<String> standardChannels,
         List<String> backgroundChannels,
+        Sms sms,
         String authBootstrapEmail,
         String authBootstrapPassword,
         Duration authSessionTtl,
@@ -67,6 +68,17 @@ public record Config(
     public static final Duration DEFAULT_RETENTION = Duration.ofDays(90);
     static final String DEFAULT_WEBHOOK_HOSTS = "hooks.slack.com,outlook.office.com,outlook.office365.com,*.webhook.office.com";
     private static final Pattern DURATION_PART = Pattern.compile("(\\d+)(s|m|h)");
+
+    /** The text message settings, with Go's names and defaults. */
+    public record Sms(String gateway, List<String> recipients, String httpUrl, Map<String, String> httpHeaders,
+                      String httpBody, int dailyLimit) {
+        public static final int DEFAULT_DAILY_LIMIT = 50;
+
+        /** Whether texts can be sent: a gateway and at least one number. */
+        public boolean enabled() {
+            return !gateway.isEmpty() && !recipients.isEmpty();
+        }
+    }
 
     /** Thrown for a setting that is present but not usable. */
     public static final class InvalidConfigException extends RuntimeException {
@@ -120,6 +132,7 @@ public record Config(
                 list(env, "NOTIFY_ALLOWED_EMAIL_DOMAINS", ""),
                 standard,
                 background,
+                sms(env),
                 text(env, "AUTH_BOOTSTRAP_EMAIL"),
                 env.getOrDefault("AUTH_BOOTSTRAP_PASSWORD", ""),
                 duration(env, "AUTH_SESSION_TTL", Duration.ofHours(12), false),
@@ -143,7 +156,8 @@ public record Config(
     public Targets targets() {
         return new Targets(emailConfigured() ? emailRecipients() : List.of(),
                 slackWebhookUrl.isEmpty() ? List.of() : List.of(slackWebhookUrl),
-                teamsWebhookUrl.isEmpty() ? List.of() : List.of(teamsWebhookUrl));
+                teamsWebhookUrl.isEmpty() ? List.of() : List.of(teamsWebhookUrl),
+                sms.enabled() ? sms.recipients() : List.of());
     }
 
     /** The hosts outbound webhooks may target: the allow-list plus the hosts of the operator's own webhook URLs. */
@@ -167,6 +181,46 @@ public record Config(
     /** The limits applied to what a /notify caller may ask the service to contact. */
     public Notify.Limits notifyLimits() {
         return new Notify.Limits(webhookHostAllowList(), allowedEmailDomains);
+    }
+
+    private static Sms sms(Map<String, String> env) {
+        String gateway = choice(env, "SMS_GATEWAY", "", "", "mock", "http", "sns");
+        if (gateway.equals("sns")) {
+            throw new InvalidConfigException("SMS_GATEWAY=sns is not supported by this service yet; use mock or http");
+        }
+        List<String> recipients = list(env, "SMS_RECIPIENTS", "");
+        for (String number : recipients) {
+            if (!com.agentpulse.notification.application.Sms.validNumber(number)) {
+                throw new InvalidConfigException("SMS_RECIPIENTS must be E.164 numbers such as +14155550100");
+            }
+        }
+        String url = text(env, "SMS_HTTP_URL");
+        if (gateway.equals("http")) {
+            URI uri;
+            try {
+                uri = URI.create(url);
+            } catch (IllegalArgumentException e) {
+                uri = null;
+            }
+            if (uri == null || uri.getHost() == null || !(("http".equals(uri.getScheme())) || "https".equals(uri.getScheme()))) {
+                throw new InvalidConfigException("SMS_HTTP_URL must be an http or https address when SMS_GATEWAY=http");
+            }
+        }
+        return new Sms(gateway, recipients, url, headers(text(env, "SMS_HTTP_HEADERS")), text(env, "SMS_HTTP_BODY"),
+                intValue(env, "SMS_DAILY_LIMIT", Sms.DEFAULT_DAILY_LIMIT, 0, 100000));
+    }
+
+    /** {@code Name=value,Name2=value2}; a pair with no name or no equals sign is refused. */
+    private static Map<String, String> headers(String raw) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (String pair : split(raw)) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) {
+                throw new InvalidConfigException("SMS_HTTP_HEADERS entries must look like Name=value");
+            }
+            out.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+        }
+        return out;
     }
 
     /** The first of the given words, lower-cased; a setting must be one of them. */

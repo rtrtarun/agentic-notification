@@ -1,0 +1,36 @@
+{
+  "name": "text messages: critical events are texted inline, standard events are queued as sms jobs, and no number or text is ever shown",
+  "env": { "SMS_GATEWAY": "mock", "SMS_RECIPIENTS": "+14155550100", "NOTIFY_STANDARD_CHANNELS": "sms" },
+  "steps": [
+    {
+      "name": "a standard event is queued",
+      "request": { "method": "POST", "path": "/webhooks/github", "headers": { "X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "sms-1" }, "body": { "action": "opened", "number": 7, "repository": { "full_name": "acme/api" } }, "sign": true },
+      "expect": { "status": 202, "json": { "attentionClass": "standard", "decisionState": { "status": "queued" } } }
+    },
+    {
+      "name": "a critical event is texted inline and logged as direct",
+      "request": { "method": "POST", "path": "/webhooks/github", "headers": { "X-GitHub-Event": "security_advisory", "X-GitHub-Delivery": "sms-2" }, "body": { "action": "published", "repository": { "full_name": "acme/api" } }, "sign": true },
+      "expect": { "status": 202, "json": { "attentionClass": "critical", "decisionState": { "status": "sent" } } }
+    },
+    {
+      "name": "the queue holds one pending sms job, the log one direct critical entry, and neither shows a message or a number",
+      "request": { "method": "GET", "path": "/api/deliveries", "headers": { "X-API-Key": "contract-key" } },
+      "expect": {
+        "status": 200,
+        "json": {
+          "deliveries": [
+            { "eventId": "github-security_advisory-sms-2", "class": "critical", "channel": "webhook+sms", "status": "sent", "direct": true },
+            { "eventId": "github-pull_request-sms-1", "class": "standard", "channel": "sms", "status": "pending", "attempts": 0 }
+          ],
+          "counts": { "pending": 1, "sent": 1 }
+        },
+        "absentInEach": { "deliveries": ["message", "target", "targets", "to"] }
+      }
+    },
+    {
+      "name": "a caller still cannot choose the numbers",
+      "request": { "method": "POST", "path": "/notify", "headers": { "X-API-Key": "contract-key" }, "body": { "agent": { "name": "bot" }, "title": "hi", "smsRecipients": ["+14155550199"] } },
+      "expect": { "status": 400, "json": { "error": "invalid notification request: sms recipients are configured on the server and cannot be supplied" } }
+    }
+  ]
+}
