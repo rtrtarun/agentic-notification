@@ -58,6 +58,14 @@ pip install -r docs/requirements.txt          # once; a virtual environment keep
 NO_MKDOCS_2_WARNING=1 mkdocs build --strict   # from the repository root; output in site/ (git-ignored)
 ```
 
+## Kubernetes manifests (`k8s/`)
+
+Run whenever `k8s/` changes. The schemas download from GitHub, so it needs network access.
+
+```bash
+go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary -kubernetes-version 1.35.0 k8s/
+```
+
 ## Before committing
 
 - `git status` shows no build output (`dist/`, `site/`, `*.tsbuildinfo`, `coverage.out`, binaries).
