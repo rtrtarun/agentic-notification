@@ -41,7 +41,7 @@ This page describes each feature of the platform. For each feature, it gives wha
 
 **Limits.** The body has a maximum of `MAX_BODY_BYTES`. The service accepts each GitHub event type.
 
-**Safety.** A redelivered event has the same id. The service does not notify two times. Two copies of a critical event that arrive at the same time send it once: the other copy is told to retry (`503`). An agent cannot make its own event critical.
+**Safety.** A redelivered event has the same id. The service does not notify two times. Two copies of a critical event that arrive at the same time send it once. The service answers the other copy with `503`, and the sender retries. An agent cannot make its own event critical.
 
 ## 2. Rules and policy
 

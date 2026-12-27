@@ -33,10 +33,10 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-19 | An app sends `priorityHint: critical` with no critical rule. | The event stays standard. | `TestPriorityHintCriticalAloneStaysStandard` |
 | EC-20 | An app sends `bypassDigest: true`. | The event can skip the digest. It never becomes critical. | `TestBypassDigestNeverMakesAnEventCritical` |
 | EC-21 | A collector for spans hangs. | The critical event is not delayed. | `TestACollectorThatHangsNeverDelaysACriticalEvent` |
-| EC-22 | Every channel fails for a critical event that is being reserved. | The reservation is released, so the retry is sent as new. | `TestCriticalFailedSendReleasesForRetry` |
-| EC-23 | The request is cancelled during a critical send. | The reservation is still released with a fresh context. | `TestCriticalCancelledRequestStillReleases` |
+| EC-22 | Every channel fails for a critical event that is being reserved. | The service releases the reservation, so the sender's retry sends the event as a new event. | `TestCriticalFailedSendReleasesForRetry` |
+| EC-23 | The request is cancelled during a critical send. | The send continues on its own context, with a 60-second deadline. The service then completes the reservation, or releases it, with a fresh context. | `TestCriticalCancelledRequestStillReleases`, `TestCriticalCancelledAfterSendStillCompletes` |
 | EC-24 | A process stops during a critical send, and its reservation expires. | The first retry after the 2-minute lease takes it over and sends the alert. | `TestCriticalStaleReservationIsTakenOver` |
-| EC-25 | The database refuses the reservation of a critical event. | The alert is sent. The service then stores the outcome if it can; if not, a retry sends it again. | `TestCriticalReserveFailureStillSends`, `TestTenantCriticalReserveFailureStillSends` |
+| EC-25 | The database refuses the reservation of a critical event. | The service sends the alert anyway. It then stores the outcome if it can. If it cannot, a retry sends the alert again. | `TestCriticalReserveFailureStillSends`, `TestTenantCriticalReserveFailureStillSends` |
 | EC-85 | The caller disconnects while a provider is slow on a critical event. | The send continues, with the SMTP fallback. It has its own 60-second deadline. | `TestCriticalEmailFallsBackWhenTheCallerHangsUp`, `TestTenantCriticalEmailFallsBackWhenTheCallerHangsUp`, `TestCriticalWebhookIsDeliveredWhenTheClientDisconnects`, `TestCriticalDeliveryDeadlineBoundsAHangingProvider` |
 
 ## Failure of a dependency
