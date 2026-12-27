@@ -1,0 +1,122 @@
+# Milestone 45: security, edge hardening and the critical double send
+
+Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan on 2026-12-05. The owner decisions are at the end of that file.
+
+Each phase has its own pull request against `master`. Each phase stops for review.
+
+**State (2026-12-27): 45a is built and not committed in its worktree. It awaits review.** The other phases are not started.
+
+| Finding | Phase | Scope | Services | Status |
+|---|---|---|---|---|
+| F2 | 45a | Reserve, then deliver, for critical events | Go (plus one console label) | built, awaiting review |
+| F2 | 45b | The same | Java | not started |
+| F11 | 45c | `TRUSTED_PROXY` | Go and Java | not started |
+| F1 | 45d | Inbound rate limits and a new contract file | Go | not started |
+| F1 | 45e | Inbound rate limits | Java | not started |
+| F6 | 45f | Connect to the address that was checked | Java | not started |
+| L1 | 45g | Secret management | Both, compose, k8s, docs | not started |
+| F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | not started |
+
+## Phase 45a: reserve, then deliver, for critical events (Go)
+
+### What was built
+- **Reservation before delivery.** The service stores a critical event with status `sending` before it sends the event inline. The lease is 2 minutes (`reserved_until`). After a successful send, the service completes the row with its final decision (`sent`). After a failed send, the service releases the reservation. The sender's retry is then processed as a new event.
+- **Four states of an event id.** The new `Lookup` method reads the state. The states are: absent, done, in flight (`sending`, lease not expired) and stale (`sending`, lease expired).
+  - A done event gives `200 duplicate`, as before.
+  - An event in flight gives `503` with `Retry-After: 5`. The service sends nothing and stores nothing.
+  - The request continues for an absent event or a stale event. The service takes over a stale reservation. It logs the takeover at warn, with the event id.
+- **A failed `Reserve` sends anyway.** See the owner decision below.
+- **`Reserve` does not stop with the request.** It runs without the request cancellation. It has a limit of 5 seconds. The service defers the release, so a panic also releases the reservation.
+- **A failed `Complete` also releases.** The send succeeded, but the final write failed. The service releases the reservation, so the retry sends again. This is the at-least-once rule that the runbook states.
+- **Fresh cleanup context.** `Complete` and `Release` run with a new 2-second context. A cancelled request cannot leave a sent alert with status `sending`.
+- **Non-critical events.** `Save` replaces a stale reservation. It uses the same rule as `Reserve`. It leaves a live reservation alone. The delivery of standard events is unchanged.
+- **Every entry point.** The reservation is in `pipeline.Handle`. So the GitHub webhook, `POST /api/events`, MCP `publish_event` and `POST /v1/notify` all use it. Console events and tenant events both reserve.
+- **Visible state.** The console shows `sending` as "Sending now". The change has one case in `apps/web/src/lib/priority.ts` and one key in the nine language catalogues. Other languages use the fallback. The inbox outcome for `sending` is "Recorded".
+- **Wiring.** `pipeline.New` needs an event store with the reservation methods. `pkg/server` fails at start-up if the store does not have them. There is no fallback to check-then-act.
+
+### Decisions made while building
+- **The reservation is a row in `events`, not a new table.** Every existing duplicate check already reads `events`. So every check sees the reservation at once.
+- **503, not 200 `duplicate`, while a send is in flight.** A sender that retries during the first attempt must not read "done". If the first attempt then fails, no sender retries, and the alert is lost. The `503` makes the sender retry. By then, the id is either `sent` (answers 200 `duplicate`) or released (the retry sends now).
+- **503, not 409.** Common retry policies retry `503`. They do not retry `409`.
+- **Lease of 2 minutes.** The lease is longer than a whole Go request. A Go request has a 25-second timeout, plus cleanup. So the service never takes over a live attempt. If a lease expired during a live attempt, the event would be sent twice. It would never be lost.
+- **Database clock for the lease.** The service compares `reserved_until` with `NOW()`. So all replicas agree. The memory store uses an injected clock.
+- **Status `sending`, no `CHECK` constraint.** The column `decision_status` has no constraint. So this phase adds none.
+- **Partial failure is unchanged.** If one channel fails, the whole send fails. The retry sends to every channel again. Per-channel reservations are out of scope.
+
+### Owner decisions during build (2026-12-27)
+- **Reserve store errors fail open.** A `Reserve` error that is not "already done" or "held by another send" does not block the alert. Examples are a read-only database, a full disk, a statement timeout and a rejected payload. The service logs the error at warn, with the event id. It sends the event inline. Then it stores the event with `Complete` and `Save`, as best effort. If that also fails, the request answers as a failed save did before 45a, and a retry sends again. The duplicate guard is lost only while the database refuses writes.
+  - The `Reserve` call commits, but it returns an error. A send then fails. The row keeps its status until the lease passes. Retries get `503` until then.
+  - The send succeeds, and then `Complete` fails. The same row stays. Retries get `503` for 2 minutes. After that, one retry sends again. The alert is not lost. If no retry comes, the row keeps the status "Sending now".
+  - This replaces the plan's test `TestReserveErrorSendsNothingAndKeepsRetryPossible`.
+- **Correction to the plan's risks.** The plan says the extra round trip adds "no new dependency or failure mode". This is wrong. Before 45a, only a read ran before a critical send. The reservation is a write. A write can fail while reads still work. The fail-open rule above handles this case. A failed read (`Lookup`) still fails the request, as before.
+
+### Database changes
+The statement is the last one in `pkg/db/migrate.go`. The owning package is `pkg/event`. `pkg/pipeline` reads the column.
+
+```sql
+ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ
+```
+
+- The statement is additive and idempotent. The column is `NULL` for every row, except a `sending` reservation.
+- The column has no index. The service reads reservations by primary key.
+- `events.decision_status` has a new value: `sending`.
+- Java does not name the column. Its inserts write `NULL`. Java still treats any stored id as a duplicate until 45b. Do not run both services on one database between 45a and 45b. See [deployment](../deployment.md).
+
+### APIs
+There are no new endpoints. The new answers are the `503` rows below. All other answers are unchanged.
+
+| Method and path | New answer |
+|---|---|
+| `POST /webhooks/github` | `503` with `Retry-After: 5`, body `{"error":"event is being delivered; retry shortly"}`, while a critical event with the same delivery id is being sent |
+| `POST /api/events` | the same `503` while a critical event with the same id is being sent |
+| `POST /v1/notify` | the same `503` while a critical event with the same key is being sent |
+| `POST /api/mcp` (`tools/call publish_event`) | HTTP 200 JSON-RPC response with a tool error. The text is `event is being delivered; retry shortly` |
+
+`/notify` does not use the pipeline. It is unchanged.
+
+### Not done in this phase
+- PostgreSQL refuses NUL characters (`\u0000`) in payloads. A separate PR strips them at ingest. Until then, a critical event with a NUL character is sent on every retry, and it is never stored.
+- Java (45b). Until then, Java answers `duplicate` for every stored id. This includes a `sending` id.
+- A limit on partial re-sends to channels that already succeeded. This is out of scope by design.
+- The hourly summary in the console counts a `sending` event as "held back". The function `summarizeLastHour` counts every status other than `sent` and `merged` this way. 45a does not correct this. See the review checklist.
+- Rate limits (45d), trusted proxy (45c) and the other phases of the milestone.
+
+### Tests
+Test names below were found in the worktree.
+
+- **Event store, memory:** `TestInMemoryRepositoryReservationContract` runs `reservationContract`. The contract checks these rules: absent, in flight, done, release, stale takeover. `Complete` and `Release` change only `sending` rows. `Save` takes over a stale reservation. `TestInMemoryReservationLeaseUsesTheClock` checks the injected clock.
+- **Event store, PostgreSQL (`-tags integration`, not run in this phase):** `TestPostgresReservationContract` runs the same contract. `TestReserveRaceHasOneWinner` runs 20 concurrent reserves on separate connections. It expects one winner.
+- **Pipeline:** `pkg/pipeline/reservation_test.go`:
+  - `TestCriticalConcurrentRedeliverySendsOnce` and `TestTenantCriticalConcurrentRedeliverySendsOnce`: one provider call under concurrent redelivery, for console and tenant events.
+  - `TestCriticalInFlightAnswersInProgressWithoutSending`
+  - `TestCriticalFailedSendReleasesForRetry`
+  - `TestCriticalCancelledRequestStillReleases`
+  - `TestCriticalStaleReservationIsTakenOver`
+  - `TestCriticalReserveFailureStillSends`, `TestTenantCriticalReserveFailureStillSends`, `TestCriticalReserveFailureThenSendFailureKeepsRetryPossible`
+  - `TestCriticalCompleteFailureReleasesAndResends` and its tenant version, `TestCriticalCancelledAfterSendStillCompletes`, `TestCriticalCancelDuringReserveDoesNotLockTheEvent`, `TestCriticalPanicInSendReleases`, `TestCriticalFailedReleaseIsTakenOverAfterLease`, `TestTenantCriticalStaleReservationIsTakenOver`
+  - `TestStandardConcurrentRedeliveryQueuesOnce`
+  - `TestCriticalReservationKeepsTheInvariant`: a critical event under concurrent `Handle` calls. The test uses a classifier spy, a dedup that reports a duplicate, an exhausted budget, muting preferences and overrides that say "never". The event is sent once, and inline. It is never classified, merged, budgeted or queued. Its status is `sent`.
+- **Server:** `pkg/server/reservation_test.go`. `TestEntryPointsAnswerInProgressForAnEventBeingSent` checks the `503` and `Retry-After: 5` on each entry point in the API table. `TestReserveErrorStillSendsAndAnswersFromTheSave` checks that the alert is sent on each entry point. The answer follows the save.
+- **Web:** `apps/web/src/lib/events.test.ts` checks the "Sending now" label and the outcome `recorded`.
+- **Contract:** no contract file changed. The in-flight state needs two requests at the same time. The sequential contract format cannot express this.
+
+Results recorded for this phase:
+- `go test ./...` passes. The run does not use `-race`, because the machine has no C compiler. CI runs `-race`.
+- `golangci-lint`: 0 issues.
+- Total Go coverage is 83.8%. `pkg/event` has 59.1%, and `pkg/db` has 48.3%. The PostgreSQL code in both packages needs the integration run for coverage.
+- Web: 239 tests pass. `npm run build` passes.
+
+**Not verified in this phase:**
+- The PostgreSQL integration tests (`TestPostgresReservationContract`, `TestReserveRaceHasOneWinner`).
+- `-race`.
+- The Java build. Java has no change in this phase. This code still migrates the shared database.
+- `govulncheck`. It reports 4 standard library vulnerabilities for the pinned toolchain `go1.26.11`. A separate toolchain PR fixes them. **This phase does not claim that `govulncheck` passes.**
+
+### Review checklist
+- [ ] The migration only adds (read the last block of `pkg/db/migrate.go`).
+- [ ] Complete and Release filter `tenant_id` and touch only `sending` rows.
+- [ ] A critical event is sent once under concurrent redelivery, on memory and on PostgreSQL (integration run).
+- [ ] A `503` never stores or sends anything.
+- [ ] The hourly summary counts a critical `sending` event as "held back". Decide if it should count as neither sent nor held back.
+- [x] `critical-invariant-guard`: pass with notes. The follow-ups are applied: reserve context, deferred release and 8 tests. Reserve errors fail open by owner decision. The guard checked the fail-open change again. It passed with notes, and those notes are applied: the reservation refusal and failed-save tests, reading `RETURNING` results to the end, and this record.
+- [ ] No Java change is needed in 45a. The deployment note about one database is in place.

@@ -23,7 +23,7 @@ var criticalPRRule = policy.Rule{
 
 // flakyRepo wraps a repository and can fail Save or Exists.
 type flakyRepo struct {
-	event.Repository
+	EventStore
 	saveErr   error
 	existsErr error
 	saves     int
@@ -34,14 +34,23 @@ func (f *flakyRepo) Save(ctx context.Context, evt event.Event) error {
 	if f.saveErr != nil {
 		return f.saveErr
 	}
-	return f.Repository.Save(ctx, evt)
+	return f.EventStore.Save(ctx, evt)
 }
 
-func (f *flakyRepo) Exists(ctx context.Context, id string) (bool, error) {
-	if f.existsErr != nil {
-		return false, f.existsErr
+// Complete is the save of a critical event, so it fails the same way.
+func (f *flakyRepo) Complete(ctx context.Context, evt event.Event) error {
+	f.saves++
+	if f.saveErr != nil {
+		return f.saveErr
 	}
-	return f.Repository.Exists(ctx, id)
+	return f.EventStore.Complete(ctx, evt)
+}
+
+func (f *flakyRepo) Lookup(ctx context.Context, id string) (event.ReservationState, error) {
+	if f.existsErr != nil {
+		return event.ReservationAbsent, f.existsErr
+	}
+	return f.EventStore.Lookup(ctx, id)
 }
 
 type failingProvider struct{ err error }
@@ -49,7 +58,7 @@ type failingProvider struct{ err error }
 func (f failingProvider) Send(context.Context, notification.NotificationRequest) error { return f.err }
 func (f failingProvider) Name() string                                                 { return "failing" }
 
-func newPipelineWith(repo event.Repository, provider delivery.Provider, rules []policy.Rule) *Pipeline {
+func newPipelineWith(repo EventStore, provider delivery.Provider, rules []policy.Rule) *Pipeline {
 	return New(policy.NewEngine(rules), delivery.NewService(provider), repo, Config{}).
 		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
@@ -75,7 +84,7 @@ func TestPipelineIgnoresRedeliveredEvent(t *testing.T) {
 
 func TestPipelineSurfacesExistsFailure(t *testing.T) {
 	boom := errors.New("db down")
-	repo := &flakyRepo{Repository: event.NewInMemoryRepository(), existsErr: boom}
+	repo := &flakyRepo{EventStore: event.NewInMemoryRepository(), existsErr: boom}
 	p := newPipelineWith(repo, &recordingProvider{}, nil)
 
 	_, err := p.Handle(context.Background(), event.Event{ID: "e1", Source: "github", EventType: "star"})
@@ -88,7 +97,7 @@ func TestPipelineSurfacesExistsFailure(t *testing.T) {
 }
 
 func TestPipelineForgetsDedupEntryWhenSaveFails(t *testing.T) {
-	repo := &flakyRepo{Repository: event.NewInMemoryRepository(), saveErr: errors.New("disk full")}
+	repo := &flakyRepo{EventStore: event.NewInMemoryRepository(), saveErr: errors.New("disk full")}
 	p := newPipelineWith(repo, &recordingProvider{}, nil).WithDeduper(dedup.NewMemoryDeduper(time.Minute))
 
 	if _, err := p.Handle(context.Background(), prEvt("evt-1")); err == nil {

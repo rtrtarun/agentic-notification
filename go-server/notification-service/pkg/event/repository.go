@@ -28,6 +28,9 @@ type InMemoryRepository struct {
 	mu     sync.Mutex
 	events []Event
 	work   map[string]*workState
+	// reservedUntil is the lease of each event that is being sent; now is its clock.
+	reservedUntil map[string]time.Time
+	now           func() time.Time
 }
 
 func NewInMemoryRepository() *InMemoryRepository {
@@ -40,10 +43,12 @@ func (r *InMemoryRepository) Save(ctx context.Context, evt Event) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, existing := range r.events {
-		if existing.ID == evt.ID {
+	if i := r.indexOf(evt.ID); i >= 0 {
+		// A stale reservation is what a crashed send left behind; it is replaced, as in PostgreSQL.
+		if !r.stale(r.events[i]) {
 			return nil
 		}
+		r.remove(i)
 	}
 	evt.CreatedAt = storedTime(evt.CreatedAt)
 	r.events = append(r.events, evt)

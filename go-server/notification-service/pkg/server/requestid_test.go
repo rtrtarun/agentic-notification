@@ -78,11 +78,19 @@ func TestLogsIncludeRequestID(t *testing.T) {
 	}
 }
 
-type failingRepo struct{ err error }
+type failingRepo struct{ err, reserveErr error }
 
 func (f failingRepo) Save(context.Context, event.Event) error      { return f.err }
 func (f failingRepo) List(context.Context) ([]event.Event, error)  { return nil, f.err }
 func (f failingRepo) Exists(context.Context, string) (bool, error) { return false, nil }
+func (f failingRepo) Lookup(context.Context, string) (event.ReservationState, error) {
+	return event.ReservationAbsent, nil
+}
+func (f failingRepo) Reserve(context.Context, event.Event, time.Duration) error {
+	return f.reserveErr
+}
+func (f failingRepo) Complete(context.Context, event.Event) error { return f.err }
+func (f failingRepo) Release(context.Context, event.Event) error  { return nil }
 
 func TestWebhookPipelineFailureReturnsGenericError(t *testing.T) {
 	s := &Server{

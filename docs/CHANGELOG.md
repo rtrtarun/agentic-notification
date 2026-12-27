@@ -3,6 +3,20 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45a: critical events are reserved before they are sent (Go, `feature/m45a-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
+  - **Double send fixed (finding F2, Go only).** Two deliveries of one critical event at the same time sent it twice. The duplicate check and the save were two separate steps.
+  - A critical event is now stored with status `sending` and a 2-minute lease before it is sent. After the send, it is completed with status `sent`.
+  - A failed send releases the reservation. The sender's retry is processed as a new event.
+  - A stale reservation, left by a crash during a send, is taken over after the lease. The takeover is logged at warn.
+  - **New column:** `events.reserved_until TIMESTAMPTZ`. The column is additive and is appended to `pkg/db/migrate.go`.
+  - **New answer:** `POST /webhooks/github`, `POST /api/events` and `POST /v1/notify` answer `503` with `Retry-After: 5` and `{"error":"event is being delivered; retry shortly"}`. They do this while the same critical event is being sent. MCP `publish_event` returns a tool error with that text. The request sends nothing and stores nothing.
+  - **Reserve errors fail open** (owner decision, 2026-12-27). If the database refuses the reservation, the alert is sent anyway. The service logs a warn line with the event id. Then it stores the event, if it can. If it cannot, the request fails as a failed save. A retry then sends again.
+  - The console shows `sending` as "Sending now" in all nine languages.
+  - Java does not reserve yet (milestone 45b). Do not run the Go and Java services on one database between 45a and 45b.
+  - Verified: `go test` (without `-race`), `golangci-lint`, web tests and build.
+  - Not verified: the PostgreSQL integration tests, `-race`, the Java build, and `govulncheck`. `govulncheck` reports 4 standard library findings on the pinned toolchain. A separate PR fixes them.
+  - Critical-invariant guard: pass with notes. The follow-ups are applied: reserve context, deferred release and 8 tests.
+  - NUL characters in payloads are handled in a separate PR.
 - Milestone 42, phase 42a (Go metrics, names and dashboard; record in [milestones/milestone-42.md](milestones/milestone-42.md#phase-42a-go-metrics-names-and-dashboard)). The Go service counts its decisions and deliveries. `GET /metrics` shows the counts.
   - New counters:
     - `attention_decisions_total{class,status}`. Counted at ingest only.

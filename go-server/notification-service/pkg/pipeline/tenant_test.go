@@ -664,9 +664,12 @@ func TestTenantRulesFailureNeverFallsBackToNoRules(t *testing.T) {
 	}
 }
 
-type failingSaveRepo struct{ event.Repository }
+type failingSaveRepo struct{ EventStore }
 
 func (failingSaveRepo) Save(context.Context, event.Event) error { return errors.New("disk full") }
+
+// Complete is the save of a critical event, so it fails the same way.
+func (failingSaveRepo) Complete(context.Context, event.Event) error { return errors.New("disk full") }
 
 func TestTenantSaveFailureForgetsTheDedupEntry(t *testing.T) {
 	r := newTenantRig(t)

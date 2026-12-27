@@ -35,8 +35,8 @@ The request and response details of each route are in its milestone record and, 
 
 | Method and path | Auth | Purpose |
 |---|---|---|
-| `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event; 202 with the decision, 200 `duplicate` on redelivery |
-| `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata); same pipeline as a webhook |
+| `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event. 202 with the decision. 200 `duplicate` on redelivery. Another request sends the same critical event right now: 503 with `Retry-After: 5` and `{"error":"event is being delivered; retry shortly"}`. Nothing is sent or stored (milestone 45a, Go) |
+| `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata). It uses the same pipeline as a webhook. Another request sends the same critical event right now: 503 with `Retry-After: 5` (milestone 45a, Go) |
 | `POST /notify` | key | Send a validated notification |
 | `POST /feedback` | key | Record opened, dismissed, undo, always, never or reply |
 
@@ -65,7 +65,7 @@ For an app (such as Taskify) that sends notifications for its own users. Tenant 
 | `PUT\|GET\|DELETE /v1/tenants/{tenantId}/users/{userId}/preferences` | API key only | Milestone 40a-4a, Go only: one person's quiet hours and muted event types for an app tenant. PUT replaces the whole object (nothing set deletes it); GET 404 when none; DELETE 204. `/v1/notify` applies them to non-critical events only |
 | `GET /v1/tenants/{tenantId}/users/{userId}/in-app-feed` | API key only | Milestone 40d-1, Go only: one person's in-app items, newest first, keyset paging (`limit` 1 to 100, default 20, `cursor`); `{items, nextCursor?}`. Muted, held and delayed items show with `decisionStatus`, merged ones do not; each item carries its signed action links. Read only: no read state, no decision changes |
 | `POST\|GET /v1/rules`, `DELETE /v1/rules/{id}` | API key only | Milestone 40a-2, Go only: an app integration's own rules, per tenant, in `tenant_rules`. Workspace locked critical rules run before them. Evaluated by `POST /v1/notify` (40a-4c) |
-| `POST /v1/notify` | API key only | Milestone 40a-4c, Go only: one notification for one person of an app tenant, through the attention pipeline (section 10.7). 202 `{id, duplicate:false, attentionClass, decisionStatus}`, 200 `duplicate:true` with the stored values, 400 names the field, 503 + `Retry-After: 5` for every other failure. Route label `/v1/notify` |
+| `POST /v1/notify` | API key only | Milestone 40a-4c, Go only: one notification for one person of an app tenant, through the attention pipeline (section 10.7). 202 `{id, duplicate:false, attentionClass, decisionStatus}`. 200 `duplicate:true` with the stored values. 400 names the field. 503 + `Retry-After: 5` for every other failure. The same 503 answers with the text `event is being delivered; retry shortly` while another request sends a critical notification with the same key (milestone 45a). Route label `/v1/notify` |
 | `POST /v1/feedback` | API key only | Milestone 40b-1, Go only: one person's signal (`opened`, `acted`, `dismissed`, `snoozed` with `snoozeDuration`, `muted`) about a notification or task. 202 `{"status":"recorded"}`; 404 for another tenant's or person's notification; optional `idempotencyKey`. Stored in `feedback` with the tenant; never changes routing and never reaches the console or learning |
 | `PUT\|GET\|DELETE /v1/tenants/{tenantId}/callback` | API key only | Milestone 40b-2, Go only: where an app is called back (https, host on `ACTIONS_CALLBACK_ALLOWED_HOSTS`). `PUT` answers `{url, updatedAt}`; `GET` 404 `callback not set`; `DELETE` 204. Callbacks are signed and retried on the delivery queue (12 attempts, about 5 hours) |
 | `GET\|POST /v1/actions/{token}` | **none** (the signed token is the authority) | Milestone 40b-3, Go only: the click flow of an action link. `GET` shows a confirmation page and changes nothing (200, 404, 410); `POST` with the page's csrf value acts once: one signed callback and one feedback signal in one transaction with the single-use mark (200 done or already done, 400, 403, 404, 410, 413, 503 callbacks not ready, 500). Answers are HTML. Route label, log path and span name are the template `/v1/actions/{token}`: the token is a secret in a URL path. Exempt from the API key and service-only checks, with no CORS. Milestone 40b-4 puts the links in the email: a queued tenant email gets its `Actions` block at send time (`delivery.MessageDecorator`, so no stored job holds a token), a critical tenant event's inline email gets it from `pipeline.Tenants.Links`, a pure call that cannot delay or fail the send; `POST /v1/notify` refuses unknown action keys, missing ids and bad `view` or label text with 400 |
@@ -100,7 +100,7 @@ What the web console reads and changes.
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /api/traces`, `GET /api/traces/{id}` | key | Agent runs and their ordered steps with decisions |
-| `POST /api/mcp` | key | Model Context Protocol over HTTP (one JSON-RPC message per request) |
+| `POST /api/mcp` | key | Model Context Protocol over HTTP, with one JSON-RPC message per request. `publish_event` returns a tool error with the text `event is being delivered; retry shortly` while the same critical event is being sent (milestone 45a) |
 
 The stdio MCP server (`cmd/mcp-server`) offers the same tools as `POST /api/mcp`; setting it up is in [deployment](deployment.md#mcp-clients-built-in-milestone-31-checked-with-real-clients-in-slice-39d).
 
