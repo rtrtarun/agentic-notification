@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 47h: the Rules screen now edits payload conditions and channels (console, `feature/m47h-rule-predicates-ui`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - An admin can add, change and remove a maximum of five payload conditions for each rule.
+  - An admin can select channels for a rule. The list comes from `/api/channels`.
+  - For a critical rule, the channel list is disabled. The saved rule has no channels.
+  - Fix: a rule that changed to critical kept **Let Attention refine this**, and the service refused it. The console now removes that setting.
+  - **Try an event** accepts a sample payload in JSON. It shows the channels of the rule that decides.
+  - Demo mode matches payload conditions and refuses the same mistakes as the service. It has one new sample rule.
+  - No API, database or runtime dependency changes. New texts are in English only until phase 47j.
 - Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
   - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.
   - The rule covers GitHub webhooks, `POST /api/events`, `POST /notify` and the MCP tools `publish_event` and `notify_user`.

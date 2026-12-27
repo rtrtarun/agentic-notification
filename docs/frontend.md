@@ -104,7 +104,22 @@ Fifteen screens, all in the navigation map (`src/lib/nav.ts`), all working in de
 | Settings | `/settings` | 14 onward | Connection, theme and language |
 | Help | `/help` | 21 | Get started, glossary, FAQ, a copyable diagnostics summary |
 
-Not yet in the console (API only): rule payload predicates and per-rule channels (milestone 30), personal preferences and "my digest" (30). Themes: Harbour, Violet, Forest, Sunset and Night. Languages: English, Spanish, French, German, Portuguese, Hindi, Arabic, Chinese and Japanese; screens added from milestone 16 on are English only.
+Not yet in the console (API only): personal preferences and "my digest" (milestone 30). Themes: Harbour, Violet, Forest, Sunset and Night. Languages: English, Spanish, French, German, Portuguese, Hindi, Arabic, Chinese and Japanese; screens added from milestone 16 on are English only.
+
+## Rules screen: payload conditions and channels
+
+The rule form edits the full rule of `/api/rules` (milestone 47h).
+
+- **Payload conditions.** A rule can have a maximum of five conditions. Each row has a field, a test and a value. All conditions must be true.
+  - A field is `branch`, `author`, `severity` or a dotted path such as `metadata.attempt`.
+  - The console sends `7` as a number and `true` as a boolean. It keeps the stored type of a value that you do not change.
+  - To compare with the text `true`, use the API.
+- **Channels.** Selected channels replace the usual channels of the class. Select none to keep the usual channels.
+- **Critical rules.** The channel list is disabled and shows "Critical events go to every channel". The console sends no channels.
+- **Locked rules.** A locked rule is read-only.
+- **Try an event.** The test uses the saved rules. Save a new rule before you test it. The sample payload is optional JSON.
+
+The console checks each condition before it sends the rule. The service checks it again, and the console shows the message from the service. The checks are in `src/lib/rules.ts`. A test replays `docs/contract/11-rule-predicates.json` against demo mode.
 
 ## Screens and states
 
@@ -197,4 +212,4 @@ Put logic in `src/lib/`. Test it with a plain unit test. Write a component test 
 - The inbox, All notifications and `GET /events` page by cursor or page number; the Traces screen has no filters or search yet.
 - Live updates use server-sent events; the screens that poll refresh every 15 to 60 seconds as a fallback.
 - Feedback is stored, becomes overrides, and feeds the suggestions on the Rules screen (architecture section 3).
-- Component tests cover four areas: the detail sheet of a critical event, the sign-in states, the welcome screen and the demo banner. Other screens are covered at the `lib/` level. They were checked in a browser at desktop and mobile widths.
+- Component tests cover the detail sheet of a critical event, the sign-in states, the welcome screen, the demo banner and the Rules screen. Other screens are covered at the `lib/` level. They were checked in a browser at desktop and mobile widths.
