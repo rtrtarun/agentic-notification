@@ -3,6 +3,7 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- CI (`k8s` job): kubeconform downloads its schemas from GitHub, and one download failed in CI. The job now tries a failed download again, up to three times. An invalid manifest still fails at once.
 - Milestone 46, phase 46d: one Kubernetes directory (`chore/m46d-k8s`; record in [milestones/milestone-46.md](milestones/milestone-46.md#phase-46d-what-was-built)). Awaiting review. Not yet run on a cluster.
     - **One `k8s/` directory:** the manifests are in the root `k8s/`. The Go manifests are in `k8s/go/`: a Deployment, a Service and a ConfigMap. The Java manifests are in `k8s/java/` and have the same structure. There is one `k8s/secret.example.yaml` and one `k8s/README.md`.
     - **Deleted paths:**
