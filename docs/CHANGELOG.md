@@ -3,6 +3,18 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- CI (`k8s` job): kubeconform downloads its schemas from GitHub, and one download failed in CI. The job now tries a failed download again, up to three times. An invalid manifest still fails at once.
+- Milestone 46, phase 46d: one Kubernetes directory (`chore/m46d-k8s`; record in [milestones/milestone-46.md](milestones/milestone-46.md#phase-46d-what-was-built)). Awaiting review. Not yet run on a cluster.
+    - **One `k8s/` directory:** the manifests are in the root `k8s/`. The Go manifests are in `k8s/go/`: a Deployment, a Service and a ConfigMap. The Java manifests are in `k8s/java/` and have the same structure. There is one `k8s/secret.example.yaml` and one `k8s/README.md`.
+    - **Deleted paths:**
+        - `go-server/notification-service/k8s/` and `java-server/notification-service/k8s/`. The files were moved with `git mv`. Then the directories were deleted.
+        - The root `k8s/deployment.yaml`, `k8s/service.yaml` and `k8s/configmap.yaml`. One pod ran both containers on port 8080, so one of them could not bind. The pod also used image names that are not published.
+        - The duplicate `go-server/notification-service/k8s/secret.example.yaml`.
+    - **Images:** `notification-service:0.40.0` and `notification-service-java:0.40.0` from GHCR, pinned to the release.
+    - **Go:** two replicas and probes on `/health`. The security context is hardened: non-root user 10001, read-only root file system, no capabilities and no service account token. Secrets come only from the Secret.
+    - **Java:** a startup probe of 150 seconds. `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. `SMTP_PASSWORD` is in the Secret now, not in plain text in the Java ConfigMap.
+    - **New CI job `k8s`:** kubeconform v0.8.0 validates every manifest in `k8s/`. It uses strict mode and Kubernetes 1.35.0. The workflow pins both versions.
+    - **Finding, not fixed here:** the Java service refuses a bare `0` for a duration setting. The Go service accepts it. The Java ConfigMap uses `0s` instead. Java should accept `0` too. This is a candidate for the 46b audit fixes.
 - Milestone 47, phase 47g: component test harness for the console (`chore/m47g-component-tests`). Record: [milestones/milestone-47.md](milestones/milestone-47.md#phase-47g-what-was-built).
   - Two dev-only dependencies are pinned: `jsdom` 26.1.0 and `@testing-library/react` 16.3.3 (owner decision D7). The runtime bundle does not change.
   - Vitest keeps the `node` environment. A component test uses jsdom. Its first line is `// @vitest-environment jsdom`.

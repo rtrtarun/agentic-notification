@@ -160,6 +160,7 @@ nav:
       - Working with Claude Code: claude-code.md
       - Milestones:
           - milestones/README.md
+          - Milestone 46: milestones/milestone-46.md
           - Milestone 40: milestones/milestone-40.md
           - Milestone 41: milestones/milestone-41.md
           - Tenant API plan: milestones/tenant-api-plan.md

@@ -131,7 +131,7 @@ The [threat model](../THREAT_MODEL.md) gives each threat and its evidence.
 
 **Local.** `docker compose up --build` starts PostgreSQL, Redis, the Go service on port 8080 and the Java service on port 8081. The profile `observability` adds Jaeger.
 
-**Cluster.** The `k8s/` folder has a Deployment, a Service, a ConfigMap and an example Secret. Run two or more replicas with `REDIS_URL` set. The schema migrates under an advisory lock, so replicas can start together.
+**Cluster.** The `k8s/` folder has an example Secret, `k8s/go/` and `k8s/java/`. Each of the two folders has a Deployment, a Service and a ConfigMap. Apply `k8s/go/` first. The Java service is optional. Its ConfigMap stops its queue dispatcher, digest schedule and learning schedule, because the Go service does this work. Run two or more replicas with `REDIS_URL` set. The schema migrates under an advisory lock, so replicas can start together.
 
 **Upgrade order.** Upgrade the Go service first. The Java service waits up to 60 seconds for the schema, and then refuses to start if the schema is old.
 
