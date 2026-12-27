@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +45,7 @@ func TestLoggingMiddlewareRecordsActualStatus(t *testing.T) {
 				t.Fatalf("log missing %s: %s", want, logs.String())
 			}
 			var out strings.Builder
-			s.metrics.WritePrometheus(&out)
+			_ = s.metrics.WritePrometheus(context.Background(), &out)
 			if !strings.Contains(out.String(), tt.class) {
 				t.Fatalf("metrics missing %s:\n%s", tt.class, out.String())
 			}

@@ -61,6 +61,10 @@ type contractStep struct {
 		AbsentInEach map[string][]string `json:"absentInEach"`
 		// Headers are response headers that must have exactly these values.
 		Headers map[string]string `json:"headers"`
+		// TextContains must each be a whole line of the body; TextAbsent must appear nowhere in
+		// it. They check answers that are not JSON.
+		TextContains []string `json:"textContains"`
+		TextAbsent   []string `json:"textAbsent"`
 		// BodyEmpty requires an answer with no body at all (a JSON-RPC notification's 202).
 		BodyEmpty bool `json:"bodyEmpty"`
 		// TextJSON parses result.content[0].text (an MCP tool result) as JSON and subset-matches it.
@@ -195,6 +199,16 @@ func runContractFile(t *testing.T, file contractFile) {
 		for name, want := range step.Expect.Headers {
 			if got := rr.Header().Get(name); got != want {
 				t.Fatalf("%s: header %s = %q, want %q", step.Name, name, got, want)
+			}
+		}
+		for _, want := range step.Expect.TextContains {
+			if !strings.Contains("\n"+string(answer), "\n"+want+"\n") {
+				t.Fatalf("%s: no line %q in:\n%s", step.Name, want, answer)
+			}
+		}
+		for _, never := range step.Expect.TextAbsent {
+			if strings.Contains(string(answer), never) {
+				t.Fatalf("%s: %q must not appear in:\n%s", step.Name, never, answer)
 			}
 		}
 		var got map[string]any

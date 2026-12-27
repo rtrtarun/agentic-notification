@@ -66,7 +66,33 @@ type Publisher interface {
 	Publish(m stream.Message)
 }
 
+// Recorder is told what the pipeline decided, for metrics. It only observes: nothing reads it
+// to decide, and its methods must not block or do I/O. *metrics.Registry implements it.
+type Recorder interface {
+	// Decided reports a decision returned at ingest: the attention class and decision status.
+	Decided(class, status string)
+	// BudgetChecked reports a consultation of the attention budget: allowed, exceeded or
+	// unavailable. It is never called for a critical event.
+	BudgetChecked(result string)
+	// InlineDelivered reports how an inline delivery of a critical event ended.
+	InlineDelivered(ok bool)
+}
+
+// Results of a budget consultation, as given to Recorder.BudgetChecked.
+const (
+	budgetAllowed     = "allowed"
+	budgetExceeded    = "exceeded"
+	budgetUnavailable = "unavailable"
+)
+
+type noRecorder struct{}
+
+func (noRecorder) Decided(string, string) {}
+func (noRecorder) BudgetChecked(string)   {}
+func (noRecorder) InlineDelivered(bool)   {}
+
 type Pipeline struct {
+	recorder     Recorder
 	prefs        Preferences
 	overrides    Overrides
 	classifier   attention.Classifier
@@ -101,7 +127,17 @@ func New(
 		eventRepo:    eventRepo,
 		cfg:          cfg,
 		logger:       slog.Default(),
+		recorder:     noRecorder{},
 	}
+}
+
+// WithRecorder counts decisions, budget consultations and critical inline deliveries. A nil
+// recorder is ignored.
+func (p *Pipeline) WithRecorder(r Recorder) *Pipeline {
+	if r != nil {
+		p.recorder = r
+	}
+	return p
 }
 
 // WithLogger sets the logger used for non-fatal problems such as a dedup store outage.
@@ -176,6 +212,13 @@ func (p *Pipeline) Handle(ctx context.Context, evt event.Event) (event.Event, er
 		return out, ErrDuplicateDelivery
 	}
 	span.End(err)
+	if err == nil {
+		status := ""
+		if out.DecisionState != nil {
+			status = out.DecisionState.Status
+		}
+		p.recorder.Decided(out.AttentionClass, status)
+	}
 	return out, err
 }
 
@@ -201,6 +244,7 @@ func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, er
 	switch evt.AttentionClass {
 	case event.AttentionCritical:
 		err := p.deliverCritical(ctx, evt)
+		p.recorder.InlineDelivered(err == nil)
 		p.logDirect(ctx, evt, err)
 		if err != nil {
 			p.forgetDedup(evt)
@@ -468,12 +512,15 @@ func (p *Pipeline) applyBudget(ctx context.Context, evt *event.Event, overridden
 	}
 	res, err := p.budget.Take(ctx, budget.ScopeWorkspace)
 	if err != nil {
+		p.recorder.BudgetChecked(budgetUnavailable)
 		p.logger.Warn("attention budget unavailable; letting the event through", "event_id", evt.ID, "error", err)
 		return
 	}
 	if res.Allowed {
+		p.recorder.BudgetChecked(budgetAllowed)
 		return
 	}
+	p.recorder.BudgetChecked(budgetExceeded)
 	evt.DecisionState.Status = event.DecisionBudgetExceeded
 	evt.DecisionState.Reason += fmt.Sprintf("; attention budget used (%d of %d interruptions this hour), held for the next digest", res.Used, res.Limit)
 }

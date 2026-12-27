@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
@@ -64,6 +65,21 @@ func buildRoutes(cfg *config.Config) (map[string][]string, error) {
 		return nil, fmt.Errorf("NOTIFY_DIGEST_CHANNELS: %w", err)
 	}
 	return map[string][]string{"standard": standard, "background": background, "digest": digest}, nil
+}
+
+// queueDepth adapts the store's depth to the plain labels the metrics registry renders.
+func queueDepth(store delivery.Store) func(context.Context) (map[string]int, error) {
+	return func(ctx context.Context) (map[string]int, error) {
+		depth, err := store.Depth(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]int, len(depth))
+		for status, n := range depth {
+			out[string(status)] = n
+		}
+		return out, nil
+	}
 }
 
 // initDeliveryStore keeps the queue in PostgreSQL when there is a database, otherwise in memory.

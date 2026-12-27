@@ -285,6 +285,12 @@ The budget, the worker, agent traces and the Novu provider are implemented. Thei
 - Layer 2 for app events is the built-in heuristic only, whatever `ATTENTION_PROVIDER` says, until there is a per-tenant opt-in for a model.
 - `POST /v1/notify` answers 503 with `Retry-After: 5` for every failure that is not a bad request; Taskify retries it. A critical event whose inline email failed is stored nowhere, so the retry delivers it.
 
+### Metrics (milestone 42a)
+- `GET /metrics` needs the API key or a signed-in session. No setting is added. [metrics.md](metrics.md) describes each series and what it means.
+- Prometheus sends the key as a Bearer token. The token is read from a file: `authorization: {type: Bearer, credentials_file: ...}`. `deploy/prometheus/prometheus.yml` is a complete example. Keep the key file out of version control. The Java target shows as down until milestone 42b.
+- `deploy/grafana/attention-overview.json` is a dashboard. Import it into Grafana and choose your Prometheus data source. No Prometheus or Grafana container ships with the project.
+- With several replicas, sum the counters across them. Use `max` for `delivery_queue_jobs`, because every replica reads the same database.
+
 ### Seeing traces locally (slice 39d)
 The optional `observability` profile adds Jaeger 2.11.0 (OTLP over HTTP on 4318, the UI on http://localhost:16686, traces kept in memory). Both services read `OTEL_EXPORTER_OTLP_ENDPOINT` from your shell and leave export off when it is empty:
 
@@ -329,6 +335,7 @@ Claude Desktop, Cursor and other clients take the usual JSON:
 - `GET https://<service>/health` returns 200.
 - Redeliver a ping from the GitHub webhook page to `https://<service>/webhooks/github`: first delivery is accepted (202), a redelivery of the same event answers `{"status":"duplicate"}` with 200.
 - `GET https://<service>/api/attention/status` with the API key shows the provider and a closed breaker.
+- `GET https://<service>/metrics` with the API key answers 200. The answer holds `# TYPE delivery_queue_jobs gauge`. If the `delivery_queue_jobs` line is missing, the queue read failed. See the runbook.
 
 ## Worked example: Render and Neon
 One concrete path through "Order of work". Dashboard labels change; match by meaning. Not tested on these providers.

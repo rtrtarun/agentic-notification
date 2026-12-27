@@ -60,6 +60,8 @@ func (p *Pipeline) sendCriticalSlack(ctx context.Context, evt event.Event) {
 		defer cancel()
 		id, err := p.tenants.Contacts.Address(sctx, evt.TenantID, evt.RecipientID, channelSlack)
 		if err != nil {
+			// A message that could not be addressed is a failed delivery, not a skipped one.
+			p.recorder.InlineDelivered(false)
 			p.logger.Warn("critical slack skipped: contact unavailable", "event_id", evt.ID, "error", delivery.RedactError(err))
 			return
 		}
@@ -68,6 +70,7 @@ func (p *Pipeline) sendCriticalSlack(ctx context.Context, evt event.Event) {
 		}
 		req.SlackUserIDs = []string{id}
 		err = p.tenants.Slack.Send(sctx, req)
+		p.recorder.InlineDelivered(err == nil)
 		if err != nil {
 			// Provider errors are already free of the token and the user id; redact anyway.
 			p.logger.Warn("critical slack direct message failed", "event_id", evt.ID, "error", delivery.RedactError(err))

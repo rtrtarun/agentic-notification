@@ -227,6 +227,7 @@ func (p *Pipeline) deliverTenantCriticalEmail(ctx context.Context, evt *event.Ev
 		Message:         p.criticalBody(evt),
 		EmailRecipients: []string{addr},
 	})
+	p.recorder.InlineDelivered(err == nil)
 	if err != nil {
 		// A provider error can quote the recipient's address, and this error reaches span logs.
 		err = redactedError{msg: delivery.RedactError(err), cause: err}
@@ -412,12 +413,15 @@ func (p *Pipeline) tenantBudgetUsedUp(ctx context.Context, evt *event.Event) boo
 	}
 	res, err := p.budget.Take(ctx, budget.TenantScope(evt.TenantID, evt.RecipientID))
 	if err != nil {
+		p.recorder.BudgetChecked(budgetUnavailable)
 		p.logger.Warn("attention budget unavailable; letting the tenant event through", "event_id", evt.ID, "error", err)
 		return false
 	}
 	if res.Allowed {
+		p.recorder.BudgetChecked(budgetAllowed)
 		return false
 	}
+	p.recorder.BudgetChecked(budgetExceeded)
 	evt.DecisionState.Status = event.DecisionBudgetExceeded
 	evt.DecisionState.Reason += fmt.Sprintf("; attention budget used (%d of %d interruptions this hour), held", res.Used, res.Limit)
 	return true

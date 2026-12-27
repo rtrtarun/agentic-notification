@@ -3,6 +3,27 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 42, phase 42a (Go metrics, names and dashboard; record in [milestones/milestone-42.md](milestones/milestone-42.md#phase-42a-go-metrics-names-and-dashboard)). The Go service counts its decisions and deliveries. `GET /metrics` shows the counts.
+  - New counters:
+    - `attention_decisions_total{class,status}`. Counted at ingest only.
+    - `attention_budget_checks_total{result}`. Never counted for a critical event.
+    - `attention_digests_total` and `attention_digest_events_total`.
+    - `delivery_inline_total{result}`.
+    - `delivery_jobs_total{channel,result}`.
+    - `delivery_capped_total{channel}`. Counts the SMS daily cap (`SMS_DAILY_LIMIT`).
+    - `span_export_spans_total{result}`. Read from the OTLP exporter at each scrape. All values are zero when export is off.
+  - New gauge `delivery_queue_jobs{status}` for `pending`, `sending` and `dead`. The service reads it at each scrape, with a 2-second timeout. If the read fails, only this gauge is left out. The answer is still 200, and a warning is logged.
+  - Every label comes from a closed set. A value outside the set counts as `other` or `none`. No metric has a tenant label, so the metrics describe the whole deployment.
+  - The counts only observe. Three recorders count: a pipeline recorder, a dispatcher recorder and a digest recorder. Each recorder can be nil. Nothing reads the counts to decide.
+  - New `delivery.Store.Depth` (memory and PostgreSQL, existing columns, no migration). It is a deliberate exception to the tenant filter. It is listed in `agents.md` section 4.
+  - `GET /metrics` answers 405 with `Allow: GET` to any other method.
+  - `http_request_duration_seconds_sum` is written without exponent notation.
+  - Documentation:
+    - New [metrics.md](metrics.md). It covers every name, type and label value, when each one is counted, PromQL examples, suggested alerts and scraping with a Bearer credentials file.
+    - `deploy/grafana/attention-overview.json` is the dashboard JSON. It is not yet imported into Grafana.
+    - `deploy/prometheus/prometheus.yml` is a scrape example. The Java target is down until 42b.
+  - Contract: `docs/contract/30-metrics.json`, Go only until 42b. The Go contract runner gains `headers`, `textContains` and `textAbsent`.
+  - No new setting, no Compose container, no database change. Java is unchanged.
 - Milestone 41, phase 41d (the channels API in Java, built and awaiting review; record in [milestones/milestone-41.md](milestones/milestone-41.md)): the Java service serves `GET /api/channels` and `POST /api/channels/{id}/test`, as Go does.
   - Each channel shows its masked target, `receives`, `configured` and `setup`. SMS shows `mode: "mock"`.
   - Only an admin or the API key can run a test. A channel accepts one test each 10 seconds.

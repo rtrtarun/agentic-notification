@@ -1,0 +1,175 @@
+{
+  "name": "GET /metrics counts decisions, critical inline sends and requests, shows the queue and span gauges, needs the key and answers only GET",
+  "goOnly": true,
+  "steps": [
+    {
+      "name": "/metrics needs the key",
+      "request": {
+        "method": "GET",
+        "path": "/metrics"
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "another method is refused",
+      "request": {
+        "method": "POST",
+        "path": "/metrics",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 405,
+        "json": {
+          "error": "method not allowed"
+        },
+        "headers": {
+          "Allow": "GET"
+        }
+      }
+    },
+    {
+      "name": "/healthz answers without a key",
+      "request": {
+        "method": "GET",
+        "path": "/healthz"
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "name": "a critical event is sent",
+      "request": {
+        "method": "POST",
+        "path": "/webhooks/github",
+        "headers": {
+          "X-GitHub-Event": "security_advisory",
+          "X-GitHub-Delivery": "metrics-crit-1"
+        },
+        "body": {
+          "action": "published",
+          "repository": {
+            "full_name": "acme/api"
+          }
+        },
+        "sign": true
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "attentionClass": "critical",
+          "decisionState": {
+            "status": "sent"
+          }
+        }
+      }
+    },
+    {
+      "name": "a standard event is queued",
+      "request": {
+        "method": "POST",
+        "path": "/webhooks/github",
+        "headers": {
+          "X-GitHub-Event": "pull_request",
+          "X-GitHub-Delivery": "metrics-std-1"
+        },
+        "body": {
+          "action": "opened",
+          "number": 7,
+          "repository": {
+            "full_name": "acme/api"
+          }
+        },
+        "sign": true
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "attentionClass": "standard",
+          "decisionState": {
+            "status": "queued"
+          }
+        }
+      }
+    },
+    {
+      "name": "a redelivery is acknowledged and not counted as a decision",
+      "request": {
+        "method": "POST",
+        "path": "/webhooks/github",
+        "headers": {
+          "X-GitHub-Event": "security_advisory",
+          "X-GitHub-Delivery": "metrics-crit-1"
+        },
+        "body": {
+          "action": "published",
+          "repository": {
+            "full_name": "acme/api"
+          }
+        },
+        "sign": true
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "status": "duplicate"
+        }
+      }
+    },
+    {
+      "name": "the counts, with no tenant label",
+      "request": {
+        "method": "GET",
+        "path": "/metrics",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/plain; version=0.0.4; charset=utf-8"
+        },
+        "textContains": [
+          "# TYPE notifications_accepted_total counter",
+          "# TYPE callbacks_dead_total counter",
+          "# TYPE http_requests_total counter",
+          "# TYPE http_request_duration_seconds histogram",
+          "# TYPE attention_decisions_total counter",
+          "# TYPE attention_budget_checks_total counter",
+          "# TYPE attention_digests_total counter",
+          "# TYPE attention_digest_events_total counter",
+          "# TYPE delivery_inline_total counter",
+          "# TYPE delivery_jobs_total counter",
+          "# TYPE delivery_capped_total counter",
+          "# TYPE span_export_spans_total counter",
+          "# TYPE delivery_queue_jobs gauge",
+          "notifications_accepted_total 0",
+          "attention_decisions_total{class=\"critical\",status=\"sent\"} 1",
+          "attention_decisions_total{class=\"standard\",status=\"queued\"} 1",
+          "attention_budget_checks_total{result=\"allowed\"} 0",
+          "delivery_inline_total{result=\"sent\"} 1",
+          "delivery_inline_total{result=\"failed\"} 0",
+          "delivery_queue_jobs{status=\"pending\"} 0",
+          "span_export_spans_total{result=\"dropped\"} 0",
+          "http_requests_total{route=\"/webhooks/github\",code=\"2xx\"} 3",
+          "http_requests_total{route=\"/metrics\",code=\"4xx\"} 2"
+        ],
+        "textAbsent": [
+          "tenant",
+          "acme"
+        ]
+      }
+    }
+  ]
+}

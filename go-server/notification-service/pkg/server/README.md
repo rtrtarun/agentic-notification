@@ -2,7 +2,7 @@
 
 HTTP interface: routing, middleware and handlers. No business logic here.
 
-Middleware order: request ID, CORS, logging/metrics, auth, request timeout. With `API_DOCS_ENABLED=true`, `/docs`, `/docs/*` and `/openapi.json` are served by `pkg/apidocs` with logging and timeout only (no key, no CORS); `/docs/*` shares the label `/docs`. `apidocs_test.go` holds the drift tests between `openapi.yaml` and the routes. `/health` is unauthenticated; `/notify`, `/feedback`, `/metrics` need `X-API-Key` (fails closed); `/webhooks/github` needs a valid HMAC signature. Every body is size-limited. Logs use `http_status` (not `status`) to avoid clashing with log-backend reserved fields.
+Middleware order: request ID, CORS, logging/metrics, auth, request timeout. With `API_DOCS_ENABLED=true`, `/docs`, `/docs/*` and `/openapi.json` are served by `pkg/apidocs` with logging and timeout only (no key, no CORS); `/docs/*` shares the label `/docs`. `apidocs_test.go` holds the drift tests between `openapi.yaml` and the routes. `/health` is unauthenticated; `/notify` and `/feedback` need `X-API-Key` (fails closed); `/metrics` needs the API key (`X-API-Key` or `Authorization: Bearer`) or a console session; `/webhooks/github` needs a valid HMAC signature. `/metrics` answers only GET. Any other method gets 405 with `Allow: GET`. If the queue gauge cannot be read, the gauge is left out and logged. The answer stays 200. Every body is size-limited. Logs use `http_status` (not `status`) to avoid clashing with log-backend reserved fields.
 
 ## App integration API (`/v1`)
 

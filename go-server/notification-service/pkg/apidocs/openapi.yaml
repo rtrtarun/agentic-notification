@@ -355,10 +355,15 @@ paths:
     get:
       tags: [Health and metrics]
       summary: Prometheus metrics (Go only)
-      description: Request counts and latency per route. Route labels come from a closed set.
+      description: |
+        Requests, decisions, budget checks, digests, deliveries, queue depth and span export, for the
+        whole deployment. Every label value comes from a closed set; there is no tenant label.
+        The names are listed in docs/metrics.md. Any other method gets 405 with `Allow: GET`.
       responses:
         '200': {description: Prometheus text format., content: {text/plain: {schema: {type: string}}}}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '405': {description: 'Method not allowed (`Allow: GET`).'}
+        '503': {description: No API key is configured.}
 
   /webhooks/github:
     post:
