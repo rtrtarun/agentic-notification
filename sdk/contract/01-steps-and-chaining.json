@@ -1,0 +1,173 @@
+{
+  "name": "steps share one trace, each names the previous step as its parent, and the SDK decides nothing",
+  "cases": [
+    {
+      "name": "the named steps are chained, carry the identity headers and leave out unset telemetry",
+      "client": { "agentName": "researcher" },
+      "server": [ { "status": 202, "body": { "status": "accepted", "eventId": "run-7-004", "traceId": "run-7", "attentionClass": "standard" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "run-7" } },
+        { "call": "run.plan", "args": { "tokensIn": 500, "tokensOut": 80, "costUsd": 0.004 } },
+        { "call": "run.retry", "args": { "attempt": 2, "toolName": "web_search", "durationMs": 30000 } },
+        { "call": "run.reflect", "args": { "confidence": 0 } },
+        { "call": "run.complete", "args": {} }
+      ],
+      "expect": {
+        "requests": [
+          {
+            "method": "POST", "path": "/api/events",
+            "headers": { "X-API-Key": "sdk-contract-key", "Content-Type": "$regex:^application/json", "User-Agent": "$regex:^agentpulse-[a-z]+/[0-9]+\\.[0-9]+\\.[0-9]+$" },
+            "json": { "id": "run-7-001", "source": "agent", "eventType": "agent.plan", "traceId": "run-7", "agentName": "researcher",
+                      "metadata": { "step_kind": "plan", "tokens_in": 500, "tokens_out": 80, "cost_usd": 0.004 } },
+            "absent": [ "parentEventId", "severity", "repository", "payload",
+                        "metadata.tool_name", "metadata.attempt", "metadata.duration_ms", "metadata.confidence", "metadata.error" ]
+          },
+          {
+            "method": "POST", "path": "/api/events",
+            "json": { "id": "run-7-002", "parentEventId": "run-7-001", "eventType": "agent.retry", "traceId": "run-7",
+                      "metadata": { "step_kind": "retry", "attempt": 2, "tool_name": "web_search", "duration_ms": 30000 } },
+            "absent": [ "metadata.tokens_in", "metadata.tokens_out", "metadata.cost_usd", "metadata.confidence", "metadata.error" ]
+          },
+          {
+            "method": "POST", "path": "/api/events",
+            "json": { "id": "run-7-003", "parentEventId": "run-7-002", "eventType": "agent.reflect", "metadata": { "step_kind": "reflect", "confidence": 0 } }
+          },
+          {
+            "method": "POST", "path": "/api/events",
+            "json": { "id": "run-7-004", "parentEventId": "run-7-003", "eventType": "agent.complete", "metadata": { "step_kind": "complete" } }
+          }
+        ],
+        "result": { "status": "accepted", "eventId": "run-7-004", "attentionClass": "standard" }
+      }
+    },
+    {
+      "name": "a run without a trace id gets run- and 12 hexadecimal digits, and its first step ends in -001",
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [ { "call": "run.plan", "args": {} } ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "json": { "id": "$regex:^run-[0-9a-f]{12}-001$", "traceId": "$regex:^run-[0-9a-f]{12}$" } }
+        ],
+        "result": { "status": "accepted" }
+      }
+    },
+    {
+      "name": "a custom source and repository are sent with every step",
+      "client": { "source": "ci-bot" },
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t", "repository": "acme/api" } },
+        { "call": "run.plan", "args": {} },
+        { "call": "run.complete", "args": {} }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-001", "source": "ci-bot", "repository": "acme/api" } },
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-002", "source": "ci-bot", "repository": "acme/api", "parentEventId": "t-001" } }
+        ]
+      }
+    },
+    {
+      "name": "severity, payload and the event type are passed through untouched; a step without a kind has no step_kind",
+      "server": [ { "status": 202, "body": { "status": "accepted", "attentionClass": "standard" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.event", "args": { "eventType": "agent.note", "severity": "CRITICAL", "payload": { "detail": "x" }, "tokensIn": 7 } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events",
+            "json": { "id": "t-001", "eventType": "agent.note", "severity": "CRITICAL", "payload": { "detail": "x" }, "metadata": { "tokens_in": 7 } },
+            "absent": [ "metadata.step_kind", "attentionClass" ] }
+        ],
+        "result": { "attentionClass": "standard" }
+      }
+    },
+    {
+      "name": "a step that needs approval carries what is asked in its payload",
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.needsApproval", "args": { "what": "migrate production" } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events",
+            "json": { "eventType": "agent.approval.requested", "payload": { "request": "migrate production" }, "metadata": { "step_kind": "human_approval" } } }
+        ]
+      }
+    },
+    {
+      "name": "an unknown step kind is refused before anything is sent",
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.event", "args": { "eventType": "agent.dance", "stepKind": "dance" } }
+      ],
+      "expect": { "requests": [], "refusedLocally": true }
+    },
+    {
+      "name": "complete is sent once; a second complete sends nothing and returns nothing",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 202, "body": { "status": "accepted" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.complete", "args": {} },
+        { "call": "run.complete", "args": {} }
+      ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events", "json": { "id": "t-001", "eventType": "agent.complete" } } ],
+        "result": null
+      }
+    },
+    {
+      "name": "the chain continues after a step that failed, and the failed step is not sent again",
+      "client": { "raiseErrors": true },
+      "server": [
+        { "status": 500, "body": { "error": "database unavailable" } },
+        { "status": 202, "body": { "status": "accepted", "eventId": "t-002" } }
+      ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.plan", "args": {} },
+        { "call": "run.reflect", "args": {} }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-001", "eventType": "agent.plan" } },
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-002", "parentEventId": "t-001", "eventType": "agent.reflect" } }
+        ],
+        "result": { "status": "accepted", "eventId": "t-002" }
+      }
+    },
+    {
+      "name": "a duplicate answer is returned as it is",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 200, "body": { "status": "duplicate", "eventId": "t-001" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.plan", "args": {} }
+      ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events", "json": { "id": "t-001" } } ],
+        "result": { "status": "duplicate", "eventId": "t-001" }
+      }
+    },
+    {
+      "name": "publish sends the event exactly as given",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 202, "body": { "status": "accepted", "eventId": "evt-1" } } ],
+      "steps": [
+        { "call": "publish", "args": { "event": { "id": "evt-1", "source": "agent", "eventType": "agent.heartbeat", "severity": "low", "metadata": { "custom": true } } } }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "headers": { "X-API-Key": "sdk-contract-key" },
+            "json": { "id": "evt-1", "source": "agent", "eventType": "agent.heartbeat", "severity": "low", "metadata": { "custom": true } },
+            "absent": [ "traceId", "parentEventId", "agentName" ] }
+        ],
+        "result": { "status": "accepted", "eventId": "evt-1" }
+      }
+    }
+  ]
+}

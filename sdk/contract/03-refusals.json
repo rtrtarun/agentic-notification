@@ -1,0 +1,140 @@
+{
+  "name": "a refusal gives an error with the status, safe text and Retry-After; the SDK never retries and never shows the key",
+  "cases": [
+    {
+      "name": "a 400 gives the service's own error text and the status",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 400, "body": { "error": "invalid agent event: eventType is required, such as tool.call.failed" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": 400, "messageContains": "eventType is required", "retryAfter": null }
+      }
+    },
+    {
+      "name": "the service's error text is cut to 300 characters",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 400, "body": { "error": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": 400, "message": "$regex:^[^x]*x{300}[^x]*$" }
+      }
+    },
+    {
+      "name": "a 4xx without an error text gives a fixed text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 404, "rawBody": "404 page not found", "headers": { "Content-Type": "text/plain" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": 404, "messageContains": "request refused" }
+      }
+    },
+    {
+      "name": "a 401 gives a fixed text, never the server's text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 401, "body": { "error": "missing or invalid api key sdk-contract-key" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": 401, "messageContains": "the API key was rejected" }
+      }
+    },
+    {
+      "name": "a 413 gives the service's text",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 413, "body": { "error": "request body too large" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": 413, "messageContains": "request body too large" }
+      }
+    },
+    {
+      "name": "a 429 exposes Retry-After and is not retried",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 429, "body": { "error": "rate limit exceeded" }, "headers": { "Retry-After": "7" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.plan", "args": {} }
+      ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events", "json": { "id": "t-001" } } ],
+        "error": { "status": 429, "messageContains": "rate limit exceeded", "retryAfter": 7 }
+      }
+    },
+    {
+      "name": "a 503 exposes Retry-After, gives a fixed text and is not retried",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 503, "body": { "error": "the event is being delivered sdk-contract-key" }, "headers": { "Retry-After": "5" } } ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.plan", "args": {} }
+      ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events", "json": { "id": "t-001" } } ],
+        "error": { "status": 503, "messageContains": "AgentPulse had a problem", "retryAfter": 5 }
+      }
+    },
+    {
+      "name": "a Retry-After that is not a whole number of seconds is ignored",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 503, "body": {}, "headers": { "Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": 503, "retryAfter": null }
+      }
+    },
+    {
+      "name": "a redirect is not followed, so the key goes only to the configured address",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 302, "body": { "error": "moved" }, "headers": { "Location": "/elsewhere" } } ],
+      "steps": [ { "call": "trace", "args": { "traceId": "run-1" } } ],
+      "expect": {
+        "requests": [ { "method": "GET", "path": "/api/traces/run-1" } ],
+        "error": { "status": 302 }
+      }
+    },
+    {
+      "name": "a 500 gives a fixed text, never the server's text, and is not retried",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 500, "body": { "error": "internal detail sdk-contract-key" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": 500, "messageContains": "AgentPulse had a problem", "retryAfter": null }
+      }
+    },
+    {
+      "name": "a proxy's HTML error page is a server fault",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 502, "rawBody": "<html><body>Bad Gateway</body></html>", "headers": { "Content-Type": "text/html" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": 502, "messageContains": "AgentPulse had a problem" }
+      }
+    },
+    {
+      "name": "by default a refusal never breaks the agent: the call returns nothing and the run goes on",
+      "server": [
+        { "status": 500, "body": { "error": "internal detail sdk-contract-key" } },
+        { "status": 401, "body": { "error": "missing or invalid api key" } }
+      ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.plan", "args": {} },
+        { "call": "run.complete", "args": {} }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-001" } },
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-002", "parentEventId": "t-001" } }
+        ],
+        "result": null
+      }
+    }
+  ]
+}

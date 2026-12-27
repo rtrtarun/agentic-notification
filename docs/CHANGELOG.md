@@ -12,6 +12,16 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - Database change: the index `events_tenant_created_id_idx`. Reads and writes of `events` wait during the migration that builds it. [The runbook](runbook.md#deploying) tells you how to build it before the upgrade.
   - Go learning suggestions now skip a source and event type that a locked or critical rule covers. The service also refuses to apply such a suggestion. The Java service does not do this yet.
   - The inbox, analytics, activity, traces, digests and integrations still read the newest 1,000 events. Phases 43c to 43e move them.
+- Milestone 44a: the SDK test contract (`feature/m44a-sdk-contract`; record: [milestones/milestone-44.md](milestones/milestone-44.md)).
+  - New `sdk/contract/`: seven language-neutral JSON files that pin what an SDK sends and how it reacts to each answer. `sdk/contract/README.md` gives the format.
+  - The Python SDK is the reference runner (`sdk/python/test_contract.py`). The TypeScript (44b) and Go (44c) SDKs add their own runners.
+  - Live run: `sdk/contract/start-service.sh` builds the Go service, starts it in memory on a free port, and runs the live file against it. The CI job `python-sdk` gains this step.
+  - The live file proves the critical path over HTTP. An `agent.incident` step is `critical` and `sent` in the same call. A step that only says `severity: "critical"` is `standard`.
+  - Python: new `notify()` for `POST /notify`, without an SMS argument. New `AgentPulseError.retry_after`. New header `User-Agent: agentpulse-python/1.1.0`.
+  - Python: a slow answer now gives `AgentPulse did not answer in time`. The SDK still does not retry.
+  - Fix (Python): the SDK does not follow redirects now. Before, a redirect of a `GET` sent `X-API-Key` to the new address.
+  - Fix (Python): with `raise_errors=True`, a failed step lost the chain, so the next step had no parent. Now the chain continues. A regression test proves it.
+  - No service, database or `docs/contract` change.
 - Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
   - New `scripts/backup_postgres.sh`. It runs `pg_dump -Fc` in the `postgres:16` image and writes a `.sha256` checksum. It deletes its own backups after 14 days (owner decision D9).
   - New `scripts/restore_drill.sh`. It restores a backup into a new container and runs the migrate command, which must change nothing. Then it starts the Go service and does smoke checks.

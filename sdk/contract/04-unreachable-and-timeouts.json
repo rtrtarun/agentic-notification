@@ -1,0 +1,68 @@
+{
+  "name": "a service that cannot be reached, answers too late or answers something that is not JSON gives an error without a status",
+  "cases": [
+    {
+      "name": "nothing listening gives an error without a status",
+      "client": { "raiseErrors": true, "timeoutMs": 500 },
+      "server": [ "closed" ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": { "error": { "status": null, "messageContains": "could not be reached", "retryAfter": null } }
+    },
+    {
+      "name": "by default nothing listening never breaks the agent, for steps and for reads",
+      "client": { "timeoutMs": 500 },
+      "server": [ "closed" ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.plan", "args": {} },
+        { "call": "run.tool", "args": { "toolName": "x", "outcome": "ok" } },
+        { "call": "notify", "args": { "agentName": "bot", "title": "hi", "message": "" } },
+        { "call": "traces", "args": {} },
+        { "call": "run.complete", "args": {} }
+      ],
+      "expect": { "result": null }
+    },
+    {
+      "name": "an answer slower than the time limit gives an error without a status, within the time limit",
+      "client": { "raiseErrors": true, "timeoutMs": 200 },
+      "server": [ { "status": 202, "body": { "status": "accepted" }, "delayMs": 2000 } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "status": null, "messageContains": "did not answer in time" },
+        "maxDurationMs": 1500
+      }
+    },
+    {
+      "name": "by default a slow answer never breaks the agent and the run goes on",
+      "client": { "timeoutMs": 200 },
+      "server": [
+        { "status": 202, "body": { "status": "accepted" }, "delayMs": 2000 },
+        { "status": 202, "body": { "status": "accepted", "eventId": "t-002" } }
+      ],
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "t" } },
+        { "call": "run.plan", "args": {} },
+        { "call": "run.complete", "args": {} }
+      ],
+      "expect": {
+        "requests": [
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-001" } },
+          { "method": "POST", "path": "/api/events", "json": { "id": "t-002", "parentEventId": "t-001" } }
+        ],
+        "result": { "status": "accepted", "eventId": "t-002" },
+        "maxDurationMs": 1500
+      }
+    },
+    {
+      "name": "a success answer that is not JSON is an error",
+      "client": { "raiseErrors": true },
+      "server": [ { "status": 200, "rawBody": "<html>not json</html>", "headers": { "Content-Type": "text/html" } } ],
+      "steps": [ { "call": "publish", "args": { "event": { "id": "x" } } } ],
+      "expect": {
+        "requests": [ { "method": "POST", "path": "/api/events" } ],
+        "error": { "messageContains": "not JSON" }
+      }
+    }
+  ]
+}
