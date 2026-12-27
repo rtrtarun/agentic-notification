@@ -8,6 +8,8 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The new `PinnedWebhookPoster` finds the address one time, checks it and connects to it. Slack and Teams use it.
   - TLS still checks the certificate against the host name. Redirects are not followed.
   - The service now also refuses IPv6 unique local addresses (`fc00::/7`), as the Go service does.
+  - A webhook post has a `User-Agent` header, as before.
+  - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks.
   - There is no new setting, route, database change or contract change.
 - Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
   - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.

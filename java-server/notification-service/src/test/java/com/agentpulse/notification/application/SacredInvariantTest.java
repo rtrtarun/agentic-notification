@@ -726,4 +726,38 @@ class SacredInvariantTest {
             slack.stop(0);
         }
     }
+
+    @Test
+    void aFailedCriticalWebhookPostIsNotSavedAndTheRetrySends() throws Exception {
+        var status = new java.util.concurrent.atomic.AtomicInteger(500);
+        var posts = new java.util.concurrent.atomic.AtomicInteger();
+        var slack = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        slack.createContext("/", x -> {
+            x.getRequestBody().readAllBytes();
+            posts.incrementAndGet();
+            x.sendResponseHeaders(status.get(), -1);
+            x.close();
+        });
+        slack.start();
+        Targets targets = new Targets(null,
+                List.of("http://127.0.0.1:" + slack.getAddress().getPort() + "/services/x"), null);
+        try (var all = com.agentpulse.notification.infrastructure.Providers.all(
+                List.of(com.agentpulse.notification.infrastructure.Providers.webhook(false)))) {
+            Pipeline pipeline = new Pipeline(Fakes.engine(), all, repository)
+                    .withDeduper(new MemoryDeduper(Duration.ofMinutes(10), Clock.systemUTC()))
+                    .withCriticalTargets(targets);
+
+            assertThrows(Pipeline.PipelineException.class,
+                    () -> pipeline.handle(Fakes.event("c1", "security_advisory")));
+            assertTrue(repository.saved.isEmpty(), "not stored, so the retry is not a duplicate");
+
+            status.set(200);
+            Event sent = pipeline.handle(Fakes.event("c1", "security_advisory"));
+            assertEquals(Status.SENT, sent.getDecisionState().getStatus());
+            assertEquals(2, posts.get());
+            assertEquals(1, repository.saved.size());
+        } finally {
+            slack.stop(0);
+        }
+    }
 }

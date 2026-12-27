@@ -55,6 +55,8 @@ public final class PinnedWebhookPoster {
     /** The most this class reads of a reply: the status line, after any interim (1xx) replies. */
     private static final int MAX_REPLY_BYTES = 16 * 1024;
     private static final int SWITCHING_PROTOCOLS = 101;
+    /** The name the JDK client sends. A receiver behind a firewall may refuse a request with no name. */
+    private static final String USER_AGENT = "Java-http-client/" + System.getProperty("java.version");
     private static final Pattern STATUS_LINE = Pattern.compile("HTTP/1\\.[01] (\\d{3})(?: .*)?");
     private static final Pattern IPV4_LITERAL = Pattern.compile("[0-9.]+");
 
@@ -262,6 +264,7 @@ public final class PinnedWebhookPoster {
         byte[] head(int length) {
             return ("POST " + path + " HTTP/1.1\r\n"
                     + "Host: " + authority + "\r\n"
+                    + "User-Agent: " + USER_AGENT + "\r\n"
                     + "Content-Type: application/json\r\n"
                     + "Content-Length: " + length + "\r\n"
                     + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII);

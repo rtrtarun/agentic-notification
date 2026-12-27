@@ -144,7 +144,12 @@ Results recorded for this phase:
 ### Differences from the Go service
 - The Java service refuses the host if one address is not public. Go refuses only that address and tries the next one.
 - The Java service tries only the first address. Go tries the next address if one fails.
-- The Java service sends no `User-Agent` header and no credentials from the URL. The JDK client did not send credentials before.
+- The Java service sends no credentials from the URL. The JDK client did not send them before.
+- The `User-Agent` value is `Java-http-client/<version>`, as the JDK client sent. Go sends `Go-http-client/1.1`.
+
+### Changes of behaviour for Java operators
+- JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks.
+- The service now refuses a host that has a record in `fc00::/7`.
 
 ### Database changes and APIs
 None. No contract file changed.
@@ -156,9 +161,11 @@ None. No contract file changed.
   - `tlsChecksTheCertificateAgainstTheHostNameNotTheAddress`: a wrong name and an unknown certificate are refused.
   - Other tests check the request, the status codes, bad replies, the time limit and bad URLs.
 - `SacredInvariantTest`: a critical event is posted inline to the checked address. A blocked address fails the delivery.
+  - `aFailedCriticalWebhookPostIsNotSavedAndTheRetrySends`: a failed post stores no event, and the retry sends.
+- `aStalledTlsHandshakeFailsWithinTheTimeout` and `aBlockedWriteFailsWithinTheTimeout` check the time limit.
 - The test keystore `src/test/resources/hooks-test.p12` is **test data**. It holds a self-signed certificate for `hooks.test`. Its password is `test-only`. Milestone 45g must allow it in `gitleaks`.
 
-Result: `mvn clean verify` passes with 505 tests and 5 skipped. Line coverage is 91.5 percent.
+Result: `mvn clean verify` passes with 508 tests and 5 skipped. Line coverage is 91.5 percent.
 
 ### Not verified
 - The PostgreSQL and Redis tests. This phase changes no store.

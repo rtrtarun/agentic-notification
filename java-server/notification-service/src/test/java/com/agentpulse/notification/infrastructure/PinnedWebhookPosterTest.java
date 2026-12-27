@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The webhook poster connects only to the address it checked. Every server here is a local fake. */
@@ -163,6 +164,7 @@ class PinnedWebhookPosterTest {
 
             assertEquals(List.of("POST /services/%C3%A9?k=v HTTP/1.1\r\n"
                     + "Host: hooks.test:8099\r\n"
+                    + "User-Agent: Java-http-client/" + System.getProperty("java.version") + "\r\n"
                     + "Content-Type: application/json\r\n"
                     + "Content-Length: " + BODY.getBytes(StandardCharsets.UTF_8).length + "\r\n"
                     + "Connection: close\r\n\r\n" + BODY), fake.requests);
@@ -232,6 +234,29 @@ class PinnedWebhookPosterTest {
                 assertTrue(Duration.ofNanos(System.nanoTime() - start).compareTo(Duration.ofSeconds(3)) < 0);
                 thread.interrupt();
             }
+        }
+    }
+
+    @Test
+    void aStalledTlsHandshakeFailsWithinTheTimeout() throws Exception {
+        assertFailsOnDeadline("https://hooks.test/SECRETPATH", BODY);
+    }
+
+    @Test
+    void aBlockedWriteFailsWithinTheTimeout() throws Exception {
+        // Far more than the socket buffers hold, so the write waits for a reader that never comes.
+        assertFailsOnDeadline("http://hooks.test/SECRETPATH", "x".repeat(32 * 1024 * 1024));
+    }
+
+    /** The server accepts the connection, then neither reads nor writes. */
+    private void assertFailsOnDeadline(String url, String body) throws IOException {
+        // The backlog completes the connection, and nothing ever accepts it.
+        try (ServerSocket server = new ServerSocket(0, 1, ip("127.0.0.1"))) {
+            PinnedWebhookPoster poster = new PinnedWebhookPoster(false, Duration.ofMillis(500),
+                    always("127.0.0.1"), to(server.getLocalPort()), defaultTls());
+            PortException e = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                    () -> assertThrows(PortException.class, () -> poster.post(url, body)));
+            assertEquals("post webhook: SocketTimeoutException", e.getMessage());
         }
     }
 
