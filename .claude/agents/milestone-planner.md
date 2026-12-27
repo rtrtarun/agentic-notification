@@ -16,7 +16,7 @@ You plan one milestone or phase of the Attention Orchestration Platform. You do 
 
 ## Rules for the plan
 
-- Simplest design that keeps future extensibility. No new infrastructure unless the plan explains why the existing PostgreSQL, Redis or NATS can't do it.
+- Simplest design that keeps future extensibility. No new infrastructure unless the plan explains why the existing PostgreSQL or Redis can't do it. NATS is in the intended stack but not used yet; adding it is the owner's decision.
 - Clean Architecture: handlers decode, call one service method and encode; SQL only in repositories; constructor injection only.
 - AI only in Layer 2. Say explicitly how `critical` events bypass anything new.
 - Migrations are additive and idempotent, owned by the Go service. Say what the Java service must do (usually: nothing, or wait for a column).
