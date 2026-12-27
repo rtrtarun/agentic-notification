@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
+  - New `scripts/backup_postgres.sh`. It runs `pg_dump -Fc` in the `postgres:16` image and writes a `.sha256` checksum. It deletes its own backups after 14 days (owner decision D9).
+  - New `scripts/restore_drill.sh`. It restores a backup into a new container and runs the migrate command, which must change nothing. Then it starts the Go service and does smoke checks.
+  - The smoke checks are `/health`, the event count, the latest event time, a contract subset and sign-in with a test account. A critical event must be `sent` inline.
+  - The drill sends nothing to people. The service has no provider, Redis, model or dispatcher.
+  - First drill (2026-12-27, small database): all checks passed. The RTO was 69 s. The target is less than 1 hour.
+  - `docs/runbook.md` "Backup and recovery" now has the D9 targets, a backup procedure, the drill and the restore of a live install. It replaces the old proposed targets (RPO 5 minutes, RTO 30 minutes).
+  - `docs/deployment.md` has a new "Backups" checklist. Git ignores `backups/` and `*.dump`.
+  - Redis is not backed up, by design. Its loss lets dedup and the budget fail open for one window. Critical events are not affected.
 - Docs fix: `agents.md` section 4 and `docs/manual/features.md` said that the Java service refuses rules with `payloadMatch` or per-rule `channels`. This is false since milestone 37a. Both services accept them, and contract file `11` runs on both. The text is now correct. No code change.
 - Milestone 47h: the Rules screen now edits payload conditions and channels (console, `feature/m47h-rule-predicates-ui`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
   - An admin can add, change and remove a maximum of five payload conditions for each rule.
