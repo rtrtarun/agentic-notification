@@ -3,6 +3,17 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49h: security review and scanning (`chore/m49h-security-scan`; record: [milestones/milestone-49.md](milestones/milestone-49.md); review: [security/review.md](security/review.md)).
+  - New CI job `security`: gitleaks v8.30.1 on the whole history, and Trivy 0.77.0 (image pinned by digest) on the Go and npm dependencies and on the Go and Java images. It fails on high and critical issues with a fix, unless they are in `.gitleaksignore` or `.trivyignore.yaml`. Each entry has a reason, and each Trivy entry has an expiry date.
+  - The web job runs `npm audit`: a gate on critical issues in runtime dependencies, and a full report only (finding S7).
+  - New workflow `zap-baseline.yml`: an OWASP ZAP 2.17.1 baseline scan of the Compose stack, each night and on demand, report only.
+  - New pages: a threat model by entry point (STRIDE), a selected ASVS level 2 checklist, and the review with 12 findings S1 to S12 (1 high, 7 medium, 3 low, 1 info). The findings are also in `implementation-sync.md`. `THREAT_MODEL.md` has the new threat TM-28.
+  - New setting `MIGRATE_ON_START` (Go, default `true`, owner decision D5). With `false`, the service does not migrate at start, so it can run with a role without DDL rights.
+  - New file `deploy/postgres/runtime-role.sql` for the operator. It makes the role `attention_runtime` with row rights only. Agents and CI never run it on a real database.
+  - The Go image now also contains the migrator: `docker run <image> ./migrate`.
+  - New test `TestRuntimeRoleWithoutDDLRunsTheServiceOnlyWithMigrateOnStartOff`. It runs the SQL file, proves that a start with migrations fails with the runtime role, and that the service starts with `MIGRATE_ON_START=false` and sends a critical event inline.
+  - `TestDocumentsNameRealTests` now also checks the tests named in `docs/security/`.
+  - No other product code changes: each finding gets its own fix PR.
 - Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
   - New `scripts/backup_postgres.sh`. It runs `pg_dump -Fc` in the `postgres:16` image and writes a `.sha256` checksum. It deletes its own backups after 14 days (owner decision D9).
   - New `scripts/restore_drill.sh`. It restores a backup into a new container and runs the migrate command, which must change nothing. Then it starts the Go service and does smoke checks.

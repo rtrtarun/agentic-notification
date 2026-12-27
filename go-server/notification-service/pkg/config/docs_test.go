@@ -25,7 +25,7 @@ var (
 	citedTest = regexp.MustCompile("`(Test[A-Za-z0-9_]+)`")
 )
 
-// TestDocumentsNameRealTests fails when the edge-case catalogue, the threat model, an ADR
+// TestDocumentsNameRealTests fails when the edge-case catalogue, the threat model, an ADR, a security page
 // or the manual names a test that does not exist, or when an edge case names no test.
 func TestDocumentsNameRealTests(t *testing.T) {
 	have := map[string]bool{}
@@ -46,7 +46,7 @@ func TestDocumentsNameRealTests(t *testing.T) {
 		t.Fatalf("scan tests: %v", err)
 	}
 	pages := []string{"EDGE_CASES.md", "THREAT_MODEL.md"}
-	for _, dir := range []string{"adr", "manual"} {
+	for _, dir := range []string{"adr", "manual", "security"} {
 		matches, err := filepath.Glob(filepath.Join(docsRoot, dir, "*.md"))
 		if err != nil || len(matches) == 0 {
 			t.Fatalf("no pages in docs/%s: %v", dir, err)

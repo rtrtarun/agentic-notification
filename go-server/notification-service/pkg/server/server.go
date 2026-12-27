@@ -396,6 +396,11 @@ func (s *Server) initEventRepository(ctx context.Context) (event.Repository, err
 	}
 	s.closers = append(s.closers, sqlDB.Close)
 	s.sqlDB = sqlDB
+	if s.cfg.MigrateOnStartDisabled {
+		// The schema is the job of cmd/migrate, run before the rollout with a role that has DDL rights.
+		s.logger.Info("connected to PostgreSQL; migrations skipped (MIGRATE_ON_START=false)")
+		return event.NewPostgresRepository(sqlDB), nil
+	}
 	if err := migrate(ctx, sqlDB); err != nil {
 		return nil, err
 	}

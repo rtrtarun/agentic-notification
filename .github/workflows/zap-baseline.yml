@@ -1,0 +1,45 @@
+name: ZAP baseline
+
+# Milestone 49h (owner decision D4): an OWASP ZAP baseline scan of the Compose stack, every night and on
+# demand. It is a passive scan: ZAP reads the answers of the Go and Java services and attacks nothing.
+# Report only: the job uploads the reports and does not fail on a warning. The findings are triaged
+# into docs/security/review.md. It does not run on pull requests, to save CI minutes.
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zap-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Pinned like the other tools. ZAP 2.17.1 stable.
+      ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the Compose stack (local secrets only)
+        run: docker compose up -d --build --wait postgres redis go-notification-service java-notification-service
+      - name: Baseline scan of the Go service (port 8080) and the Java service (port 8081)
+        run: |
+          mkdir -p zap && chmod 777 zap
+          for target in go=http://localhost:8080/docs java=http://localhost:8081/health; do
+            name=${target%%=*}; url=${target#*=}
+            # -I: warnings do not fail the job (report only). The Go scan starts at the API reference (/docs,
+            # on in Compose); "/" answers 404, so the spider finds nothing from there.
+            docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" "$ZAP_IMAGE" \
+              zap-baseline.py -t "$url" -I -j -r "zap-$name.html" -J "zap-$name.json" || echo "::warning::ZAP baseline for $name ended with an error"
+          done
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-baseline
+          path: zap/
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v

@@ -2,7 +2,9 @@
 
 This page lists the threats to the platform, the mitigation of each threat, the evidence and the risk that stays. It uses ASD-STE100 Simplified Technical English.
 
-**Last reviewed:** 2026-12-15, at release 0.40.0 (milestone 40 complete).
+**Last reviewed:** 2026-12-27, in milestone 49h (release 0.40.0 code).
+
+**Milestone 49h.** The [security review](security/review.md) adds a [threat model by entry point (STRIDE)](security/threat-model.md), a [selected ASVS level 2 checklist](security/asvs-l2.md), scanners in CI and the findings S1 to S12.
 
 **Scope.** The Go service, the Java service, the web console and the MCP server. The deployment platform (Kubernetes, the network, the database host) is outside the scope. The [deployment guide](deployment.md) gives the controls for it.
 
@@ -81,9 +83,10 @@ flowchart LR
 | TM-22 | The API reference shows the API to attackers. | Mitigated | Off by default (`API_DOCS_ENABLED`). It contains no data. | `TestAPIDocsAreOffByDefault` | When it is on, anyone who can reach the port can read it. |
 | TM-23 | Personal data stays for too long. | Mitigated | Retention deletes events after `EVENT_RETENTION` (90 days). Contacts are deleted by `DELETE`. | `TestPostgresDeleteOlderThanEnforcesRetention` | Backups keep data longer. Fields are not encrypted in the database; use encryption on the disk and TLS. |
 | TM-24 | Event text goes to an outside model provider. | Accepted | Off by default (`heuristic`). Tenant events never go to a model. | `TestCriticalEventsNeverReachTheModel` | With `claude`, workspace text goes to Anthropic. Use `ollama` to keep data local. |
-| TM-25 | A dependency has a vulnerability. | Mitigated | Four direct Go dependencies; a pinned toolchain; `govulncheck` and a pinned linter in CI; Swagger UI copied at a known version. | CI jobs `go-service` and `web` | A new vulnerability between releases. |
+| TM-25 | A dependency has a vulnerability. | Mitigated | Four direct Go dependencies; a pinned toolchain; `govulncheck` and a pinned linter in CI; Swagger UI copied at a known version. From 49h: Trivy on the Go and npm dependencies and on both images, `npm audit`, and gitleaks, with allow-lists that have reasons and expiry dates. | CI jobs `go-service`, `web` and `security` | A new vulnerability between releases. Copied files (Swagger UI) are not seen by Trivy (S11). The open dependency findings are S5 to S9 and S11 in the [security review](security/review.md). |
 | TM-26 | Two services on one database send a job through the wrong channels. | Accepted | Documentation: run one dispatcher, or configure both services alike. | `agents.md` section 4 | An operator error. |
 | TM-27 | Tenant data at rest in a shared database, for a hosted product. | Not applicable now | Per-tenant keys, billing and a tenant console are in milestone 50. | [roadmap](roadmap.md) | |
+| TM-28 | A compromised service changes or drops tables. | Mitigated | `MIGRATE_ON_START=false` and a runtime role without DDL rights (`deploy/postgres/runtime-role.sql`); the migrator runs as a one-off job (owner decision D5, milestone 49h). | `TestRuntimeRoleWithoutDDLRunsTheServiceOnlyWithMigrateOnStartOff` | The default is still `true`. Production uses the runtime role only after the owner applies it (S3). |
 
 ## How to update this page
 
