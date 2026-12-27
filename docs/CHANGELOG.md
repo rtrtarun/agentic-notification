@@ -3,7 +3,6 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
-<<<<<<< HEAD
 - Milestone 43b: the Go service reads events by id and by keyset page (finding F10, part 1; record: [milestones/milestone-43.md](milestones/milestone-43.md)).
   - Events older than the newest 1,000 are now reachable in `GET /events` and `GET /api/events`, with `traceId` too.
   - The same applies to the MCP tools `get_recent_events` and `explain_decision`, and to `GET /api/explain/{id}`.
@@ -13,7 +12,6 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - Database change: the index `events_tenant_created_id_idx`. Reads and writes of `events` wait during the migration that builds it. [The runbook](runbook.md#deploying) tells you how to build it before the upgrade.
   - Go learning suggestions now skip a source and event type that a locked or critical rule covers. The service also refuses to apply such a suggestion. The Java service does not do this yet.
   - The inbox, analytics, activity, traces, digests and integrations still read the newest 1,000 events. Phases 43c to 43e move them.
-=======
 - Claude Code setup: an audit of the agent instructions (`chore/claude-setup-audit`).
   - `agents.md` section 7 gives the merged phases. Section 9 no longer calls milestone 40 the current milestone.
   - `docs/milestones/README.md` gives the merged phases and the phases in progress.
@@ -23,7 +21,6 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The `api-requests` skill describes `POST /v1/notify`. The `verify` skill has the `kubeconform` check of the CI job `k8s`.
   - The `tarun-code-review` skill applies to Go, Java and TypeScript, and accepts 202 and 204. The `tarun-design-eng` review format is stated once.
   - The `golang-pro` skill optimizes only where a measurement shows a need. The `mobile-native` skill no longer names two skills that do not exist.
->>>>>>> origin/master
 - Milestone 44a: the SDK test contract (`feature/m44a-sdk-contract`; record: [milestones/milestone-44.md](milestones/milestone-44.md)).
   - New `sdk/contract/`: seven language-neutral JSON files that pin what an SDK sends and how it reacts to each answer. `sdk/contract/README.md` gives the format.
   - The Python SDK is the reference runner (`sdk/python/test_contract.py`). The TypeScript (44b) and Go (44c) SDKs add their own runners.
