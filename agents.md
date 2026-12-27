@@ -194,6 +194,7 @@ These hold until the owner withdraws them.
 - **Stop after every phase** and wait for review.
 - **Small reviewable phases:** split a milestone into phases (like 40a-1 to 40a-5) rather than ship a large one.
 - **Java stays at parity with Go**; each parity milestone needs its own approved plan and grows the contract suite.
+- **All documentation is written in ASD-STE100 Simplified Technical English** (owner, 2026-12-27). This covers every new or changed text in `docs/`, `CHANGELOG.md` entries, milestone records, package READMEs, ADRs and PR descriptions. The rules are in [docs/manual/README.md](docs/manual/README.md#writing-rules). Existing text is converted when it is next changed.
 
 ---
 
