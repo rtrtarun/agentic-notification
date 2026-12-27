@@ -6,6 +6,8 @@ import com.agentpulse.notification.application.Notify;
 import com.agentpulse.notification.application.PolicyEngine;
 import com.agentpulse.notification.application.QueueOutbox;
 import com.agentpulse.notification.application.RulesService;
+import com.agentpulse.notification.Main;
+import com.agentpulse.notification.application.Channels;
 import com.agentpulse.notification.application.Targets;
 import com.agentpulse.notification.application.Digests;
 import com.agentpulse.notification.application.Feedback;
@@ -107,10 +109,14 @@ class ContractTest {
             Assumptions.abort(GO_ONLY_REASON);
         }
         String external = System.getenv("CONTRACT_BASE_URL");
+        JsonNode env = contract.path("env");
+        // A file's own settings can only be applied to the in-process service.
+        Assumptions.assumeFalse(external != null && !external.isEmpty() && env.size() > 0,
+                "needs its own settings, which a running service cannot be given");
         HttpServer server = null;
         String base;
         if (external == null || external.isEmpty()) {
-            server = startService();
+            server = startService(env);
             base = "http://localhost:" + server.getAddress().getPort();
         } else {
             base = external;
@@ -121,10 +127,15 @@ class ContractTest {
             if (server != null) {
                 server.stop(0);
             }
+            opened.forEach(Main.Channels::close);
+            opened.clear();
         }
     }
 
-    private HttpServer startService() throws Exception {
+    /** The delivery sides built for the current file, closed after it. */
+    private final List<Main.Channels> opened = new ArrayList<>();
+
+    private HttpServer startService(JsonNode env) throws Exception {
         // Each stored event gets a later time, so "newest first" does not depend on the machine's clock resolution.
         Clock ticking = new Clock() {
             private Instant now = Instant.parse("2026-01-01T00:00:00Z");
@@ -138,21 +149,35 @@ class ContractTest {
             @Override public void send(Notification n) { }
             @Override public String name() { return "test"; }
         };
+        // The shared settings, then the file's own on top, as in the Go runner.
+        Map<String, String> settings = new HashMap<>(Map.of("API_KEY", KEY, "GITHUB_WEBHOOK_SECRET", SECRET));
+        env.fields().forEachRemaining(e -> settings.put(e.getKey(), e.getValue().asText()));
+        Config config = Config.load(settings);
+        // With no settings of its own a file has no channel: critical deliveries go to a logging provider and
+        // nothing is queued. With them, the delivery side is built exactly as the service builds it.
+        Main.Channels channels = env.size() > 0 ? Main.channels(config) : null;
+        if (channels != null) {
+            opened.add(channels);
+        }
+        NotificationProvider provider = channels == null ? logOnly : channels.provider();
+        Targets targets = channels == null ? Targets.none() : channels.targets();
+        Map<String, List<String>> routes = channels == null ? Map.of()
+                : Map.of("standard", config.standardChannels(), "background", config.backgroundChannels());
         PolicyEngine engine = new PolicyEngine(List.of());
         RulesService rules = new RulesService(new MemoryStores.Rules(), engine, RulesLoader.loadFile(RULES));
         MemoryStores.Deliveries deliveries = new MemoryStores.Deliveries();
         // No channel is configured, so nothing is routed to the queue; critical deliveries are still logged there.
-        QueueOutbox outbox = new QueueOutbox(deliveries, Targets.none(), Map.of(), Clock.systemUTC());
+        QueueOutbox outbox = new QueueOutbox(deliveries, targets, routes, Clock.systemUTC());
         Overrides.Service overrides = new Overrides.Service(new FeedbackStores.MemoryOverrides(), Clock.systemUTC());
         Feedback.Store feedbackStore = new FeedbackStores.MemoryFeedback();
         Feedback.Service feedback = new Feedback.Service(feedbackStore,
                 id -> repository.listRecent(1000).stream().filter(e -> e.getId().equals(id)).findFirst(), overrides, Clock.systemUTC());
-        Pipeline pipeline = new Pipeline(engine, logOnly, repository)
+        Pipeline pipeline = new Pipeline(engine, provider, repository)
+                .withCriticalTargets(targets)
                 .withOverrides(overrides)
                 .withDeduper(new MemoryDeduper(Duration.ofMinutes(10), Clock.systemUTC()))
                 .withOutbox(outbox);
-        Config config = Config.load(Map.of("API_KEY", KEY, "GITHUB_WEBHOOK_SECRET", SECRET));
-        Notify.Service notify = new Notify.Service(config.notifyLimits(), logOnly);
+        Notify.Service notify = new Notify.Service(config.notifyLimits(), provider);
         // The same accounts the Go contract server has: one admin, and sign-up open with admin approval.
         Accounts.Service accounts = new Accounts.Service(new MemoryAccountStore(), Duration.ofHours(1), Clock.systemUTC()).withSignup(true);
         accounts.bootstrap("admin@contract.test", "a long contract admin password");
@@ -168,11 +193,13 @@ class ContractTest {
         Tuning.Tuner tuner = new Tuning.Tuner(new TuningStores.MemoryAdjustments(), new TuningStores.MemoryRuns(), feedbackStore::list,
                 () -> repository.listRecent(1000), rules::list, snapshot, new Tuning.Config(5, 1, 20, null, null), Clock.systemUTC());
         tuner.refreshSnapshot();
+        Channels.Settings channelSettings = Main.channelSettings(config);
         return new HttpApi(config, pipeline, repository, notify, rules, deliveries, Clock.systemUTC(), accounts, overrides, feedback)
                 .withLearning(new Learning.Service(new LearningStores.Memory(), feedbackStore::list,
                         () -> repository.listRecent(1000), Learning.ruleEditor(rules), overrides::upsert,
                         new Learning.Config(5, 0, null), Clock.systemUTC()), accounts)
                 .withTuning(tuner, accounts, Duration.ZERO)
+                .withChannels(channelSettings, new Channels.Tester(provider, channelSettings, Channels.TEST_GAP, Clock.systemUTC()))
                 .withAttention(digests, digestStore, id -> repository.listRecent(1000).stream().filter(e -> e.getId().equals(id)).findFirst(),
                         Duration.ZERO, accounts)
                 .start(0);
@@ -262,6 +289,11 @@ class ContractTest {
         }
         if (expect.path("bodyEmpty").asBoolean(false)) {
             assertTrue(response.body().isEmpty(), step + ": want no body, got " + response.body());
+        }
+        for (Iterator<Map.Entry<String, JsonNode>> it = expect.path("headers").fields(); it.hasNext(); ) {
+            Map.Entry<String, JsonNode> h = it.next();
+            assertEquals(h.getValue().asText(), response.headers().firstValue(h.getKey()).orElse(""),
+                    step + ": header " + h.getKey());
         }
         boolean needsJson = expect.has("json") || expect.has("absent") || expect.has("present") || expect.has("absentInEach")
                 || expect.has("textJson");

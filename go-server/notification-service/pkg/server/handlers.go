@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/apidocs"
+	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/notification"
 	"github.com/agentpulse/notification-service/pkg/pagination"
@@ -206,7 +207,7 @@ func (s *Server) notifyHandler(w http.ResponseWriter, r *http.Request) {
 			util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
 			return
 		}
-		s.logFor(r.Context()).Error("send notification failed", "error", err)
+		s.logFor(r.Context()).Error("send notification failed", "error", delivery.RedactError(err))
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 		return
 	}
@@ -225,8 +226,16 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 
 // metricsHandler serves the Prometheus text exposition format.
 func (s *Server) metricsHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		util.WriteJSON(w, http.StatusMethodNotAllowed, util.ErrorResponse{Error: errMethod})
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	s.metrics.WritePrometheus(w)
+	if err := s.metrics.WritePrometheus(r.Context(), w); err != nil {
+		// Only the queue gauge is missing; the scrape still answers 200.
+		s.logFor(r.Context()).Warn("metrics gauge unavailable", "error", delivery.RedactError(err))
+	}
 }
 
 func (s *Server) githubWebhookHandler(w http.ResponseWriter, r *http.Request) {
@@ -254,9 +263,13 @@ func (s *Server) githubWebhookHandler(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusOK, map[string]string{"status": "duplicate", "eventId": normalized.ID})
 		return
 	}
+	if errors.Is(err, pipeline.ErrDeliveryInProgress) {
+		writeDeliveryInProgress(w)
+		return
+	}
 	if err != nil {
 		s.logFor(r.Context()).Error("pipeline failed",
-			"event_id", normalized.ID, "event_type", eventType, "error", err)
+			"event_id", normalized.ID, "event_type", eventType, "error", delivery.RedactError(err))
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 		return
 	}
@@ -273,6 +286,12 @@ func (s *Server) githubWebhookHandler(w http.ResponseWriter, r *http.Request) {
 		"attentionClass": result.AttentionClass,
 		"decisionState":  result.DecisionState,
 	})
+}
+
+// writeDeliveryInProgress asks the sender to retry an event another request is sending.
+func writeDeliveryInProgress(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds))
+	util.WriteJSON(w, http.StatusServiceUnavailable, util.ErrorResponse{Error: pipeline.ErrDeliveryInProgress.Error()})
 }
 
 // normalizeGitHubEvent maps a webhook to the internal event. The event ID embeds

@@ -71,6 +71,7 @@ export const hi: Partial<Messages> = {
   'status.merged': 'मिलाया गया',
   'status.digest': 'डाइजेस्ट में',
   'status.delayed': 'देरी से',
+  'status.sending': 'अभी भेजा जा रहा है',
   'status.budget_exceeded': 'आपकी सीमा से अधिक',
   'status.none': 'अभी कोई निर्णय नहीं',
 

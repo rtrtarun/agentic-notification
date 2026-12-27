@@ -1,0 +1,62 @@
+{
+  "description": "Novu trigger behaviour shared by the Go and Java services; Go is the reference. Send 'input' with 'apiKey' and 'workflow' and expect one request per recipient, in order: 'request' with each of 'request.bodies' compared as parsed JSON. No recipients means no request. 'outcomes' maps a reply status to result ok, retry or permanent; redirects are never followed. 'error' is Go's full error string; 'message' is the same text without Go's permanent marker. 'multiRecipient' gives one reply status per recipient: every recipient is tried, and the send is permanent only if every failure is permanent (Go joins the errors with a newline). 'fallback' is Novu (primary) with SMTP behind it, under the same rule. No error or log may contain the key or a recipient.",
+  "apiKey": "test-novu-key-DO-NOT-LOG",
+  "workflow": "test-workflow",
+  "input": {
+    "title": "Deploy failed",
+    "message": "main is <red> & \"broken\"",
+    "agent": { "name": "researcher", "owner": "platform", "group": "github" },
+    "recipients": ["a@example.com", "b@example.com"]
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v1/events/trigger",
+    "headers": {
+      "Authorization": "ApiKey test-novu-key-DO-NOT-LOG",
+      "Content-Type": "application/json"
+    },
+    "bodies": [
+      {
+        "name": "test-workflow",
+        "to": { "subscriberId": "a@example.com", "email": "a@example.com" },
+        "payload": { "title": "Deploy failed", "message": "main is <red> & \"broken\"", "agent": "researcher", "group": "github" }
+      },
+      {
+        "name": "test-workflow",
+        "to": { "subscriberId": "b@example.com", "email": "b@example.com" },
+        "payload": { "title": "Deploy failed", "message": "main is <red> & \"broken\"", "agent": "researcher", "group": "github" }
+      }
+    ]
+  },
+  "outcomes": [
+    { "status": 200, "result": "ok", "error": "", "message": "" },
+    { "status": 201, "result": "ok", "error": "", "message": "" },
+    { "status": 202, "result": "ok", "error": "", "message": "" },
+    { "status": 302, "result": "permanent", "error": "permanent delivery failure: novu refused the trigger (status 302)", "message": "novu refused the trigger (status 302)" },
+    { "status": 307, "result": "permanent", "error": "permanent delivery failure: novu refused the trigger (status 307)", "message": "novu refused the trigger (status 307)" },
+    { "status": 400, "result": "permanent", "error": "permanent delivery failure: novu refused the trigger (status 400)", "message": "novu refused the trigger (status 400)" },
+    { "status": 401, "result": "permanent", "error": "permanent delivery failure: novu refused the trigger (status 401)", "message": "novu refused the trigger (status 401)" },
+    { "status": 403, "result": "permanent", "error": "permanent delivery failure: novu refused the trigger (status 403)", "message": "novu refused the trigger (status 403)" },
+    { "status": 404, "result": "permanent", "error": "permanent delivery failure: novu refused the trigger (status 404)", "message": "novu refused the trigger (status 404)" },
+    { "status": 422, "result": "permanent", "error": "permanent delivery failure: novu refused the trigger (status 422)", "message": "novu refused the trigger (status 422)" },
+    { "status": 429, "result": "retry", "error": "novu is not accepting triggers right now (status 429)", "message": "novu is not accepting triggers right now (status 429)" },
+    { "status": 500, "result": "retry", "error": "novu is not accepting triggers right now (status 500)", "message": "novu is not accepting triggers right now (status 500)" },
+    { "status": 503, "result": "retry", "error": "novu is not accepting triggers right now (status 503)", "message": "novu is not accepting triggers right now (status 503)" }
+  ],
+  "networkError": { "result": "retry", "error": "novu could not be reached", "message": "novu could not be reached" },
+  "multiRecipient": [
+    { "name": "one ok, one retryable", "statuses": [201, 503], "result": "retry" },
+    { "name": "retryable then permanent", "statuses": [503, 400], "result": "retry" },
+    { "name": "permanent then retryable", "statuses": [400, 503], "result": "retry" },
+    { "name": "one ok, one permanent", "statuses": [201, 400], "result": "permanent" },
+    { "name": "all permanent", "statuses": [400, 422], "result": "permanent" }
+  ],
+  "fallback": [
+    { "name": "primary ok", "primary": "ok", "fallback": "ok", "fallbackCalled": false, "result": "ok" },
+    { "name": "primary retryable, fallback ok", "primary": "retry", "fallback": "ok", "fallbackCalled": true, "result": "ok" },
+    { "name": "primary permanent, fallback ok", "primary": "permanent", "fallback": "ok", "fallbackCalled": true, "result": "ok" },
+    { "name": "primary permanent, fallback retryable", "primary": "permanent", "fallback": "retry", "fallbackCalled": true, "result": "retry" },
+    { "name": "primary retryable, fallback permanent", "primary": "retry", "fallback": "permanent", "fallbackCalled": true, "result": "retry" },
+    { "name": "both permanent", "primary": "permanent", "fallback": "permanent", "fallbackCalled": true, "result": "permanent" }
+  ]
+}

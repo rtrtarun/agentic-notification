@@ -179,6 +179,35 @@ class PostgresStoresTest {
     }
 
     @Test
+    void countSentCountsSentJobsOfTheChannelSinceATimeAndEveryTenant() throws Exception {
+        PostgresDeliveryStore store = new PostgresDeliveryStore(source);
+        String channel = "sms-" + run;
+        Instant since = Instant.now().minusSeconds(5);
+        for (String suffix : List.of("sent", "pending", "dead")) {
+            Delivery.Job j = job(suffix, channel);
+            store.enqueue(j);
+        }
+        Instant now = Instant.now();
+        // One claim takes every due job, so both jobs come from the same claim. A second claim
+        // finds nothing, because the first one leased all three.
+        List<Delivery.Job> claimed = store.claim(now, Duration.ofMinutes(2), 1000).stream()
+                .filter(c -> c.channel().equals(channel)).toList();
+        Delivery.Job sent = claimed.stream().filter(c -> c.eventId().endsWith("sent")).findFirst().orElseThrow();
+        store.complete(sent.id(), now);
+        Delivery.Job dead = claimed.stream().filter(c -> c.eventId().endsWith("dead")).findFirst().orElseThrow();
+        store.fail(dead.id(), "gone", null, now);
+        assertEquals(1, store.countSent(channel, since), "only the sent job counts; pending and dead do not");
+        assertEquals(0, store.countSent(channel, now.plusSeconds(60)), "nothing was sent after that time");
+
+        // A job of another tenant, inserted by SQL: the daily cap counts it too (a deliberate exception to the tenant filter).
+        try (Connection c = source.getConnection(); Statement st = c.createStatement()) {
+            st.execute("INSERT INTO delivery_jobs (id, event_id, channel, title, status, next_attempt_at, tenant_id) VALUES ('"
+                    + run + "-t', 'java-test-" + run + "-tenant', '" + channel + "', 't', 'sent', NOW(), 'acme')");
+        }
+        assertEquals(2, store.countSent(channel, since), "the other tenant's sent job is counted");
+    }
+
+    @Test
     void failuresRetryThenDieAndADeadJobCanBeRequeued() {
         PostgresDeliveryStore store = new PostgresDeliveryStore(source);
         Delivery.Job j = job("b", "slack");

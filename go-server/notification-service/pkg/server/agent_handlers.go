@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/agentpulse/notification-service/pkg/agentevents"
+	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/pipeline"
 	"github.com/agentpulse/notification-service/pkg/traces"
 	"github.com/agentpulse/notification-service/pkg/util"
@@ -51,8 +52,12 @@ func (s *Server) ingestAgentEvent(w http.ResponseWriter, r *http.Request, in age
 		util.WriteJSON(w, http.StatusOK, map[string]string{"status": "duplicate", "eventId": evt.ID})
 		return
 	}
+	if errors.Is(err, pipeline.ErrDeliveryInProgress) {
+		writeDeliveryInProgress(w)
+		return
+	}
 	if err != nil {
-		s.logFor(r.Context()).Error("pipeline failed", "event_id", evt.ID, "event_type", evt.EventType, "error", err)
+		s.logFor(r.Context()).Error("pipeline failed", "event_id", evt.ID, "event_type", evt.EventType, "error", delivery.RedactError(err))
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 		return
 	}

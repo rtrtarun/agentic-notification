@@ -21,10 +21,50 @@ func NewPostgresRepository(queryer SQLExecutor) *PostgresRepository {
 	return &PostgresRepository{queryer: queryer}
 }
 
+// Save stores the event once; a repeated id changes nothing, except that a reservation whose
+// lease passed (a crashed critical send) is replaced.
 func (r *PostgresRepository) Save(ctx context.Context, evt Event) error {
+	args, err := eventArgs(evt)
+	if err != nil {
+		return err
+	}
+	_, err = r.queryer.ExecContext(ctx, `INSERT INTO events (`+insertColumns+`)
+		VALUES (`+insertValues+`)`+takeOverStale, args...)
+	return err
+}
+
+// insertColumns and insertValues write one event; their arguments are eventArgs, in this order.
+const (
+	insertColumns = `id, source, event_type, repository,
+		attention_class, decision_status, decision_reason,
+		decision_model_version, decision_confidence, decision_matched_rule,
+		payload, dedup_key, thread_id, merged_into, attention_state,
+		trace_id, parent_event_id, agent_name,
+		tenant_id, recipient_id, idempotency_key, in_app, title, body, created_at`
+	insertValues = `$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, COALESCE($25, NOW())`
+)
+
+// takeOverStale replaces an existing row only when it is a reservation whose lease has passed.
+// The database clock decides, so every replica agrees.
+const takeOverStale = `
+	ON CONFLICT (id) DO UPDATE SET
+		source = EXCLUDED.source, event_type = EXCLUDED.event_type, repository = EXCLUDED.repository,
+		attention_class = EXCLUDED.attention_class, decision_status = EXCLUDED.decision_status,
+		decision_reason = EXCLUDED.decision_reason, decision_model_version = EXCLUDED.decision_model_version,
+		decision_confidence = EXCLUDED.decision_confidence, decision_matched_rule = EXCLUDED.decision_matched_rule,
+		payload = EXCLUDED.payload, dedup_key = EXCLUDED.dedup_key, thread_id = EXCLUDED.thread_id,
+		merged_into = EXCLUDED.merged_into, attention_state = EXCLUDED.attention_state,
+		trace_id = EXCLUDED.trace_id, parent_event_id = EXCLUDED.parent_event_id, agent_name = EXCLUDED.agent_name,
+		tenant_id = EXCLUDED.tenant_id, recipient_id = EXCLUDED.recipient_id,
+		idempotency_key = EXCLUDED.idempotency_key, in_app = EXCLUDED.in_app, title = EXCLUDED.title,
+		body = EXCLUDED.body, created_at = EXCLUDED.created_at, reserved_until = EXCLUDED.reserved_until
+	WHERE events.decision_status = 'sending' AND (events.reserved_until IS NULL OR events.reserved_until < NOW())`
+
+// eventArgs are the column values of evt, in insertColumns' order.
+func eventArgs(evt Event) ([]any, error) {
 	payload, err := json.Marshal(evt.Payload)
 	if err != nil {
-		return fmt.Errorf("marshal payload: %w", err)
+		return nil, fmt.Errorf("marshal payload: %w", err)
 	}
 
 	var decisionStatus, decisionReason, decisionModelVersion, decisionMatchedRule sql.NullString
@@ -53,17 +93,7 @@ func (r *PostgresRepository) Save(ctx context.Context, evt Event) error {
 		workState = AttentionStatePending
 	}
 
-	_, err = r.queryer.ExecContext(
-		ctx,
-		`INSERT INTO events (
-			id, source, event_type, repository,
-			attention_class, decision_status, decision_reason,
-			decision_model_version, decision_confidence, decision_matched_rule,
-			payload, dedup_key, thread_id, merged_into, attention_state,
-			trace_id, parent_event_id, agent_name,
-			tenant_id, recipient_id, idempotency_key, in_app, title, body, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, COALESCE($25, NOW()))
-		ON CONFLICT (id) DO NOTHING`,
+	return []any{
 		evt.ID,
 		evt.Source,
 		evt.EventType,
@@ -89,8 +119,7 @@ func (r *PostgresRepository) Save(ctx context.Context, evt Event) error {
 		evt.Title,
 		evt.Body,
 		createdAtArg(evt.CreatedAt),
-	)
-	return err
+	}, nil
 }
 
 // eventColumns is the column list every query that returns events uses, in scanEvent's order.

@@ -1,6 +1,7 @@
 package com.agentpulse.notification.interfaces;
 
 import com.agentpulse.notification.application.Accounts;
+import com.agentpulse.notification.application.Channels;
 import com.agentpulse.notification.application.Digests;
 import com.agentpulse.notification.application.Feedback;
 import com.agentpulse.notification.application.Heuristic;
@@ -61,6 +62,7 @@ public final class HttpApi {
     private volatile LearningApi learning;
     private volatile TuningApi tuning;
     private volatile Telemetry.Tracer tracer;
+    private volatile ChannelsApi channels;
 
     public HttpApi(Config config, Pipeline pipeline, EventRepository events, Notify.Service notifyService,
                    RulesService rulesService, DeliveryStore deliveryStore, Clock clock) {
@@ -124,6 +126,12 @@ public final class HttpApi {
         return this;
     }
 
+    /** Turns on the channels API. With a null {@code tester} the list works and a test answers 503. */
+    public HttpApi withChannels(Channels.Settings settings, Channels.Tester tester) {
+        this.channels = new ChannelsApi(api, settings, tester);
+        return this;
+    }
+
     /**
      * Uses this tracer for request spans (normally one with an exporter; see {@code OtlpExporter}). Without it, request
      * spans are only logged.
@@ -148,6 +156,8 @@ public final class HttpApi {
             rules.rules(x);
         } else if (under(path, DeliveriesApi.PREFIX)) {
             deliveries.handle(x);
+        } else if (channels != null && under(path, ChannelsApi.PREFIX)) {
+            channels.handle(x);
         } else if (under(path, AgentApi.TRACES_PREFIX)) {
             agent.traces(x);
         } else if (under(path, FeedbackApi.OVERRIDES_PREFIX)) {

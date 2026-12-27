@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentpulse/notification-service/pkg/agentevents"
 	"github.com/agentpulse/notification-service/pkg/attention"
+	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/mcp"
 	"github.com/agentpulse/notification-service/pkg/notification"
 	"github.com/agentpulse/notification-service/pkg/pipeline"
@@ -32,8 +33,11 @@ func (b mcpBackend) PublishEvent(ctx context.Context, in agentevents.Input) (any
 	if errors.Is(err, pipeline.ErrDuplicateDelivery) {
 		return map[string]string{"status": "duplicate", "eventId": evt.ID}, nil
 	}
+	if errors.Is(err, pipeline.ErrDeliveryInProgress) {
+		return nil, pipeline.ErrDeliveryInProgress
+	}
 	if err != nil {
-		b.s.logger.Error("pipeline failed", "event_id", evt.ID, "error", err)
+		b.s.logger.Error("pipeline failed", "event_id", evt.ID, "error", delivery.RedactError(err))
 		return nil, errors.New("the event could not be processed")
 	}
 	return map[string]any{
@@ -79,7 +83,7 @@ func (b mcpBackend) Notify(ctx context.Context, n mcp.Notification) (any, error)
 		return nil, fmt.Errorf("%w: %s", mcp.ErrInvalid, err.Error())
 	}
 	if err != nil {
-		b.s.logger.Error("send notification failed", "error", err)
+		b.s.logger.Error("send notification failed", "error", delivery.RedactError(err))
 		return nil, errors.New("the notification could not be sent")
 	}
 	return map[string]string{"status": "accepted"}, nil

@@ -53,6 +53,8 @@ public record Config(
         List<String> allowedEmailDomains,
         List<String> standardChannels,
         List<String> backgroundChannels,
+        Sms sms,
+        Novu novu,
         String authBootstrapEmail,
         String authBootstrapPassword,
         Duration authSessionTtl,
@@ -67,6 +69,50 @@ public record Config(
     public static final Duration DEFAULT_RETENTION = Duration.ofDays(90);
     static final String DEFAULT_WEBHOOK_HOSTS = "hooks.slack.com,outlook.office.com,outlook.office365.com,*.webhook.office.com";
     private static final Pattern DURATION_PART = Pattern.compile("(\\d+)(s|m|h)");
+
+    /** The text message settings, with Go's names and defaults. */
+    public record Sms(String gateway, List<String> recipients, String httpUrl, Map<String, String> httpHeaders,
+                      String httpBody, int dailyLimit, Aws aws) {
+        public static final int DEFAULT_DAILY_LIMIT = 50;
+
+        /** Whether texts can be sent: a gateway and at least one number. */
+        public boolean enabled() {
+            return !gateway.isEmpty() && !recipients.isEmpty();
+        }
+    }
+
+    /** The AWS settings for the SNS gateway, with Go's names; taken as they are, never trimmed. */
+    public record Aws(String region, String accessKeyId, String secretAccessKey, String sessionToken) {
+        /** Refusal text shared with the Go service. */
+        static final String SNS_NEEDS = "sns needs AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY";
+
+        /** Whether SNS has what it needs; the session token is only for temporary credentials. */
+        public boolean complete() {
+            return !region.isEmpty() && !accessKeyId.isEmpty() && !secretAccessKey.isEmpty();
+        }
+
+        /** Never prints the keys or the token. */
+        @Override
+        public String toString() {
+            return "Aws[region=" + region + "]";
+        }
+    }
+
+    /** The Novu settings, with Go's names and defaults. With a key, email goes through Novu. */
+    public record Novu(String apiKey, String apiUrl, String workflowId) {
+        public static final String DEFAULT_API_URL = "https://api.novu.co";
+        public static final String DEFAULT_WORKFLOW_ID = "attention-orchestration";
+
+        public boolean enabled() {
+            return !apiKey.isEmpty();
+        }
+
+        /** Never prints the key. */
+        @Override
+        public String toString() {
+            return "Novu[enabled=" + enabled() + "]";
+        }
+    }
 
     /** Thrown for a setting that is present but not usable. */
     public static final class InvalidConfigException extends RuntimeException {
@@ -120,6 +166,8 @@ public record Config(
                 list(env, "NOTIFY_ALLOWED_EMAIL_DOMAINS", ""),
                 standard,
                 background,
+                sms(env),
+                novu(env),
                 text(env, "AUTH_BOOTSTRAP_EMAIL"),
                 env.getOrDefault("AUTH_BOOTSTRAP_PASSWORD", ""),
                 duration(env, "AUTH_SESSION_TTL", Duration.ofHours(12), false),
@@ -135,15 +183,21 @@ public record Config(
     }
 
     /** Whether SMTP is configured well enough to send. */
-    public boolean emailConfigured() {
+    public boolean smtpConfigured() {
         return !smtpHost.isEmpty() && !smtpSender.isEmpty();
+    }
+
+    /** Whether anything can send email: SMTP or Novu. */
+    public boolean emailConfigured() {
+        return smtpConfigured() || novu.enabled();
     }
 
     /** Where critical events (and routed standard and background events) are delivered. */
     public Targets targets() {
         return new Targets(emailConfigured() ? emailRecipients() : List.of(),
                 slackWebhookUrl.isEmpty() ? List.of() : List.of(slackWebhookUrl),
-                teamsWebhookUrl.isEmpty() ? List.of() : List.of(teamsWebhookUrl));
+                teamsWebhookUrl.isEmpty() ? List.of() : List.of(teamsWebhookUrl),
+                sms.enabled() ? sms.recipients() : List.of());
     }
 
     /** The hosts outbound webhooks may target: the allow-list plus the hosts of the operator's own webhook URLs. */
@@ -167,6 +221,83 @@ public record Config(
     /** The limits applied to what a /notify caller may ask the service to contact. */
     public Notify.Limits notifyLimits() {
         return new Notify.Limits(webhookHostAllowList(), allowedEmailDomains);
+    }
+
+    private static Novu novu(Map<String, String> env) {
+        String url = text(env, "NOVU_API_URL");
+        if (!url.isEmpty() && !httpAddress(url)) {
+            throw new InvalidConfigException("NOVU_API_URL must be an http or https address");
+        }
+        String workflow = text(env, "NOVU_WORKFLOW_ID");
+        return new Novu(text(env, "NOVU_API_KEY"), url.isEmpty() ? Novu.DEFAULT_API_URL : url,
+                workflow.isEmpty() ? Novu.DEFAULT_WORKFLOW_ID : workflow);
+    }
+
+    private static boolean httpAddress(String raw) {
+        try {
+            URI uri = URI.create(raw);
+            return uri.getHost() != null && ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static Sms sms(Map<String, String> env) {
+        String gateway = choice(env, "SMS_GATEWAY", "", "", "mock", "http", "sns");
+        Aws aws = new Aws(env.getOrDefault("AWS_REGION", ""), env.getOrDefault("AWS_ACCESS_KEY_ID", ""),
+                env.getOrDefault("AWS_SECRET_ACCESS_KEY", ""), env.getOrDefault("AWS_SESSION_TOKEN", ""));
+        if (gateway.equals("sns") && !aws.complete()) {
+            throw new InvalidConfigException(Aws.SNS_NEEDS);
+        }
+        if (gateway.equals("sns")) {
+            requirePrintable("AWS_ACCESS_KEY_ID", aws.accessKeyId());
+            requirePrintable("AWS_SECRET_ACCESS_KEY", aws.secretAccessKey());
+            requirePrintable("AWS_SESSION_TOKEN", aws.sessionToken());
+        }
+        List<String> recipients = list(env, "SMS_RECIPIENTS", "");
+        for (String number : recipients) {
+            if (!com.agentpulse.notification.application.Sms.validNumber(number)) {
+                throw new InvalidConfigException("SMS_RECIPIENTS must be E.164 numbers such as +14155550100");
+            }
+        }
+        String url = text(env, "SMS_HTTP_URL");
+        if (gateway.equals("http")) {
+            URI uri;
+            try {
+                uri = URI.create(url);
+            } catch (IllegalArgumentException e) {
+                uri = null;
+            }
+            if (uri == null || uri.getHost() == null || !(("http".equals(uri.getScheme())) || "https".equals(uri.getScheme()))) {
+                throw new InvalidConfigException("SMS_HTTP_URL must be an http or https address when SMS_GATEWAY=http");
+            }
+        }
+        return new Sms(gateway, recipients, url, headers(text(env, "SMS_HTTP_HEADERS")), text(env, "SMS_HTTP_BODY"),
+                intValue(env, "SMS_DAILY_LIMIT", Sms.DEFAULT_DAILY_LIMIT, 0, 100000), aws);
+    }
+
+    /**
+     * AWS credentials are printable ASCII. A stray newline would otherwise pass the start and then fail every send,
+     * first noticed when a critical alert is due. The error names the setting, never its value.
+     */
+    private static void requirePrintable(String name, String value) {
+        if (value.chars().anyMatch(c -> c < 0x20 || c > 0x7E)) {
+            throw new InvalidConfigException(name
+                    + " holds a character that cannot be sent, such as a newline or another control character");
+        }
+    }
+
+    /** {@code Name=value,Name2=value2}; a pair with no name or no equals sign is refused. */
+    private static Map<String, String> headers(String raw) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (String pair : split(raw)) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) {
+                throw new InvalidConfigException("SMS_HTTP_HEADERS entries must look like Name=value");
+            }
+            out.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+        }
+        return out;
     }
 
     /** The first of the given words, lower-cased; a setting must be one of them. */

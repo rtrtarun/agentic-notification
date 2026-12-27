@@ -74,6 +74,16 @@ The database connection goes through a pooler (for Neon, a host with `-pooler`),
 - **"Something went wrong" (500):** a store failure; the link is not used up. The log line `action request failed` has the error text, never the token.
 - **The proxy answers 401 or 403:** it must let `/v1/actions/` through without an API key. Do not log the request path there: it holds the token.
 
+### Metrics show dead letters, a growing queue, dropped spans or missing gauge lines (milestone 42a)
+[metrics.md](metrics.md) describes every series. It also gives the query that shows each one.
+- **`delivery_jobs_total{result="dead"}` rising:** the dispatcher gives up on jobs. The `channel` label shows which channel. The log line `delivery dead-lettered` has `channel`, `attempts` and a redacted error. A channel that is not configured on this replica makes its jobs dead at once. Check that every replica has the same channel settings.
+- **`delivery_capped_total{channel="sms"}` rising:** the daily SMS cap (`SMS_DAILY_LIMIT`, default 50) holds messages. The cap never applies to critical events. Raise the limit only when you want that spend.
+- **`delivery_queue_jobs{status="pending"}` growing:** no dispatcher drains the queue. Check that at least one replica runs with `DISPATCHER_ENABLED=true`. Check that the dispatcher log lines appear.
+- **`delivery_inline_total{result="failed"}` above zero:** a critical event could not be delivered inline. Treat it as a critical alert. See "Critical alerts are not arriving" above. The pipeline logs each failed direct delivery.
+- **`span_export_spans_total{result="dropped"}` growing:** the collector is slower than the traffic. See "No spans reach the collector" above.
+- **`delivery_queue_jobs` lines missing from `/metrics`:** the queue read failed, or took longer than 2 seconds. The rest of the answer is still 200. The log line `metrics gauge unavailable` has the error. Check the database.
+- **`/metrics` answers 401:** the key is missing or wrong, or the Prometheus credentials file is out of date. **405:** the scraper used a method other than GET.
+
 ### Webhooks return 401
 Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitHub webhook settings. Logs show `rejected webhook with invalid signature`.
 
@@ -87,6 +97,9 @@ Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitH
 Look up the `request_id` in the logs. `deliver critical event` means every channel failed (the error lists each one); GitHub will redeliver and the retry runs again. `persist event` means PostgreSQL is failing; check the database. A failed attempt does not mark the event as seen, so the retry is processed, not dropped.
 
 ### Critical alerts are not arriving
+- A disconnect of the sender does not stop a critical send. The send has its own 60-second deadline, not `REQUEST_TIMEOUT`.
+- GitHub can show a timeout for an alert that the service sent. A redelivery gets `503` during the send and `200 duplicate` after it.
+- A shutdown waits only 10 seconds. It can stop a send. The first retry after the 2-minute lease then sends the alert.
 - Startup log `no delivery channel configured`: set `SMTP_*` plus `DEFAULT_NOTIFY_EMAIL`, or `SLACK_WEBHOOK_URL` / `TEAMS_WEBHOOK_URL`.
 - Webhook error `webhook target resolves to a blocked address`: the URL points at a private or loopback address. Only public hosts are allowed.
 - Each channel is tried independently; one failing channel does not stop the others, so check every error in the logged message.
@@ -98,6 +111,18 @@ The request names a host or domain outside `NOTIFY_ALLOWED_WEBHOOK_HOSTS` / `NOT
 - Same event delivered twice with the same `X-GitHub-Delivery`: should not happen; it is acknowledged as `duplicate`. Check that the event table is reachable.
 - Without `REDIS_URL`, each replica dedups on its own. Set `REDIS_URL` when running more than one replica.
 - If a critical event was delivered but saving failed, the redelivery notifies again. This is deliberate (at-least-once): a duplicate is safer than a lost critical alert.
+
+### Critical event answers 503 `event is being delivered; retry shortly` (milestone 45a)
+- Meaning: another request is sending the same critical event right now. The event has the same webhook delivery id, agent event id or `/v1/notify` key. The answer has `Retry-After: 5`. This request did not send or store anything.
+- Expected: a sender that retries gets `200 duplicate` after the first send finishes. If the first send failed, the retry sends the event. A short run of these answers is normal when a channel is slow.
+- Stuck: an event shows `Sending now` in the console and does not change. A crashed send keeps its reservation for 2 minutes after the reservation was made (`events.reserved_until`). The first retry after that takes over the reservation and sends the alert. The service writes a warn log `took over a reservation whose send never finished`. If no retry arrives, nothing sends the alert. Resend the event from its source. For example, redeliver the GitHub webhook.
+- Do not delete a `sending` row by hand while its send can still run. Deleting it allows a second send.
+
+### Warn log `critical reservation failed; sending without the duplicate guard` (milestone 45a)
+- Meaning: the database refused the write that reserves a critical event. Causes: read-only after a failover, disk full, statement timeout, or a payload that PostgreSQL rejects. The service still sends the alert. The log line carries only `event_id`.
+- Effect: the service then tries to store the outcome. If that fails too, the request answers `500`. On `/v1/notify` it answers `503`. On MCP it returns a tool error. Every retry of the sender sends the alert again, until a write succeeds.
+  - One exception exists. The reservation may have been written, although it returned an error. If storing the outcome then fails, the `sending` row stays. Retries get `503` for 2 minutes. After that, one retry sends again. The alert is not lost. If no retry comes, the event keeps the status "Sending now".
+- Action: check that the database accepts writes. If one event repeats while other events are stored, check its payload. For example, PostgreSQL refuses a NUL character (`\u0000`) in a payload.
 
 ### Redis is down
 Start-up fails if `REDIS_URL` is set and unreachable. At runtime the service keeps working and treats events as unique (`dedup check failed; treating event as unique`), so duplicates may get through but nothing is suppressed.
@@ -164,9 +189,16 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
 ## Deploying
 
 0. Pick the release: images are tagged with the version from the `VERSION` file (for example `0.40.0`, `0.40`, `latest`, `sha-<commit>`); deploy a version tag, not `latest`. After the rollout `GET /health` must return that `version`. See [deployment.md](deployment.md#releases-and-images).
-1. Create the Secret (`k8s/secret.example.yaml` shows the keys). Never commit real values.
-2. Apply the ConfigMap and Deployment. Rolling updates are safe: migrations are idempotent and run under an advisory lock.
-3. Verify: `/health` is 200, then send a signed test webhook.
+1. Create the Secret `notification-service-secrets` out of band. The file `k8s/secret.example.yaml` shows the keys and the command. Never commit real values.
+2. For Kubernetes, set the image tags in `k8s/go/deployment.yaml` to the release. Set the tags in `k8s/java/deployment.yaml` too, if you run Java. See [k8s/README.md](../k8s/README.md).
+3. Apply the Go manifests with `kubectl apply -f k8s/go/`. Rolling updates are safe: migrations are idempotent and run under an advisory lock.
+4. When the Go pods are ready, apply the Java manifests with `kubectl apply -f k8s/java/`. Skip this step if you do not run Java.
+   - **The Java pods restart at first.** The Java service never migrates. It waits up to 60 seconds for the schema, then exits. Kubernetes restarts it. The restarts stop when the Go service has migrated.
+   - If the restarts do not stop, check these items:
+     - The Go pods are ready.
+     - The Go pods use the correct `DATABASE_URL`.
+     - Both services read the same Secret.
+5. Verify: `/health` is 200, then send a signed test webhook.
 
 ## Backup and recovery
 

@@ -2,7 +2,7 @@
 
 Event model and persistence.
 
-- `Repository` — `Save` (idempotent on `ID`), `Exists`, `List` (newest `DefaultListLimit` rows, oldest first, ordered by `created_at` then `id` in both the PostgreSQL and the in-memory repository, so the order is fixed and matches the Java service).
+- `Repository` — `Save` (idempotent on `ID`, and it replaces only a stale reservation), `Exists`, `List` (newest `DefaultListLimit` rows, oldest first, ordered by `created_at` then `id` in both the PostgreSQL and the in-memory repository, so the order is fixed and matches the Java service).
 - `Purger` — `DeleteOlderThan`, used by the retention loop (`EVENT_RETENTION`).
 - `InMemoryRepository` for tests and local runs; `PostgresRepository` for production (parameterised SQL only).
 
@@ -31,13 +31,19 @@ The functions do not change the other identifiers, so two ids cannot become one.
 
 Two keys of one object can become equal. The key that was already clean wins. If no key was clean, the first key in code point order wins. A map without U+0000 stays the same map.
 
+## Reservations (milestone 45a)
+
+`Lookup`, `Reserve`, `Complete` and `Release` (`reservation.go` in memory, `postgres_reservation.go`) back the pipeline's `Reserver` interface. A reserved row has `decision_status = 'sending'`. Its `events.reserved_until` is the end of its lease, by the database clock. The memory store's clock is set with `WithClock`.
+
+`Reserve` is one statement: `INSERT ... ON CONFLICT DO UPDATE ... WHERE`. The `WHERE` clause takes over only a stale reservation, so one concurrent caller wins. Otherwise `Reserve` returns `ErrReservationDone` or `ErrReservationHeld`. `Complete` and `Release` change only `sending` rows of the event's own tenant. `Lookup` and `Reserve` see every tenant, as `Exists` does, because an id is unique across the table. `Save` also replaces a stale reservation and leaves every other row alone. `reservationContract` holds the rules and runs on both stores.
+
 PostgreSQL integration tests: `go test -tags integration` with `TEST_DATABASE_URL` set.
 
 `WorkQueue` (milestone 29, optional): `ClaimPending` (FOR UPDATE SKIP LOCKED with leases, never a critical event), `ListDelayed`, `UpdateDecision` (refuses to change a critical event). Implemented by the in-memory and PostgreSQL repositories.
 
 ## Tenant events (milestone 40a-4b)
 
-`Event` carries `TenantID`, `RecipientID`, `IdempotencyKey`, `Title`, `Body` and `InApp` (all `json:"-"`; an empty `TenantID` means `default`). `PostgresRepository.Save` writes them to `events.tenant_id`, `recipient_id`, `idempotency_key`, `in_app`, `title`, `body` (the last two are added by this milestone, `NOT NULL DEFAULT ''`; recipient and key are NULL when empty). `ON CONFLICT (id) DO NOTHING` is unchanged.
+`Event` carries `TenantID`, `RecipientID`, `IdempotencyKey`, `Title`, `Body` and `InApp` (all `json:"-"`; an empty `TenantID` means `default`). `PostgresRepository.Save` writes them to `events.tenant_id`, `recipient_id`, `idempotency_key`, `in_app`, `title`, `body` (the last two are added by this milestone, `NOT NULL DEFAULT ''`; recipient and key are NULL when empty). A repeated id changes nothing, except a stale reservation (see above).
 
 The in-memory repository now filters like PostgreSQL: `List`, `ClaimPending` and `ListDelayed` return only default-workspace events, while `Exists` checks every tenant (ids are unique across the table). `tenantContract` (`tenant_contract_test.go`) holds the rule and runs on both stores. No endpoint writes tenant rows yet; `POST /v1/notify` arrives in 40a-4c.
 

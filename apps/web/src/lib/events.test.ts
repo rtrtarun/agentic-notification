@@ -11,6 +11,7 @@ import {
   statusLabel,
   summarizeLastHour,
 } from './events'
+import { outcomeOf } from './priority'
 
 const NOW = new Date('2026-11-04T12:00:00Z')
 
@@ -141,5 +142,12 @@ describe('pluralize', () => {
     expect(pluralize(1, 'event', 'events')).toBe('1 event')
     expect(pluralize(0, 'event', 'events')).toBe('0 events')
     expect(pluralize(2, 'event', 'events')).toBe('2 events')
+  })
+})
+
+describe('a critical event that is being sent', () => {
+  it('reads "Sending now" and is not reported as delivered', () => {
+    expect(statusLabel('sending')).toBe('Sending now')
+    expect(outcomeOf({ decisionState: { status: 'sending', reason: '' } })).toBe('recorded')
   })
 })

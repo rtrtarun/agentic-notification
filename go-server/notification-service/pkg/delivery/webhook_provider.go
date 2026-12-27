@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"syscall"
 	"time"
 
@@ -79,12 +80,18 @@ func (p *WebhookProvider) Send(ctx context.Context, req notification.Notificatio
 func (p *WebhookProvider) post(ctx context.Context, target string, payload []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
-		return fmt.Errorf("build webhook request: %w", err)
+		// The parse error quotes the URL, and the path of a webhook URL is its credential.
+		return errors.New("build webhook request: invalid URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
+		// url.Error repeats the URL. Send errors are logged, so keep only the cause.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return fmt.Errorf("post webhook: %w", err)
 	}
 	defer resp.Body.Close()

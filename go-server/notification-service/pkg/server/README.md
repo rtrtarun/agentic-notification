@@ -2,7 +2,7 @@
 
 HTTP interface: routing, middleware and handlers. No business logic here.
 
-Middleware order: request ID, CORS, logging/metrics, auth, request timeout. With `API_DOCS_ENABLED=true`, `/docs`, `/docs/*` and `/openapi.json` are served by `pkg/apidocs` with logging and timeout only (no key, no CORS); `/docs/*` shares the label `/docs`. `apidocs_test.go` holds the drift tests between `openapi.yaml` and the routes. `/health` is unauthenticated; `/notify`, `/feedback`, `/metrics` need `X-API-Key` (fails closed); `/webhooks/github` needs a valid HMAC signature. Every body is size-limited. Logs use `http_status` (not `status`) to avoid clashing with log-backend reserved fields.
+Middleware order: request ID, CORS, logging/metrics, auth, request timeout. With `API_DOCS_ENABLED=true`, `/docs`, `/docs/*` and `/openapi.json` are served by `pkg/apidocs` with logging and timeout only (no key, no CORS); `/docs/*` shares the label `/docs`. `apidocs_test.go` holds the drift tests between `openapi.yaml` and the routes. `/health` is unauthenticated; `/notify` and `/feedback` need `X-API-Key` (fails closed); `/metrics` needs the API key (`X-API-Key` or `Authorization: Bearer`) or a console session; `/webhooks/github` needs a valid HMAC signature. `/metrics` answers only GET. Any other method gets 405 with `Allow: GET`. If the queue gauge cannot be read, the gauge is left out and logged. The answer stays 200. Every body is size-limited. Logs use `http_status` (not `status`) to avoid clashing with log-backend reserved fields.
 
 ## App integration API (`/v1`)
 
@@ -18,7 +18,16 @@ For app backends only: the API key as `X-API-Key` or `Authorization: Bearer`; a 
 
 `tenantsHandler` routes `/v1/tenants/...` by the last path segment. Preferences: `PUT` replaces the whole object and answers 200 with what was stored (`quietHours` null when off, `mutedEventTypes` [] when none; nothing set deletes and answers the empty object); unknown keys are refused with 400 naming the key; 400 names the first bad field; `GET` answers 404 `{"error":"preferences not found"}` when none; `DELETE` answers 204 even when none; other methods 405; over `MAX_BODY_BYTES` 413; a store failure 500.
 
-`POST /v1/notify` (milestone 40a-4c): one notification for one person of an app tenant, decided by the attention pipeline. 202 `{id, duplicate:false, attentionClass, decisionStatus}`; 200 with `duplicate:true` and the stored values for a repeated key; 400 names the field (unknown keys, wrong types, `default` tenant, a title with a line break); 401 (missing or wrong key, or a session); 405; 413; 503 with `Retry-After: 5` and a fixed body for every other failure (the cause is logged with addresses and URLs masked, never answered). `initTenantNotify` in `server.go` enables tenant events in the pipeline and builds the service; the server tests run it against a fake SMTP server. Tenant email needs an email provider and a Go dispatcher with `DISPATCHER_ENABLED=true` (a queued email is sent by the dispatcher; a critical one is sent inline).
+`POST /v1/notify` (milestone 40a-4c): one notification for one person of an app tenant. The attention pipeline decides the outcome. The answers are:
+
+- 202 `{id, duplicate:false, attentionClass, decisionStatus}`.
+- 200 with `duplicate:true` and the stored values, for a repeated key.
+- 400 names the field. Examples are unknown keys, wrong types, the `default` tenant and a title with a line break.
+- 401 for a missing or wrong key, or for a session. Also 405 and 413.
+- 503 with `Retry-After: 5` and `event is being delivered; retry shortly`, while another request sends the same critical event. `/webhooks/github` and `POST /api/events` give the same answer. MCP `publish_event` returns it as a tool error.
+- 503 with `Retry-After: 5` and a fixed body for every other failure. The cause is logged with addresses and URLs masked. It is never answered.
+
+`initTenantNotify` in `server.go` enables tenant events in the pipeline and builds the service. The server tests run it against a fake SMTP server. Tenant email needs an email provider and a Go dispatcher with `DISPATCHER_ENABLED=true`. A queued email is sent by the dispatcher. A critical one is sent inline.
 
 `POST /v1/feedback` (`tenant_feedback_handlers.go`, `pkg/feedback`): API key only; strict body `{tenantId, userId, notificationId?, taskId?, signal, snoozeDuration?, reason?, idempotencyKey?}`. 202 `{"status":"recorded"}` (also for a repeated `idempotencyKey`); 400 names the field (unknown key, bad or `default` tenant, no `notificationId` or `taskId`, unknown `signal`, missing or unexpected `snoozeDuration`, too long `taskId` or `reason`, bad key); 401 for no key, a wrong key or a session; 404 `notification not found` for an unknown, another tenant's or another person's notification; 405 for other methods; 413 over `MAX_BODY_BYTES`; 500 on a store failure. Neither ids nor text are logged. The route label is `/v1/feedback`.
 

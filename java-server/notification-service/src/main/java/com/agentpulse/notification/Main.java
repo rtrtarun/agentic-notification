@@ -21,6 +21,7 @@ import com.agentpulse.notification.application.Ports.DeliveryStore;
 import com.agentpulse.notification.application.Ports.EventRepository;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.application.Ports.RuleStore;
+import com.agentpulse.notification.application.Ports.SmsGateway;
 import com.agentpulse.notification.application.QueueOutbox;
 import com.agentpulse.notification.application.RulesLoader;
 import com.agentpulse.notification.application.RulesService;
@@ -43,6 +44,7 @@ import com.agentpulse.notification.infrastructure.PostgresEventRepository;
 import com.agentpulse.notification.infrastructure.PostgresRuleStore;
 import com.agentpulse.notification.infrastructure.Providers;
 import com.agentpulse.notification.infrastructure.RedisDeduper;
+import com.agentpulse.notification.infrastructure.SmsGateways;
 import com.agentpulse.notification.interfaces.HttpApi;
 import com.sun.net.httpserver.HttpServer;
 import com.zaxxer.hikari.HikariDataSource;
@@ -139,18 +141,13 @@ public final class Main {
             deduper = new RedisDeduper(redis, config.dedupWindow());
         }
 
-        Targets targets = config.targets();
-        NotificationProvider webhook = Providers.webhook(true);
-        NotificationProvider email = config.emailConfigured() ? Providers.email(new Providers.Smtp(config.smtpHost(),
-                config.smtpPort(), config.smtpUsername(), config.smtpPassword(), config.smtpSender(),
-                config.smtpRequireStartTls())) : null;
-        List<NotificationProvider> all = new ArrayList<>(List.of(webhook));
-        Map<String, NotificationProvider> byChannel = new HashMap<>(Map.of(Targets.SLACK, webhook, Targets.TEAMS, webhook));
-        if (email != null) {
-            all.add(email);
-            byChannel.put(Targets.EMAIL, email);
+        Channels channels = channels(config);
+        Targets targets = channels.targets();
+        NotificationProvider provider = channels.provider();
+        Map<String, NotificationProvider> byChannel = channels.byChannel();
+        if (!config.sms().enabled() && !config.sms().recipients().isEmpty()) {
+            LOG.warn("SMS_RECIPIENTS is set but SMS_GATEWAY is not; text messages stay off");
         }
-        NotificationProvider provider = Providers.all(all);
         if (targets.channels().isEmpty()) {
             LOG.warn("no delivery channel configured; critical events will be recorded but not delivered");
         }
@@ -199,7 +196,8 @@ public final class Main {
         }
         Tuning.Background tuningBackground = new Tuning.Background(tuner, config.learningTrainEvery());
         Dispatcher dispatcher = new Dispatcher(deliveryStore, targets, byChannel, clock,
-                Dispatcher.DEFAULT_MAX_ATTEMPTS, Dispatcher.DEFAULT_BACKOFF_BASE);
+                Dispatcher.DEFAULT_MAX_ATTEMPTS, Dispatcher.DEFAULT_BACKOFF_BASE)
+                .withDailyCap(Targets.SMS, config.sms().dailyLimit());
 
         if (config.githubWebhookSecret().isEmpty() && config.allowUnsignedWebhooks()) {
             LOG.warn("GITHUB_WEBHOOK_SECRET unset; accepting unsigned webhooks (ALLOW_UNSIGNED_WEBHOOKS=true)");
@@ -209,10 +207,13 @@ public final class Main {
         }
 
         Notify.Service notify = new Notify.Service(config.notifyLimits(), provider);
+        var channelSettings = channelSettings(config);
         HttpServer server = new HttpApi(config, pipeline, repository, notify, rules, deliveryStore, clock, accounts, overrides, feedback)
                 .withLearning(learning, accounts)
                 .withTuning(tuner, accounts, config.learningTrainEvery())
                 .withTracer(tracer)
+                .withChannels(channelSettings, new com.agentpulse.notification.application.Channels.Tester(provider, channelSettings,
+                        com.agentpulse.notification.application.Channels.TEST_GAP, clock))
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()
                         .filter(e -> e.getId().equals(id)).findFirst(), config.attentionDigestEvery(), accounts)
                 .start(config.port());
@@ -232,6 +233,7 @@ public final class Main {
             digestScheduler.stop();
             tuningBackground.stop();
             server.stop(SHUTDOWN_SECONDS);
+            channels.close();
             if (spanExporter != null) {
                 spanExporter.shutdown(Duration.ofSeconds(SHUTDOWN_SECONDS));
             }
@@ -242,6 +244,67 @@ public final class Main {
                 db.close();
             }
         }));
+    }
+
+    /** The delivery side built from the settings: where to send, the provider for critical events, one per channel. */
+    public record Channels(Targets targets, Providers.FanOut provider, Map<String, NotificationProvider> byChannel)
+            implements AutoCloseable {
+        /** Releases the sending threads. */
+        @Override
+        public void close() {
+            provider.close();
+        }
+    }
+
+    /**
+     * Builds the delivery providers and targets from the settings. Kept here, with the other construction of
+     * concrete classes, so the contract test builds the same delivery side the service runs.
+     */
+    public static Channels channels(Config config) {
+        NotificationProvider webhook = Providers.webhook(true);
+        List<NotificationProvider> all = new ArrayList<>(List.of(webhook));
+        Map<String, NotificationProvider> byChannel = new HashMap<>(Map.of(Targets.SLACK, webhook, Targets.TEAMS, webhook));
+        if (config.emailConfigured()) {
+            NotificationProvider email = emailProvider(config);
+            all.add(email);
+            byChannel.put(Targets.EMAIL, email);
+        }
+        if (config.sms().enabled()) {
+            NotificationProvider sms = Providers.sms(smsGateway(config.sms()));
+            all.add(sms);
+            byChannel.put(Targets.SMS, sms);
+        }
+        return new Channels(config.targets(), Providers.all(all), byChannel);
+    }
+
+    /** What the channels API describes: the same settings the delivery side is built from. */
+    public static com.agentpulse.notification.application.Channels.Settings channelSettings(Config config) {
+        return new com.agentpulse.notification.application.Channels.Settings(config.smtpHost(), config.smtpSender(),
+                config.novu().enabled(), config.emailRecipients(), config.slackWebhookUrl(), config.teamsWebhookUrl(),
+                config.sms().gateway(), config.sms().recipients(), config.standardChannels(),
+                config.backgroundChannels());
+    }
+
+    /** The one provider that owns email: Novu with SMTP behind it, Novu alone, or SMTP. */
+    private static NotificationProvider emailProvider(Config config) {
+        NotificationProvider smtp = config.smtpConfigured()
+                ? Providers.email(new Providers.Smtp(config.smtpHost(), config.smtpPort(), config.smtpUsername(),
+                        config.smtpPassword(), config.smtpSender(), config.smtpRequireStartTls()))
+                : null;
+        if (!config.novu().enabled()) {
+            return smtp;
+        }
+        NotificationProvider novu = Providers.novu(config.novu().apiUrl(), config.novu().apiKey(),
+                config.novu().workflowId());
+        return smtp == null ? novu : Providers.fallback(novu, smtp);
+    }
+
+    private static SmsGateway smsGateway(Config.Sms sms) {
+        return switch (sms.gateway()) {
+            case "http" -> new SmsGateways.Http(sms.httpUrl(), sms.httpHeaders(), sms.httpBody());
+            case "sns" -> new SmsGateways.Sns(sms.aws(), Clock.systemUTC());
+            default -> new SmsGateways.Mock();
+        };
     }
 
     /** The rules used when RULES_PATH is unset; the same two as the Go service's built-in defaults. */

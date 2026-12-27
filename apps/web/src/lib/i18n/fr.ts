@@ -63,6 +63,7 @@ export const fr: Partial<Messages> = {
   'status.merged': 'Fusionné',
   'status.digest': 'Dans un résumé',
   'status.delayed': 'Différé',
+  'status.sending': 'Envoi en cours',
   'status.budget_exceeded': 'Au-delà de votre limite',
   'status.none': 'Pas encore de décision',
   'cat.security': 'Sécurité',

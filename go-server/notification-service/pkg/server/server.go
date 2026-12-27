@@ -88,6 +88,7 @@ type Server struct {
 	insights        *insights.Service
 	rules           *rules.Service
 	channelTester   *channels.Tester
+	routes          map[string][]string // parsed (lower-cased) route table, per attention class
 	preferences     *preferences.Service
 	contacts        *contacts.Service
 	// tenantPreferences are app integration people's preferences, applied to their non-critical events.
@@ -185,6 +186,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		s.releaseOnStartupFailure()
 		return nil, err
 	}
+	s.routes = routes
 	provider := newProviderWith(cfg, logger, smsGateway)
 	policyEngine := policy.NewEngine(seedRules)
 	deliverySvc := delivery.NewService(provider)
@@ -209,7 +211,9 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.contacts = contacts.NewService(s.initContactsStore())
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
 		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit).
-		WithRecipients(s.contacts)
+		WithRecipients(s.contacts).
+		WithRecorder(s.metrics)
+	s.metrics.SetQueueDepth(queueDepth(s.deliveryStore))
 	if err := s.initCallbacks(); err != nil {
 		s.releaseOnStartupFailure()
 		return nil, err
@@ -263,6 +267,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		}
 		exporter.Start()
 		s.tracer.WithExporter(exporter)
+		s.metrics.SetSpanStats(exporter.Stats)
 		s.closers = append(s.closers, func() error {
 			ctx, cancel := context.WithTimeout(context.Background(), spanFlushTimeout)
 			defer cancel()
@@ -277,17 +282,23 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 			AllowedEmailDomains: cfg.AllowedEmailDomains,
 		},
 	)
+	// No fallback to check-then-act: a store that cannot reserve a critical event is refused.
+	eventStore, ok := eventRepo.(pipeline.EventStore)
+	if !ok {
+		s.releaseOnStartupFailure()
+		return nil, errors.New("the event store cannot reserve critical events")
+	}
 	s.eventPipeline = pipeline.New(
 		policyEngine,
 		deliverySvc,
-		eventRepo,
+		eventStore,
 		pipeline.Config{
 			DefaultEmailRecipients: cfg.DefaultEmailRecipients(),
 			SlackWebhookURLs:       cfg.SlackWebhookURLs(),
 			TeamsWebhookURLs:       cfg.TeamsWebhookURLs(),
 			SMSRecipients:          targets.SMS,
 		},
-	).WithOutbox(outbox).WithOverrides(s.overrides).WithDeduper(deduper).WithLogger(logger).WithPreferences(s.preferences).WithPublisher(s.broker).WithTracer(s.tracer)
+	).WithOutbox(outbox).WithOverrides(s.overrides).WithDeduper(deduper).WithLogger(logger).WithPreferences(s.preferences).WithPublisher(s.broker).WithTracer(s.tracer).WithRecorder(s.metrics)
 	if cfg.AttentionClassify {
 		s.eventPipeline.WithClassifier(s.classifier)
 	}

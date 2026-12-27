@@ -106,8 +106,12 @@ func TestPostgresSaveIsIdempotent(t *testing.T) {
 	if err := NewPostgresRepository(q).Save(context.Background(), Event{ID: "e", Source: "github", EventType: "star"}); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if !strings.Contains(q.queries[0], "ON CONFLICT (id) DO NOTHING") {
-		t.Fatalf("save must be idempotent on id:\n%s", q.queries[0])
+	// A repeat changes nothing; only a reservation whose lease passed is replaced.
+	for _, want := range []string{"ON CONFLICT (id) DO UPDATE",
+		"WHERE events.decision_status = 'sending' AND (events.reserved_until IS NULL OR events.reserved_until < NOW())"} {
+		if !strings.Contains(q.queries[0], want) {
+			t.Fatalf("save must be idempotent on id:\n%s", q.queries[0])
+		}
 	}
 }
 

@@ -113,12 +113,9 @@ func (p *Pipeline) handleTenant(ctx context.Context, evt event.Event) (event.Eve
 	if p.tenants == nil {
 		return evt, ErrTenantsNotConfigured
 	}
-	exists, err := p.eventRepo.Exists(ctx, evt.ID)
+	stale, err := p.checkRedelivery(ctx, evt.ID)
 	if err != nil {
-		return evt, fmt.Errorf("check duplicate delivery: %w", err)
-	}
-	if exists {
-		return evt, ErrDuplicateDelivery
+		return evt, err
 	}
 	// The stored time is fixed here, not by the store, so the tokens of action links made before
 	// the event is saved (the inline email of a critical event) are the ones made after.
@@ -139,21 +136,22 @@ func (p *Pipeline) handleTenant(ctx context.Context, evt event.Event) (event.Eve
 	dedupSpan.End(nil)
 
 	if evt.AttentionClass == event.AttentionCritical {
-		err = p.deliverTenantCritical(ctx, &evt)
-	} else if duplicate {
-		evt.DecisionState.Status = event.DecisionMerged
+		err = p.sendReserved(ctx, &evt, stale, func(ctx context.Context) error { return p.deliverTenantCritical(ctx, &evt) })
+		if err != nil {
+			return evt, err
+		}
 	} else {
-		err = p.routeTenant(ctx, &evt, adaptive, bypass)
-	}
-	if err != nil {
-		p.forgetDedup(evt)
-		return evt, err
-	}
-
-	if err := p.eventRepo.Save(ctx, evt); err != nil {
-		// Without this a retry of the same event would be merged as a duplicate and lost.
-		p.forgetDedup(evt)
-		return evt, fmt.Errorf("persist event: %w", err)
+		if duplicate {
+			evt.DecisionState.Status = event.DecisionMerged
+		} else if err := p.routeTenant(ctx, &evt, adaptive, bypass); err != nil {
+			p.forgetDedup(evt)
+			return evt, err
+		}
+		if err := p.eventRepo.Save(ctx, evt); err != nil {
+			// Without this a retry of the same event would be merged as a duplicate and lost.
+			p.forgetDedup(evt)
+			return evt, fmt.Errorf("persist event: %w", err)
+		}
 	}
 	if evt.AttentionClass == event.AttentionCritical {
 		// Only now that the event is stored: a failed Save makes the app retry, and a retry must
@@ -227,6 +225,7 @@ func (p *Pipeline) deliverTenantCriticalEmail(ctx context.Context, evt *event.Ev
 		Message:         p.criticalBody(evt),
 		EmailRecipients: []string{addr},
 	})
+	p.recorder.InlineDelivered(err == nil)
 	if err != nil {
 		// A provider error can quote the recipient's address, and this error reaches span logs.
 		err = redactedError{msg: delivery.RedactError(err), cause: err}
@@ -412,12 +411,15 @@ func (p *Pipeline) tenantBudgetUsedUp(ctx context.Context, evt *event.Event) boo
 	}
 	res, err := p.budget.Take(ctx, budget.TenantScope(evt.TenantID, evt.RecipientID))
 	if err != nil {
+		p.recorder.BudgetChecked(budgetUnavailable)
 		p.logger.Warn("attention budget unavailable; letting the tenant event through", "event_id", evt.ID, "error", err)
 		return false
 	}
 	if res.Allowed {
+		p.recorder.BudgetChecked(budgetAllowed)
 		return false
 	}
+	p.recorder.BudgetChecked(budgetExceeded)
 	evt.DecisionState.Status = event.DecisionBudgetExceeded
 	evt.DecisionState.Reason += fmt.Sprintf("; attention budget used (%d of %d interruptions this hour), held", res.Used, res.Limit)
 	return true

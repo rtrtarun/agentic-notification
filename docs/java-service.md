@@ -1,6 +1,6 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 18 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
+The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 20 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
 
 ## What it does today
 Each item works as in Go; the milestone and contract file that prove it are in brackets.
@@ -13,8 +13,20 @@ Each item works as in Go; the milestone and contract file that prove it are in b
   - It refuses an identifier that contains U+0000.
   - It stores U+FFFD in place of an unpaired surrogate escape, as the Go service does.
 - **Layer 1, deterministic, no AI** (34, 35, 37a; files 03, 04, 08, 11): normalization; rules from the shared `rules.yaml` (strict decoding, locked critical rules first) and the shared `policy_rules` table (run-time reload); rule `payloadMatch` (up to five predicates: eq, ne, gt, gte, lt, lte, exists over a dotted path, with `branch`, `author` and `severity` aliases) and per-rule `channels` (a critical rule cannot choose channels); deduplication (memory, or Redis shared across replicas and with Go, failing open at run time); threading.
-- **Critical events** are decided by rules alone, delivered inline before they are stored, and never reach AI, merging, muting, delay, budget or the queue. Delivery fails if any channel fails, so the sender retries. Sixteen `SacredInvariantTest` cases prove it.
-- **Delivery** (35; file 09): email (SMTP), Slack and Teams webhooks. Standard and background events go through a durable PostgreSQL queue: retry with doubling backoff, dead letters, manual retry, leases that survive a crashed worker, `FOR UPDATE SKIP LOCKED`.
+- **Critical events** are decided by rules alone. They are delivered inline before they are stored. They never reach AI, merging, muting, delay, budget or the queue. If any channel fails, delivery fails, and the sender retries. The `SacredInvariantTest` cases prove it.
+- **Delivery** (35, 41a to 41c; files 09, 28, `providers/novu-trigger.json`, `providers/sns-publish.json`):
+  - Email: SMTP, or Novu when `NOVU_API_KEY` is set. SMTP is the fallback for Novu.
+  - Slack and Teams webhooks.
+  - Text messages: `SMS_GATEWAY=mock`, `http` or `sns`. The service sends texts to `SMS_RECIPIENTS` only. `SMS_DAILY_LIMIT` caps the queued texts across every tenant (default 50). Critical texts are never capped.
+  - Providers send at the same time.
+  - Standard and background events use a durable PostgreSQL queue. The queue retries with doubling backoff, keeps dead letters, supports manual retry and uses leases that survive a crashed worker. It uses `FOR UPDATE SKIP LOCKED`.
+- **Channels API** (41d; file 29):
+  - `GET /api/channels` lists `email`, `slack`, `teams` and `sms`, with each target masked.
+  - `POST /api/channels/{id}/test` sends one `[TEST]` message through that channel only. Only an admin or the API key can call it.
+  - A channel accepts one test each 10 seconds.
+  - A test does not use the pipeline or the queue. It does not count against `SMS_DAILY_LIMIT`.
+  - A failed test logs the cause. The log does not contain a webhook path or a recipient address.
+  - An email address is masked by its first character. Go masks by its first byte, so the two differ only for a first letter outside ASCII.
 - **Accounts** (36; file 10): sign-up with admin approval (`AUTH_SIGNUP=approval`, default off), sign-in (`403` with `code` `pending` or `rejected`), sign-out, `GET /api/auth/me`, `GET /api/auth/status`, and admin `GET`/`POST /api/users`, `PATCH /api/users/{id}`. `HttpOnly` session cookie plus CSRF token; the API key still works. Passwords are argon2id in Go's format, so an account made by one service signs in on the other.
 - **Feedback and overrides** (37b; file 12): `POST /feedback` (opened, dismissed, undo, always, never, reply) and `/api/overrides`. An override outranks quiet hours, judgement and the budget for non-critical events; "never" on a critical event is refused; `OVERRIDES_ADMIN_ONLY=true` makes a member's choice only a signal.
 - **Attention Intelligence, heuristic** (37c; file 13): a deterministic classifier that can only move an adaptive standard event to background and never sees a critical one (`GuardedClassifier`); explanations (`GET /api/explain/{eventId}`); digests (`GET /api/digests`, `GET /api/digests/{id}`, admin `POST /api/digests/generate`, scheduled by `ATTENTION_DIGEST_EVERY`); the attention budget (Redis with Go's key and script, so both services count one budget, or memory), which holds over-budget events for the next digest and never drops them; `GET /api/attention/status`.
@@ -25,7 +37,7 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 - **Other API:** `GET /health` (open; returns `version`), `GET /events` (cursor-compatible with Go), the rules API (`/api/rules`, `/reorder`, `/test`), `GET /api/policies`, `GET /api/deliveries`, `POST /api/deliveries/{id}/retry`.
 
 ## What it does not do yet (Go only)
-SMS and Novu, the channels API, metrics and analytics, the interactive API reference (`/docs`, `/openapi.json`), the inbox, event retention (shown by `/api/policies`, not enforced), single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
+Metrics and analytics, the interactive API reference (`/docs`, `/openapi.json`), the inbox, event retention (shown by `/api/policies`, not enforced), single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
 ## Architecture
 ```text
@@ -34,12 +46,12 @@ com.agentpulse.notification
   application/      Pipeline, PolicyEngine, Predicates, RulesLoader, RulesService, GitHubNormalizer, Dedup,
                     Notify, Delivery, QueueOutbox, Dispatcher, Targets, Accounts, Overrides, Feedback,
                     Heuristic, GuardedClassifier, Digests, Budgets, Learning, Tuning, AgentEvents, Traces,
-                    Mcp, RawJson, Telemetry, and the Ports (interfaces)
+                    Mcp, RawJson, Telemetry, Channels, and the Ports (interfaces)
   infrastructure/   Config, Database, the PostgreSQL stores (events, rules, deliveries, accounts, feedback,
                     digests, learning, tuning), RedisDeduper, JedisKeyStore, the memory stores, Providers
-                    (SMTP, Slack, Teams), OtlpExporter
+                    (SMTP, Novu, Slack, Teams), SmsGateways (mock, HTTP, SNS), OtlpExporter
   interfaces/       HttpApi (routing), ApiSupport (auth, bodies), NotifyApi, RulesApi, DeliveriesApi, AuthApi,
-                    FeedbackApi, AttentionApi, LearningApi, TuningApi, AgentApi, McpApi, Routes, Signature, Cursor, Query
+                    FeedbackApi, AttentionApi, LearningApi, TuningApi, AgentApi, McpApi, ChannelsApi, Routes, Signature, Cursor, Query
   Main              the only place concrete classes are built
 ```
 - Plain JDK `HttpServer`, Jackson, HikariCP, Jedis and BouncyCastle (argon2id); no Spring.
@@ -49,11 +61,15 @@ com.agentpulse.notification
 - Where Go's encoding rules leak into answers, Java copies them: JSON keys match without regard to case, whole-number floats are written without `.0`, ids from Go's `json.RawMessage` are echoed byte for byte, and lists break ties as Go's do.
 
 ## Configuration
-Same names as Go: `PORT`, `API_KEY`, `ALLOW_UNAUTHENTICATED_API`, `GITHUB_WEBHOOK_SECRET`, `ALLOW_UNSIGNED_WEBHOOKS`, `DATABASE_URL`, `REDIS_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `MAX_BODY_BYTES`, `DEFAULT_NOTIFY_EMAIL`, `SMTP_*`, `SMTP_REQUIRE_STARTTLS`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `NOTIFY_ALLOWED_WEBHOOK_HOSTS`, `NOTIFY_ALLOWED_EMAIL_DOMAINS`, `NOTIFY_STANDARD_CHANNELS`, `NOTIFY_BACKGROUND_CHANNELS`, `EVENT_RETENTION`, `LOG_LEVEL`; accounts: `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`; attention: `ATTENTION_CLASSIFY` (default `true`), `ATTENTION_BUDGET_PER_HOUR` (default `10`, `0` turns it off), `ATTENTION_DIGEST_EVERY` (default `0`: only on request); `OVERRIDES_ADMIN_ONLY`; learning: `LEARNING_MIN_SIGNALS` (5), `LEARNING_LOOKBACK` (30 days), `LEARNING_MIN_PEOPLE` (2), `LEARNING_MAX_ADJUSTMENT` (20, at most 50), `LEARNING_HALF_LIFE` (14 days), `LEARNING_TRAIN_EVERY` (default `0`: only when an admin starts a run); `DISPATCHER_ENABLED` (default `true`); span export: `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: off), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` (default `notification-service-java`), `OTEL_EXPORT_BATCH` (100), `OTEL_EXPORT_BUFFER` (2048); `APP_VERSION` is set by the image build.
+Same names as Go: `PORT`, `API_KEY`, `ALLOW_UNAUTHENTICATED_API`, `GITHUB_WEBHOOK_SECRET`, `ALLOW_UNSIGNED_WEBHOOKS`, `DATABASE_URL`, `REDIS_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `MAX_BODY_BYTES`, `DEFAULT_NOTIFY_EMAIL`, `SMTP_*`, `SMTP_REQUIRE_STARTTLS`, `NOVU_API_KEY`, `NOVU_API_URL` (default `https://api.novu.co`; http or https), `NOVU_WORKFLOW_ID` (default `attention-orchestration`), `SMS_GATEWAY`, `SMS_RECIPIENTS`, `SMS_HTTP_URL`, `SMS_HTTP_HEADERS`, `SMS_HTTP_BODY`, `SMS_DAILY_LIMIT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `NOTIFY_ALLOWED_WEBHOOK_HOSTS`, `NOTIFY_ALLOWED_EMAIL_DOMAINS`, `NOTIFY_STANDARD_CHANNELS`, `NOTIFY_BACKGROUND_CHANNELS`, `EVENT_RETENTION`, `LOG_LEVEL`; accounts: `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`; attention: `ATTENTION_CLASSIFY` (default `true`), `ATTENTION_BUDGET_PER_HOUR` (default `10`, `0` turns it off), `ATTENTION_DIGEST_EVERY` (default `0`: only on request); `OVERRIDES_ADMIN_ONLY`; learning: `LEARNING_MIN_SIGNALS` (5), `LEARNING_LOOKBACK` (30 days), `LEARNING_MIN_PEOPLE` (2), `LEARNING_MAX_ADJUSTMENT` (20, at most 50), `LEARNING_HALF_LIFE` (14 days), `LEARNING_TRAIN_EVERY` (default `0`: only when an admin starts a run); `DISPATCHER_ENABLED` (default `true`); span export: `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: off), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` (default `notification-service-java`), `OTEL_EXPORT_BATCH` (100), `OTEL_EXPORT_BUFFER` (2048); `APP_VERSION` is set by the image build.
+
+**Amazon SNS settings.** With `SMS_GATEWAY=sns`, set `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The service refuses to start if one of them is missing or empty. Set `AWS_SESSION_TOKEN` only for temporary credentials. The service does not trim these values. It does not support role-based credentials. No test calls the real SNS service.
+
+**Difference from Go.** The Java service refuses to start if the access key, the secret key or the session token has a character outside printable ASCII, such as a newline. This check applies only with `SMS_GATEWAY=sns`. The error names the setting, but not the value. The Go service does not make this check. With `SMS_GATEWAY=sns`, the Java service also refuses to start with a region that makes no valid host. The Go service fails each send instead.
 
 No `API_KEY` means the API refuses requests. No `GITHUB_WEBHOOK_SECRET` means the webhook refuses, unless the matching `ALLOW_*` flag is set. No `DATABASE_URL` keeps everything in memory.
 
-**Two services on one database:** run one queue dispatcher (`DISPATCHER_ENABLED=false` on the other), one digest schedule (`ATTENTION_DIGEST_EVERY=0` on the other) and one learning schedule (`LEARNING_TRAIN_EVERY=0` on the other).
+**Two services on one database:** run one queue dispatcher, one digest schedule and one learning schedule. On the other service, set `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. The Java service refuses a bare `0` for a duration. Write `0s` instead. Go accepts both forms. The optional Kubernetes manifests in [`k8s/java/`](../k8s/README.md) use these settings.
 
 ## Run and test
 ```bash
@@ -67,10 +83,10 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 `mvn verify` passes with no database: the PostgreSQL classes and the Redis adapter are outside the 80 percent gate and their tests skip. Set `TEST_DATABASE_URL` (a database migrated by the Go `cmd/migrate`) and `TEST_REDIS_URL` to run them; CI always does.
 
 ## Tests
-- Offline (milestone 39c): **395 tests, 5 skipped** (the PostgreSQL and Redis ones), 90.7 percent of lines.
+- Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (17 cases): a collector that never answers does not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go: 18 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog). A step with `"goOnly": true` is also reported as skipped. One step has it: the console preferences step in file 13.
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go: 20 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog). A step with `"goOnly": true` is also reported as skipped. One step has it: the console preferences step in file 13.
 - CI: the `java-service` job is green on PR #20 (39a) and PR #21 (39b).
 
 ## Known behaviours

@@ -63,6 +63,7 @@ export const ja: Partial<Messages> = {
   'status.merged': '統合済み',
   'status.digest': 'ダイジェスト内',
   'status.delayed': '遅延',
+  'status.sending': '送信中',
   'status.budget_exceeded': '上限超過',
   'status.none': '未決定',
   'cat.security': 'セキュリティ',

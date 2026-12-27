@@ -1,8 +1,14 @@
+# The Go service: the reference implementation. It owns the database schema and
+# migrates it under an advisory lock when it starts, so replicas can start together.
+# Apply it before k8s/java/. Bump the image tag with each release (see ../README.md).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: notification-service
+  labels:
+    app: notification-service
 spec:
+  # Two replicas share dedup through REDIS_URL. Without Redis, run one replica.
   replicas: 2
   selector:
     matchLabels:
@@ -12,24 +18,23 @@ spec:
       labels:
         app: notification-service
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: notification-service
-        image: notification-service:latest
+        image: ghcr.io/rtrtarun/agentic-notification/notification-service:0.40.0
         ports:
-        - containerPort: 8080
+        - name: http
+          containerPort: 8080
         envFrom:
         - configMapRef:
             name: notification-service-config
         env:
-        # Secrets live in a Secret, never in this manifest. See secret.example.yaml.
-        - name: SMTP_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: notification-service-secrets
-              key: SMTP_PASSWORD
+        # Secrets live in a Secret, never in this manifest. See ../secret.example.yaml.
         - name: API_KEY
           valueFrom:
             secretKeyRef:
@@ -50,17 +55,29 @@ spec:
             secretKeyRef:
               name: notification-service-secrets
               key: REDIS_URL
-        # /health is unauthenticated so probes work without the API key.
+              optional: true
+        - name: SMTP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: notification-service-secrets
+              key: SMTP_PASSWORD
+              optional: true
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        # /health is unauthenticated, so probes work without the API key.
         readinessProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: http
           initialDelaySeconds: 3
           periodSeconds: 10
         livenessProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: http
           initialDelaySeconds: 10
           periodSeconds: 20
         resources:
@@ -69,3 +86,9 @@ spec:
             memory: 64Mi
           limits:
             memory: 256Mi
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir: {}

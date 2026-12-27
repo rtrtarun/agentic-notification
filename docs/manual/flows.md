@@ -55,11 +55,13 @@ sequenceDiagram
 1. The middleware reads the raw body, to a maximum of `MAX_BODY_BYTES`.
 2. The middleware calculates HMAC SHA-256 with `GITHUB_WEBHOOK_SECRET`. It compares the result in constant time.
 3. The handler makes an event. The event id contains the GitHub delivery id.
-4. The pipeline checks the id. A redelivery answers `200` with status `duplicate`.
+4. The pipeline checks the id. A redelivery answers `200` with status `duplicate`. A critical event that is still being sent by another request answers `503` with `Retry-After: 5`, and nothing is sent.
 5. The pipeline applies the rules, dedup and the attention steps ([LLD 4.1](lld.md#41-workspace-path)).
 6. The pipeline saves the event. The stream tells the open consoles to refresh.
 
-**Failure.** If all channels of a critical event fail, or the save fails, the service releases the dedup key. It answers `500`. GitHub sends the webhook again, and the service processes it as new.
+**Failure.** If a channel of a critical event fails, or the save fails, the service releases the dedup key. It answers `500`. GitHub sends the webhook again. The service processes it as a new event.
+
+The service reserves a critical event as `sending` before it sends the event. If a channel fails, the service deletes the reservation. If the database refuses the reservation, the service sends the event anyway. It then saves the event if it can. If the process stops during the send, the reservation expires after 2 minutes. The next delivery then sends the event.
 
 ## 2. Agent step and trace
 

@@ -740,7 +740,9 @@ Newest first. `limit` is 1 to 500 (default 100). The raw `payload` is deliberate
 
 ### 11.6 Metrics
 
-`http_requests_total{route,code}`, `http_request_duration_seconds` (histogram), `notifications_accepted_total`. Route labels come from a closed set, so scanners cannot create unbounded cardinality.
+The Go service serves `GET /metrics` in the Prometheus text format. The route needs the API key or a session. Milestone 42a adds decision, budget, digest and delivery counters, the span exporter's counts and one queue gauge. The request metrics (`http_requests_total{route,code}`, `http_request_duration_seconds`, `notifications_accepted_total`) were already there. [metrics.md](metrics.md) is the reference for every name, label and reporter.
+
+Label values come from closed sets, so scanners cannot create unbounded cardinality. No metric carries a tenant, person, event or address. The counters only observe. Nothing reads them to decide. The Java service does not serve `/metrics` yet (milestone 42b).
 
 ### 11.7 Configuration
 
@@ -807,7 +809,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
 | Event window | Digests, traces and learning read the newest 1000 events |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
-| Java service | Matches Go for the core, `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b, 18-file shared contract); SMS, Novu, metrics, inbox, retention, single sign-on and a language model to follow (milestones 41 to 47). The `/v1` tenant API (milestone 40) is Go only; its contract files 19 to 24 are marked `goOnly` and Java reports them as skipped |
+| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). To follow: metrics, inbox, retention, single sign-on and a language model (milestones 42 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
 | NATS | In the intended stack only; not in Compose and not used |
 | At-least-once critical delivery | If an alert is delivered but saving fails, the redelivery notifies again. Deliberate: a duplicate beats a lost critical alert |
 
@@ -824,8 +826,8 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | **Queue and scale** | Move the worker and delivery from polling to NATS (or another queue) if polling stops being enough; share the circuit breaker across replicas |
 | **Observability** | Done in milestone 39c (OTLP/HTTP exporter, both services) |
 | **Product** | Event replay, an agent registry, multi-tenancy and billing for the hosted offering |
-| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Next: span export (39c), then channels, metrics, inbox and retention (milestones 41 to 43), extending the contract each time |
-| **Housekeeping** | Reconcile the two `k8s/` directories; raise packages below 80 percent coverage |
+| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Delivery and the channels API followed in milestone 41. Next: metrics, inbox and retention (milestones 42 and 43), extending the contract each time |
+| **Housekeeping** | Raise packages below 80 percent coverage. Milestone 46d made one `k8s/` directory from the two Kubernetes directories |
 
 ---
 
@@ -1008,16 +1010,23 @@ classDiagram
 
 ## 17. 🔄 Pipeline Lifecycle: State Machine
 
-Redrawn from the code on 2026-12-15. Every status below is reachable and stored in `events.decision_status`. The stage order is in the [LLD, section 4](manual/lld.md#4-the-pipeline).
+The code was redrawn on 2026-12-15. Milestone 45a added the critical reservation to the diagram. Every status below is reachable and stored in `events.decision_status`. The 503 answers store nothing. The stage order is in the [LLD, section 4](manual/lld.md#4-the-pipeline).
 
 ```mermaid
 stateDiagram-v2
     [*] --> Received: event accepted
     Received --> Ignored: id already stored
     Ignored --> [*]: 200 duplicate, nothing sent
-    Received --> Sent: critical, one or more channels accepted
-    Received --> Failed: critical, every channel failed
-    Failed --> [*]: dedup released, error, the caller retries
+    Received --> Busy: critical, same id is being sent (lease not expired)
+    Busy --> [*]: 503 Retry-After 5, nothing stored or sent
+    Received --> Sending: critical, reserved with a 2-minute lease
+    Sending --> Sent: inline send done, final decision stored
+    Sending --> Released: any channel failed, reservation deleted
+    Received --> Unguarded: critical, reservation write failed
+    Unguarded --> Sent: inline send done, outcome stored
+    Unguarded --> Released: send or save failed, nothing stored
+    Sending --> Sending: lease passed after a crash, taken over
+    Released --> [*]: the caller retries, the event is new
     Received --> Merged: non-critical duplicate in the window
     Received --> Digest: background, muted or never-notify
     Received --> Delayed: standard in quiet hours
@@ -1033,6 +1042,7 @@ stateDiagram-v2
 
 | Status | Set by | Meaning |
 |---|---|---|
+| `sending` | pipeline, critical branch, before the send | Reserved for one send. `reserved_until` holds the lease. Completed to `sent`, or deleted on failure. The console shows "Sending now" |
 | `sent` | pipeline, critical branch; tenant in-app only | Delivered inline, or shown in the in-app feed only |
 | `queued` | pipeline or worker | Delivery jobs are in `delivery_jobs` (with `ATTENTION_ASYNC`, also while waiting for the worker) |
 | `merged` | pipeline, duplicate | Folded into `merged_into`; never for critical |
@@ -1040,7 +1050,14 @@ stateDiagram-v2
 | `delayed` | quiet hours | Released by the worker (workspace) or by the job's `next_attempt_at` (tenant) |
 | `budget_exceeded` | attention budget | Held for the next digest |
 
-Invariants enforced by tests: a critical event is never merged, delayed, held or deferred; a failed delivery or save never leaves a dedup entry that would suppress the retry; a redelivered id never notifies twice. The catalogue of such cases is [EDGE_CASES.md](EDGE_CASES.md).
+The tests enforce these invariants:
+
+- A critical event is never merged, delayed, held or deferred.
+- A failed send or a failed save never leaves a dedup entry. The entry would suppress the retry.
+- A redelivered id never notifies twice.
+- Two deliveries of one critical id at the same time send it once (`TestCriticalConcurrentRedeliverySendsOnce`, Go). The Java side is milestone 45b.
+
+The catalogue of such cases is [EDGE_CASES.md](EDGE_CASES.md).
 
 ---
 
@@ -1095,8 +1112,12 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 ### 20.2 Performance and scalability
 
 - Stateless service; scale by replicas. Set `REDIS_URL` first, or each replica dedups alone.
-- Hot path: one `Exists` read, one dedup check, one insert, and for critical events concurrent sends bounded by `REQUEST_TIMEOUT`.
-- Known ceiling: critical delivery runs inside the webhook request. A slow provider holds the request until the timeout (25 s by default, but GitHub gives up at 10 s and redelivers, which the idempotency check absorbs). Non-critical delivery already runs on the queue and the attention step can move to a worker (`ATTENTION_ASYNC`); critical delivery stays inline by design ([ADR 0001](adr/0001-critical-events-bypass-everything.md)).
+- Hot path: one `Exists` read, one dedup check and one insert. Critical events also have concurrent sends. Their own 60-second deadline limits these sends.
+- Known ceiling: the service sends a critical event inside the webhook request.
+  - A slow provider holds the request until the send ends. The maximum is 60 seconds, also when the caller disconnects.
+  - GitHub stops after 10 seconds and does not redeliver automatically. The id check absorbs a manual redelivery.
+  - Standard and background events use the queue. With `ATTENTION_ASYNC`, a worker does the attention step.
+  - Critical events stay inline by design ([ADR 0001](adr/0001-critical-events-bypass-everything.md)).
 - `List` reads the newest 1,000 events for the inbox, analytics, digests and traces; `GET /events` and the in-app feed page through older events with a keyset cursor.
 
 ### 20.3 Reliability and failure modes
@@ -1109,6 +1130,9 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | Redis down at runtime | Fail open: events treated as unique |
 | Redis unreachable at start | Start-up fails fast |
 | Duplicate webhook | 200 `duplicate`, no side effects |
+| A repeat of a critical event arrives while the first send is in flight (Go, 45a) | 503 `Retry-After: 5`. Nothing is sent or stored. The first attempt decides the outcome |
+| The reservation write fails (Go, 45a) | The service sends the critical event anyway. It writes a warn log with the event id. It stores the outcome if possible. If not, the request fails as a failed save, and a retry sends again |
+| The process stops during a critical send (Go, 45a) | The reservation stays `sending` until its 2-minute lease passes. The first retry after that sends the alert. The console shows the stuck row as "Sending now" |
 | Process stops | Graceful drain up to 10 s, then close DB and Redis |
 
 ### 20.4 Observability

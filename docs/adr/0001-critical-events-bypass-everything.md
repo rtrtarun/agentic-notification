@@ -24,7 +24,7 @@ The pipeline has one function for this branch. A new route cannot skip it.
 
 ## Consequences
 
-- A slow provider holds the request until `REQUEST_TIMEOUT`. GitHub stops after 10 seconds and redelivers. The id check absorbs the redelivery.
+- A slow provider holds the request for a maximum of 60 seconds. The send continues when the caller disconnects. GitHub stops after 10 seconds. The id check absorbs a redelivery.
 - A critical event can arrive more than one time (at-least-once), if the save fails after the send.
 - Each change to the pipeline needs the `critical-invariant-guard` review and a test.
 - Evidence: `TestPipelineNeverMergesCriticalEvents`, `TestACriticalEventNeverReachesTheClassifier`, `TestACriticalEventIsNeverDelayedByQuietHours`, `TestACriticalEventNeverTouchesTheBudget`, `TestACriticalEventIsNeverDeferredToTheWorker`, `TestOverridesNeverTouchACriticalEvent`, `TestCriticalIsDeliveredInlineLoggedAndNeverQueued`, `TestPipelineForgetsDedupEntryWhenCriticalDeliveryFails`.

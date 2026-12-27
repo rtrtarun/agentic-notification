@@ -27,8 +27,48 @@ import (
 // delivering anything again.
 var ErrDuplicateDelivery = errors.New("event already processed")
 
-// forgetTimeout bounds the cleanup that runs after a failed save.
+// ErrDeliveryInProgress means another request is sending this event right now. The caller must
+// ask the sender to retry, never report the event as done: the other send may still fail.
+var ErrDeliveryInProgress = errors.New("event is being delivered; retry shortly")
+
+// forgetTimeout bounds the cleanup that runs after a failed delivery or save, and the writes
+// that finish a reservation.
 const forgetTimeout = 2 * time.Second
+
+// criticalDeliveryTimeout bounds the inline delivery of a critical event, which does not follow
+// the caller's cancellation. It leaves room for Novu's 10 second timeout on several recipients
+// (or one webhook, Slack or SMS call) and then the SMTP fallback, which has no timeout of its own,
+// and it stays well inside criticalLease.
+const criticalDeliveryTimeout = 60 * time.Second
+
+// criticalLease is how long a reservation of a critical event holds. It is longer than the
+// reservation, the delivery and the writes after it together, so a live send is never taken over; after a crash, the first retry once it has
+// passed sends the alert.
+const criticalLease = 2 * time.Minute
+
+// reserveTimeout bounds Reserve, which does not follow the request's cancellation: a reservation
+// written but reported as cancelled would hold an unsent alert for the whole lease.
+const reserveTimeout = 5 * time.Second
+
+// Reserver makes sure one critical event is sent by one request at a time: the event is
+// stored as "sending" before delivery and completed or released after it.
+type Reserver interface {
+	// Lookup says whether the id is unknown, done, being sent, or left by a send whose lease passed.
+	Lookup(ctx context.Context, id string) (event.ReservationState, error)
+	// Reserve atomically stores evt as "sending" for lease, taking over a stale reservation. It
+	// returns event.ErrReservationDone or event.ErrReservationHeld when it may not.
+	Reserve(ctx context.Context, evt event.Event, lease time.Duration) error
+	// Complete stores the final decision of a reserved event.
+	Complete(ctx context.Context, evt event.Event) error
+	// Release removes the reservation of an event that was not sent.
+	Release(ctx context.Context, evt event.Event) error
+}
+
+// EventStore is the event persistence the pipeline needs.
+type EventStore interface {
+	event.Repository
+	Reserver
+}
 
 // Config holds the default channels used for critical events.
 type Config struct {
@@ -66,7 +106,33 @@ type Publisher interface {
 	Publish(m stream.Message)
 }
 
+// Recorder is told what the pipeline decided, for metrics. It only observes: nothing reads it
+// to decide, and its methods must not block or do I/O. *metrics.Registry implements it.
+type Recorder interface {
+	// Decided reports a decision returned at ingest: the attention class and decision status.
+	Decided(class, status string)
+	// BudgetChecked reports a consultation of the attention budget: allowed, exceeded or
+	// unavailable. It is never called for a critical event.
+	BudgetChecked(result string)
+	// InlineDelivered reports how an inline delivery of a critical event ended.
+	InlineDelivered(ok bool)
+}
+
+// Results of a budget consultation, as given to Recorder.BudgetChecked.
+const (
+	budgetAllowed     = "allowed"
+	budgetExceeded    = "exceeded"
+	budgetUnavailable = "unavailable"
+)
+
+type noRecorder struct{}
+
+func (noRecorder) Decided(string, string) {}
+func (noRecorder) BudgetChecked(string)   {}
+func (noRecorder) InlineDelivered(bool)   {}
+
 type Pipeline struct {
+	recorder     Recorder
 	prefs        Preferences
 	overrides    Overrides
 	classifier   attention.Classifier
@@ -74,7 +140,7 @@ type Pipeline struct {
 	publisher    Publisher
 	policyEngine *policy.Engine
 	deliverySvc  *delivery.Service
-	eventRepo    event.Repository
+	eventRepo    EventStore
 	cfg          Config
 	deduper      dedup.Deduper
 	budget       budget.Budget
@@ -87,12 +153,14 @@ type Pipeline struct {
 	// slackInFlight counts the best-effort Slack sends of critical tenant events (tenant_slack.go), to cap and drain them; slackTimeout overrides their timeout in tests.
 	slackInFlight atomic.Int64
 	slackTimeout  time.Duration
+	// criticalTimeout overrides criticalDeliveryTimeout in tests.
+	criticalTimeout time.Duration
 }
 
 func New(
 	engine *policy.Engine,
 	deliverySvc *delivery.Service,
-	eventRepo event.Repository,
+	eventRepo EventStore,
 	cfg Config,
 ) *Pipeline {
 	return &Pipeline{
@@ -101,7 +169,17 @@ func New(
 		eventRepo:    eventRepo,
 		cfg:          cfg,
 		logger:       slog.Default(),
+		recorder:     noRecorder{},
 	}
+}
+
+// WithRecorder counts decisions, budget consultations and critical inline deliveries. A nil
+// recorder is ignored.
+func (p *Pipeline) WithRecorder(r Recorder) *Pipeline {
+	if r != nil {
+		p.recorder = r
+	}
+	return p
 }
 
 // WithLogger sets the logger used for non-fatal problems such as a dedup store outage.
@@ -178,7 +256,18 @@ func (p *Pipeline) Handle(ctx context.Context, evt event.Event) (event.Event, er
 		span.End(nil)
 		return out, ErrDuplicateDelivery
 	}
+	if errors.Is(err, ErrDeliveryInProgress) {
+		span.End(nil)
+		return out, ErrDeliveryInProgress
+	}
 	span.End(err)
+	if err == nil {
+		status := ""
+		if out.DecisionState != nil {
+			status = out.DecisionState.Status
+		}
+		p.recorder.Decided(out.AttentionClass, status)
+	}
 	return out, err
 }
 
@@ -186,12 +275,9 @@ func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, er
 	if !evt.IsDefaultTenant() {
 		return p.handleTenant(ctx, evt)
 	}
-	exists, err := p.eventRepo.Exists(ctx, evt.ID)
+	stale, err := p.checkRedelivery(ctx, evt.ID)
 	if err != nil {
-		return evt, fmt.Errorf("check duplicate delivery: %w", err)
-	}
-	if exists {
-		return evt, ErrDuplicateDelivery
+		return evt, err
 	}
 
 	_, policySpan := p.tracer.Start(ctx, "policy.Evaluate")
@@ -201,30 +287,37 @@ func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, er
 	duplicate := p.applyDedup(dedupCtx, &evt)
 	dedupSpan.End(nil)
 
-	switch evt.AttentionClass {
-	case event.AttentionCritical:
-		err := p.deliverCritical(ctx, evt)
-		p.logDirect(ctx, evt, err)
+	if evt.AttentionClass == event.AttentionCritical {
+		err := p.sendReserved(ctx, &evt, stale, func(ctx context.Context) error {
+			err := p.deliverCritical(ctx, evt)
+			p.recorder.InlineDelivered(err == nil)
+			p.logDirect(ctx, evt, err)
+			if err != nil {
+				return fmt.Errorf("deliver critical event: %w", err)
+			}
+			evt.DecisionState.Status = event.DecisionSent
+			return nil
+		})
 		if err != nil {
-			p.forgetDedup(evt)
-			return evt, fmt.Errorf("deliver critical event: %w", err)
+			return evt, err
 		}
-		evt.DecisionState.Status = event.DecisionSent
+		p.announce(evt)
+		return evt, nil
+	}
+
+	switch {
+	case duplicate:
+		evt.DecisionState.Status = event.DecisionMerged
+	case p.async:
+		p.deferAttention(&evt)
 	default:
-		switch {
-		case duplicate:
-			evt.DecisionState.Status = event.DecisionMerged
-		case p.async:
-			p.deferAttention(&evt)
-		default:
-			p.attend(ctx, &evt, adaptive)
-		}
-		if evt.DecisionState.Status == "" {
-			evt.DecisionState.Status = p.defaultStatus(evt)
-		}
-		if evt.DecisionState.Status == event.DecisionQueued && !duplicate && !evt.AttentionPending {
-			p.enqueueDelivery(ctx, evt)
-		}
+		p.attend(ctx, &evt, adaptive)
+	}
+	if evt.DecisionState.Status == "" {
+		evt.DecisionState.Status = p.defaultStatus(evt)
+	}
+	if evt.DecisionState.Status == event.DecisionQueued && !duplicate && !evt.AttentionPending {
+		p.enqueueDelivery(ctx, evt)
 	}
 
 	if err := p.eventRepo.Save(ctx, evt); err != nil {
@@ -236,6 +329,113 @@ func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, er
 		p.publisher.Publish(stream.Message{Type: stream.TypeEvent, ID: evt.ID, AttentionClass: evt.AttentionClass})
 	}
 	return evt, nil
+}
+
+// checkRedelivery refuses an id that is done or being sent. It reports whether a send that
+// never finished left the id behind.
+func (p *Pipeline) checkRedelivery(ctx context.Context, id string) (stale bool, err error) {
+	state, err := p.eventRepo.Lookup(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("check duplicate delivery: %w", err)
+	}
+	switch state {
+	case event.ReservationDone:
+		return false, ErrDuplicateDelivery
+	case event.ReservationInFlight:
+		return false, ErrDeliveryInProgress
+	}
+	return state == event.ReservationStale, nil
+}
+
+// sendReserved delivers a critical event once, however many requests carry it: it reserves the
+// id, runs deliver inline, then stores the decision deliver left in evt. If send or the store fails, or
+// either panics, the reservation is released so the sender's retry is processed afresh. A store
+// that cannot write the reservation does not block the alert (see sendUnreserved).
+//
+// deliver is given a context that keeps ctx's values but not its cancellation or deadline: a
+// caller that hangs up (GitHub gives up on a webhook after about 10 seconds) must not stop the
+// alert. criticalDeliveryTimeout bounds it instead.
+func (p *Pipeline) sendReserved(ctx context.Context, evt *event.Event, stale bool, deliver func(context.Context) error) error {
+	send := func() error {
+		timeout := p.criticalTimeout
+		if timeout <= 0 {
+			timeout = criticalDeliveryTimeout
+		}
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		return deliver(sctx)
+	}
+	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), reserveTimeout)
+	defer rcancel()
+	if err := p.eventRepo.Reserve(rctx, *evt, criticalLease); err != nil {
+		switch {
+		case errors.Is(err, event.ErrReservationDone):
+			return ErrDuplicateDelivery
+		case errors.Is(err, event.ErrReservationHeld):
+			return ErrDeliveryInProgress
+		}
+		// Fail open: an alert is worth more than the duplicate guard.
+		return p.sendUnreserved(evt, send)
+	}
+	if stale {
+		p.logger.Warn("took over a reservation whose send never finished; sending", "event_id", evt.ID)
+	}
+	// Deferred, so a panic releases too and then carries on to the caller as before.
+	completed := false
+	defer func() {
+		if !completed {
+			p.release(*evt)
+		}
+	}()
+	if err := send(); err != nil {
+		return err
+	}
+	// A fresh context: a cancelled request must not leave a sent alert marked "sending".
+	cctx, cancel := context.WithTimeout(context.Background(), forgetTimeout)
+	defer cancel()
+	if err := p.eventRepo.Complete(cctx, *evt); err != nil {
+		// As after a failed save: the retry is processed afresh and sends again.
+		return fmt.Errorf("persist event: %w", err)
+	}
+	completed = true
+	return nil
+}
+
+// sendUnreserved delivers a critical event the store could not reserve (read-only database, full
+// disk, statement timeout, rejected payload), then stores the outcome if it can. While the store
+// refuses writes a repeat is sent again. Nothing is released: a reservation under this id may
+// belong to another request. A failure to store answers as a failed save: the sender retries.
+func (p *Pipeline) sendUnreserved(evt *event.Event, send func() error) error {
+	// The id only: a store error can quote the event.
+	p.logger.Warn("critical reservation failed; sending without the duplicate guard", "event_id", evt.ID)
+	if err := send(); err != nil {
+		p.forgetDedup(*evt)
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), forgetTimeout)
+	defer cancel()
+	// Complete finishes a reservation that was written although Reserve reported an error; Save
+	// stores the event when none was. Each changes nothing in the other's case.
+	err := p.eventRepo.Complete(ctx, *evt)
+	if err == nil {
+		err = p.eventRepo.Save(ctx, *evt)
+	}
+	if err != nil {
+		p.forgetDedup(*evt)
+		return fmt.Errorf("persist event: %w", err)
+	}
+	return nil
+}
+
+// release drops the reservation and the dedup entry of an event that was not stored. A failure
+// is only logged: the lease then expires and a retry takes the event over.
+func (p *Pipeline) release(evt event.Event) {
+	ctx, cancel := context.WithTimeout(context.Background(), forgetTimeout)
+	defer cancel()
+	if err := p.eventRepo.Release(ctx, evt); err != nil {
+		p.logger.Warn("release reservation failed", "event_id", evt.ID, "error", delivery.RedactError(err))
+	}
+	p.forgetDedup(evt)
 }
 
 // enqueueDelivery queues the event for the channels its class is routed to. Only
@@ -255,11 +455,14 @@ func (p *Pipeline) logDirect(ctx context.Context, evt event.Event, sendErr error
 	p.logDirectMessage(ctx, &evt, deliveryMessage(evt), sendErr)
 }
 
-// logDirectMessage records an inline delivery of m. Its failure is only logged.
+// logDirectMessage records an inline delivery of m. Its failure is only logged. It writes on its
+// own short context, so a delivery that used up its deadline still leaves its record.
 func (p *Pipeline) logDirectMessage(ctx context.Context, evt *event.Event, m delivery.Message, sendErr error) {
 	if p.outbox == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forgetTimeout)
+	defer cancel()
 	if err := p.outbox.RecordDirect(ctx, m, p.deliverySvc.ProviderName(), sendErr); err != nil {
 		p.logger.Warn("log critical delivery failed", "event_id", evt.ID, "error", delivery.RedactError(err))
 	}
@@ -471,12 +674,15 @@ func (p *Pipeline) applyBudget(ctx context.Context, evt *event.Event, overridden
 	}
 	res, err := p.budget.Take(ctx, budget.ScopeWorkspace)
 	if err != nil {
+		p.recorder.BudgetChecked(budgetUnavailable)
 		p.logger.Warn("attention budget unavailable; letting the event through", "event_id", evt.ID, "error", err)
 		return
 	}
 	if res.Allowed {
+		p.recorder.BudgetChecked(budgetAllowed)
 		return
 	}
+	p.recorder.BudgetChecked(budgetExceeded)
 	evt.DecisionState.Status = event.DecisionBudgetExceeded
 	evt.DecisionState.Reason += fmt.Sprintf("; attention budget used (%d of %d interruptions this hour), held for the next digest", res.Used, res.Limit)
 }

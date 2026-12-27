@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/delivery"
+	"github.com/agentpulse/notification-service/pkg/pipeline"
 	"github.com/agentpulse/notification-service/pkg/util"
 )
 
@@ -33,6 +34,7 @@ type notifyResponse struct {
 //	202 {id, duplicate:false, attentionClass, decisionStatus}   accepted and decided
 //	200 {id, duplicate:true,  attentionClass, decisionStatus}   key seen before (the stored values)
 //	400 the body is invalid (the error names the field)
+//	503 + Retry-After: the same critical event is being sent right now
 //	503 + Retry-After: a failure the caller should retry; a critical event whose inline email
 //	    failed is stored nowhere, so the retry delivers it
 func (s *Server) tenantNotifyHandler(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +103,10 @@ func jsonKind(kind string) string {
 func (s *Server) notifyFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if appnotify.IsInvalid(err) {
 		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
+		return
+	}
+	if errors.Is(err, pipeline.ErrDeliveryInProgress) {
+		writeDeliveryInProgress(w)
 		return
 	}
 	s.logFor(r.Context()).Error("tenant notify failed", "error", delivery.RedactError(err))

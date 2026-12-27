@@ -1,0 +1,219 @@
+{
+ "description": "Amazon SNS Publish behaviour shared by the Go and Java services; Go is the reference. Use 'region', 'accessKeyId', 'secretAccessKey', the case's 'sessionToken' (empty means none) and a clock fixed at 'clock' (the date and time are always UTC). Sending 'to' and 'text' must produce 'request': same method, URL, path, listed headers and body bytes, and no X-Amz-Security-Token without a token. 'canonicalRequest' and 'stringToSign' are the SigV4 steps behind 'Authorization'. The request is signed for the real host in 'url', so a test with a fake server must keep that host in the signature. 'sigv4Vector' is AWS's get-vanilla test vector. 'outcomes' maps a reply status to result ok or retry: SNS never marks a status permanent, and redirects are never followed. 'networkError' is an error prefix, the rest depends on the platform. 'invalidNumber' is refused before any request: 'error' is the gateway's string, 'providerError' is the SMS provider's, which is permanent. 'settings' lists what start-up accepts (empty 'error') and refuses. No error or log may contain the secret key, the session token or the phone number.",
+ "clock": "2026-03-01T23:30:05Z",
+ "region": "eu-west-1",
+ "accessKeyId": "AKIDEXAMPLE",
+ "secretAccessKey": "test-sns-secret/DO-NOT-LOG+key",
+ "endpoint": "https://sns.{region}.amazonaws.com/",
+ "cases": [
+  {
+   "name": "long-term keys",
+   "sessionToken": "",
+   "to": "+14155550100",
+   "text": "Deploy failed: main is red",
+   "request": {
+    "method": "POST",
+    "url": "https://sns.eu-west-1.amazonaws.com/",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "headers": {
+     "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+     "X-Amz-Date": "20260301T233005Z",
+     "Authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260301/eu-west-1/sns/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=294d13e35ee4705d76b2524fdbbd849a189cf8ce05c5740802001213b579dc37"
+    },
+    "body": "Action=Publish&Message=Deploy+failed%3A+main+is+red&MessageAttributes.entry.1.Name=AWS.SNS.SMS.SMSType&MessageAttributes.entry.1.Value.DataType=String&MessageAttributes.entry.1.Value.StringValue=Transactional&PhoneNumber=%2B14155550100&Version=2010-03-31"
+   },
+   "canonicalRequest": "POST\n/\n\ncontent-type:application/x-www-form-urlencoded; charset=utf-8\nhost:sns.eu-west-1.amazonaws.com\nx-amz-date:20260301T233005Z\n\ncontent-type;host;x-amz-date\n6f25510179f5251313030222577f272ca6f10911f4122c7d817c0d0fa7587aaf",
+   "stringToSign": "AWS4-HMAC-SHA256\n20260301T233005Z\n20260301/eu-west-1/sns/aws4_request\n3944265c5605adee96769f5eae2b8574d41b4d816aec79859b750d0dafbc0fbd",
+   "signedHeaders": "content-type;host;x-amz-date",
+   "signature": "294d13e35ee4705d76b2524fdbbd849a189cf8ce05c5740802001213b579dc37"
+  },
+  {
+   "name": "temporary keys with a session token",
+   "sessionToken": "test-session+token/DO-NOT-LOG==",
+   "to": "+14155550100",
+   "text": "Deploy failed: main is red",
+   "request": {
+    "method": "POST",
+    "url": "https://sns.eu-west-1.amazonaws.com/",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "headers": {
+     "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+     "X-Amz-Date": "20260301T233005Z",
+     "X-Amz-Security-Token": "test-session+token/DO-NOT-LOG==",
+     "Authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260301/eu-west-1/sns/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token, Signature=52c2ee91472914532289bfd3db31be2642abfd62fe446e90ce136773fd3c86b3"
+    },
+    "body": "Action=Publish&Message=Deploy+failed%3A+main+is+red&MessageAttributes.entry.1.Name=AWS.SNS.SMS.SMSType&MessageAttributes.entry.1.Value.DataType=String&MessageAttributes.entry.1.Value.StringValue=Transactional&PhoneNumber=%2B14155550100&Version=2010-03-31"
+   },
+   "canonicalRequest": "POST\n/\n\ncontent-type:application/x-www-form-urlencoded; charset=utf-8\nhost:sns.eu-west-1.amazonaws.com\nx-amz-date:20260301T233005Z\nx-amz-security-token:test-session+token/DO-NOT-LOG==\n\ncontent-type;host;x-amz-date;x-amz-security-token\n6f25510179f5251313030222577f272ca6f10911f4122c7d817c0d0fa7587aaf",
+   "stringToSign": "AWS4-HMAC-SHA256\n20260301T233005Z\n20260301/eu-west-1/sns/aws4_request\nd1e6398050ecc797427b8c1b384e9583da0efa780c4f6ddb2bf1235ab5720c8a",
+   "signedHeaders": "content-type;host;x-amz-date;x-amz-security-token",
+   "signature": "52c2ee91472914532289bfd3db31be2642abfd62fe446e90ce136773fd3c86b3"
+  },
+  {
+   "name": "form encoding: space is +, * is escaped, ~ - _ . are not, non-ASCII is UTF-8",
+   "sessionToken": "",
+   "to": "+447911123456",
+   "text": "a b+c*d~e-f_g.h!i'j(k) 100% <x>&=?#/:;,@$\"\\ hé 😀…",
+   "request": {
+    "method": "POST",
+    "url": "https://sns.eu-west-1.amazonaws.com/",
+    "host": "sns.eu-west-1.amazonaws.com",
+    "path": "/",
+    "headers": {
+     "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+     "X-Amz-Date": "20260301T233005Z",
+     "Authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260301/eu-west-1/sns/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=89856024a146b2dfd07bd8f872e4342c96cbfa970aa0946a62601ec7d617a2b0"
+    },
+    "body": "Action=Publish&Message=a+b%2Bc%2Ad~e-f_g.h%21i%27j%28k%29+100%25+%3Cx%3E%26%3D%3F%23%2F%3A%3B%2C%40%24%22%5C+h%C3%A9+%F0%9F%98%80%E2%80%A6&MessageAttributes.entry.1.Name=AWS.SNS.SMS.SMSType&MessageAttributes.entry.1.Value.DataType=String&MessageAttributes.entry.1.Value.StringValue=Transactional&PhoneNumber=%2B447911123456&Version=2010-03-31"
+   },
+   "canonicalRequest": "POST\n/\n\ncontent-type:application/x-www-form-urlencoded; charset=utf-8\nhost:sns.eu-west-1.amazonaws.com\nx-amz-date:20260301T233005Z\n\ncontent-type;host;x-amz-date\n2df66f049374ca651e530ed918556a7eaa784ebbbd79251cbf7a874196164d1a",
+   "stringToSign": "AWS4-HMAC-SHA256\n20260301T233005Z\n20260301/eu-west-1/sns/aws4_request\n10c5d08a8386484c66f77abf3951b61cbfb225e36a9bef21564d0102c50ab59d",
+   "signedHeaders": "content-type;host;x-amz-date",
+   "signature": "89856024a146b2dfd07bd8f872e4342c96cbfa970aa0946a62601ec7d617a2b0"
+  }
+ ],
+ "sigv4Vector": {
+  "name": "get-vanilla",
+  "method": "GET",
+  "url": "https://example.amazonaws.com/",
+  "body": "",
+  "service": "service",
+  "region": "us-east-1",
+  "clock": "2015-08-30T12:36:00Z",
+  "accessKeyId": "AKIDEXAMPLE",
+  "secretAccessKey": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+  "canonicalRequest": "GET\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stringToSign": "AWS4-HMAC-SHA256\n20150830T123600Z\n20150830/us-east-1/service/aws4_request\nbb579772317eb040ac9ed261061d46c1f17a8133879d6129b6e1c25292927e63",
+  "signature": "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
+  "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+ },
+ "outcomes": [
+  {
+   "status": 200,
+   "result": "ok",
+   "error": ""
+  },
+  {
+   "status": 201,
+   "result": "ok",
+   "error": ""
+  },
+  {
+   "status": 204,
+   "result": "ok",
+   "error": ""
+  },
+  {
+   "status": 301,
+   "result": "retry",
+   "error": "sns gateway returned status 301"
+  },
+  {
+   "status": 302,
+   "result": "retry",
+   "error": "sns gateway returned status 302"
+  },
+  {
+   "status": 307,
+   "result": "retry",
+   "error": "sns gateway returned status 307"
+  },
+  {
+   "status": 400,
+   "result": "retry",
+   "error": "sns gateway returned status 400"
+  },
+  {
+   "status": 401,
+   "result": "retry",
+   "error": "sns gateway returned status 401"
+  },
+  {
+   "status": 403,
+   "result": "retry",
+   "error": "sns gateway returned status 403"
+  },
+  {
+   "status": 404,
+   "result": "retry",
+   "error": "sns gateway returned status 404"
+  },
+  {
+   "status": 429,
+   "result": "retry",
+   "error": "sns gateway returned status 429"
+  },
+  {
+   "status": 500,
+   "result": "retry",
+   "error": "sns gateway returned status 500"
+  },
+  {
+   "status": 503,
+   "result": "retry",
+   "error": "sns gateway returned status 503"
+  }
+ ],
+ "networkError": {
+  "result": "retry",
+  "errorPrefix": "send sns: "
+ },
+ "invalidNumber": {
+  "to": "4155550100",
+  "result": "permanent",
+  "error": "sms number must be E.164, for example +14155550100",
+  "providerError": "permanent delivery failure: sms number must be E.164, for example +14155550100"
+ },
+ "settings": [
+  {
+   "name": "region and keys",
+   "region": "eu-west-1",
+   "accessKeyId": "AKIDEXAMPLE",
+   "secretAccessKey": "test-sns-secret/DO-NOT-LOG+key",
+   "sessionToken": "",
+   "error": ""
+  },
+  {
+   "name": "with a session token",
+   "region": "eu-west-1",
+   "accessKeyId": "AKIDEXAMPLE",
+   "secretAccessKey": "test-sns-secret/DO-NOT-LOG+key",
+   "sessionToken": "test-session+token/DO-NOT-LOG==",
+   "error": ""
+  },
+  {
+   "name": "no region",
+   "region": "",
+   "accessKeyId": "AKIDEXAMPLE",
+   "secretAccessKey": "test-sns-secret/DO-NOT-LOG+key",
+   "sessionToken": "",
+   "error": "sns needs AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+  },
+  {
+   "name": "no access key id",
+   "region": "eu-west-1",
+   "accessKeyId": "",
+   "secretAccessKey": "test-sns-secret/DO-NOT-LOG+key",
+   "sessionToken": "",
+   "error": "sns needs AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+  },
+  {
+   "name": "no secret access key",
+   "region": "eu-west-1",
+   "accessKeyId": "AKIDEXAMPLE",
+   "secretAccessKey": "",
+   "sessionToken": "",
+   "error": "sns needs AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+  },
+  {
+   "name": "a session token alone is not enough",
+   "region": "eu-west-1",
+   "accessKeyId": "",
+   "secretAccessKey": "",
+   "sessionToken": "test-session+token/DO-NOT-LOG==",
+   "error": "sns needs AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+  }
+ ]
+}
