@@ -105,8 +105,13 @@ class ContractTest {
             if (server != null) {
                 server.stop(0);
             }
+            opened.forEach(Main.Channels::close);
+            opened.clear();
         }
     }
+
+    /** The delivery sides built for the current file, closed after it. */
+    private final List<Main.Channels> opened = new ArrayList<>();
 
     private HttpServer startService(JsonNode env) throws Exception {
         // Each stored event gets a later time, so "newest first" does not depend on the machine's clock resolution.
@@ -129,6 +134,9 @@ class ContractTest {
         // With no settings of its own a file has no channel: critical deliveries go to a logging provider and
         // nothing is queued. With them, the delivery side is built exactly as the service builds it.
         Main.Channels channels = env.size() > 0 ? Main.channels(config) : null;
+        if (channels != null) {
+            opened.add(channels);
+        }
         NotificationProvider provider = channels == null ? logOnly : channels.provider();
         Targets targets = channels == null ? Targets.none() : channels.targets();
         Map<String, List<String>> routes = channels == null ? Map.of()

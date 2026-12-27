@@ -230,6 +230,7 @@ public final class Main {
             digestScheduler.stop();
             tuningBackground.stop();
             server.stop(SHUTDOWN_SECONDS);
+            channels.close();
             if (spanExporter != null) {
                 spanExporter.shutdown(Duration.ofSeconds(SHUTDOWN_SECONDS));
             }
@@ -243,7 +244,14 @@ public final class Main {
     }
 
     /** The delivery side built from the settings: where to send, the provider for critical events, one per channel. */
-    public record Channels(Targets targets, NotificationProvider provider, Map<String, NotificationProvider> byChannel) {}
+    public record Channels(Targets targets, Providers.FanOut provider, Map<String, NotificationProvider> byChannel)
+            implements AutoCloseable {
+        /** Releases the sending threads. */
+        @Override
+        public void close() {
+            provider.close();
+        }
+    }
 
     /**
      * Builds the delivery providers and targets from the settings. Kept here, with the other construction of
@@ -254,8 +262,7 @@ public final class Main {
         List<NotificationProvider> all = new ArrayList<>(List.of(webhook));
         Map<String, NotificationProvider> byChannel = new HashMap<>(Map.of(Targets.SLACK, webhook, Targets.TEAMS, webhook));
         if (config.emailConfigured()) {
-            NotificationProvider email = Providers.email(new Providers.Smtp(config.smtpHost(), config.smtpPort(),
-                    config.smtpUsername(), config.smtpPassword(), config.smtpSender(), config.smtpRequireStartTls()));
+            NotificationProvider email = emailProvider(config);
             all.add(email);
             byChannel.put(Targets.EMAIL, email);
         }
@@ -265,6 +272,20 @@ public final class Main {
             byChannel.put(Targets.SMS, sms);
         }
         return new Channels(config.targets(), Providers.all(all), byChannel);
+    }
+
+    /** The one provider that owns email: Novu with SMTP behind it, Novu alone, or SMTP. */
+    private static NotificationProvider emailProvider(Config config) {
+        NotificationProvider smtp = config.smtpConfigured()
+                ? Providers.email(new Providers.Smtp(config.smtpHost(), config.smtpPort(), config.smtpUsername(),
+                        config.smtpPassword(), config.smtpSender(), config.smtpRequireStartTls()))
+                : null;
+        if (!config.novu().enabled()) {
+            return smtp;
+        }
+        NotificationProvider novu = Providers.novu(config.novu().apiUrl(), config.novu().apiKey(),
+                config.novu().workflowId());
+        return smtp == null ? novu : Providers.fallback(novu, smtp);
     }
 
     private static SmsGateway smsGateway(Config.Sms sms) {
