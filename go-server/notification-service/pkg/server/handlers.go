@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -384,7 +383,21 @@ type eventSummary struct {
 	CreatedAt      time.Time            `json:"createdAt"`
 }
 
-// eventsHandler lists the most recent events, newest first.
+// summarize returns the read model of events, in the same order.
+func summarize(events []event.Event) []eventSummary {
+	out := make([]eventSummary, 0, len(events))
+	for _, e := range events {
+		out = append(out, eventSummary{
+			ID: e.ID, Source: e.Source, EventType: e.EventType, Repository: e.Repository,
+			AttentionClass: e.AttentionClass, DecisionState: e.DecisionState,
+			ThreadID: e.ThreadID, MergedInto: e.MergedInto, CreatedAt: e.CreatedAt,
+			TraceID: e.TraceID, ParentEventID: e.ParentEventID, AgentName: e.AgentName,
+		})
+	}
+	return out
+}
+
+// eventsHandler lists events newest first, one keyset page at a time.
 func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		util.WriteJSON(w, http.StatusMethodNotAllowed, util.ErrorResponse{Error: errMethod})
@@ -411,40 +424,15 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		cursor = &c
 	}
-	traceID := r.URL.Query().Get("traceId")
-	stored, err := s.eventRepo.List(r.Context())
+	stored, more, err := s.eventRepo.Page(r.Context(), event.PageQuery{
+		TraceID: r.URL.Query().Get("traceId"), Before: cursor, Limit: limit,
+	})
 	if err != nil {
 		s.logFor(r.Context()).Error("list events failed", "error", err)
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 		return
 	}
-
-	// List returns oldest first; the console wants newest first, ties broken by ID so a
-	// cursor names one position exactly.
-	ordered := append([]event.Event(nil), stored...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return pagination.Newer(ordered[i].CreatedAt, ordered[i].ID, ordered[j].CreatedAt, ordered[j].ID)
-	})
-	summaries := make([]eventSummary, 0, min(limit, len(ordered)))
-	more := false
-	for _, e := range ordered {
-		if traceID != "" && e.TraceID != traceID {
-			continue
-		}
-		if cursor != nil && !cursor.Before(e.CreatedAt, e.ID) {
-			continue
-		}
-		if len(summaries) == limit {
-			more = true
-			break
-		}
-		summaries = append(summaries, eventSummary{
-			ID: e.ID, Source: e.Source, EventType: e.EventType, Repository: e.Repository,
-			AttentionClass: e.AttentionClass, DecisionState: e.DecisionState,
-			ThreadID: e.ThreadID, MergedInto: e.MergedInto, CreatedAt: e.CreatedAt,
-			TraceID: e.TraceID, ParentEventID: e.ParentEventID, AgentName: e.AgentName,
-		})
-	}
+	summaries := summarize(stored)
 	body := map[string]interface{}{"events": summaries}
 	if more {
 		last := summaries[len(summaries)-1]

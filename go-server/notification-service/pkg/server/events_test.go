@@ -111,8 +111,8 @@ func TestEventsRequiresAPIKeyAndGet(t *testing.T) {
 
 type failingList struct{ event.Repository }
 
-func (failingList) List(context.Context) ([]event.Event, error) {
-	return nil, errors.New("db password=hunter2 refused")
+func (failingList) Page(context.Context, event.PageQuery) ([]event.Event, bool, error) {
+	return nil, false, errors.New("db password=hunter2 refused")
 }
 
 func TestEventsListFailureIsGeneric(t *testing.T) {

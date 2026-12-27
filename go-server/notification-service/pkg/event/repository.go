@@ -2,10 +2,30 @@ package event
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/agentpulse/notification-service/pkg/pagination"
 )
+
+// ErrNotFound is returned by Repository.Get when the console workspace has no event with this id.
+// An event of another tenant is answered the same way.
+var ErrNotFound = errors.New("event not found")
+
+// PageQuery selects one page of the console workspace's events.
+type PageQuery struct {
+	// TraceID keeps only the events of one agent run. Empty keeps every event.
+	TraceID string
+	// Before keeps only the events strictly older than this position. Nil starts at the newest.
+	Before *pagination.Cursor
+	// Limit is the size of the page, at most DefaultListLimit. Below 1 the page is empty.
+	Limit int
+}
 
 // Repository persists events. Save is idempotent on Event.ID.
 type Repository interface {
@@ -14,6 +34,14 @@ type Repository interface {
 	Exists(ctx context.Context, id string) (bool, error)
 	// List returns the most recent events, oldest first, capped at DefaultListLimit.
 	List(ctx context.Context) ([]Event, error)
+	// Get returns one event of the console workspace, however old, or ErrNotFound.
+	Get(ctx context.Context, id string) (Event, error)
+	// GetMany returns the console workspace's events among ids, each once and in no particular
+	// order. An unknown id and another tenant's id are left out.
+	GetMany(ctx context.Context, ids []string) ([]Event, error)
+	// Page returns the console workspace's events newest first, ordered by creation time and
+	// then by the bytes of the id, and reports whether older events remain.
+	Page(ctx context.Context, q PageQuery) ([]Event, bool, error)
 }
 
 // Purger deletes events older than a cutoff, enforcing the retention policy.
@@ -98,6 +126,88 @@ func (r *InMemoryRepository) List(ctx context.Context) ([]Event, error) {
 		out = out[len(out)-DefaultListLimit:]
 	}
 	return out, nil
+}
+
+// Get implements Repository.
+func (r *InMemoryRepository) Get(ctx context.Context, id string) (Event, error) {
+	if err := ctx.Err(); err != nil {
+		return Event{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if i := r.indexOf(id); i >= 0 && r.events[i].IsDefaultTenant() {
+		return r.events[i], nil
+	}
+	return Event{}, ErrNotFound
+}
+
+// GetMany implements Repository.
+func (r *InMemoryRepository) GetMany(ctx context.Context, ids []string) ([]Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Event
+	for _, e := range r.events {
+		if wanted[e.ID] && e.IsDefaultTenant() {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// Page implements Repository.
+func (r *InMemoryRepository) Page(ctx context.Context, q PageQuery) ([]Event, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	limit := pageLimit(q.Limit)
+	if limit == 0 {
+		return nil, false, nil
+	}
+	r.mu.Lock()
+	var out []Event
+	for _, e := range r.events {
+		if !e.IsDefaultTenant() || (q.TraceID != "" && e.TraceID != q.TraceID) {
+			continue
+		}
+		if q.Before != nil && !q.Before.Before(e.CreatedAt, e.ID) {
+			continue
+		}
+		out = append(out, e)
+	}
+	r.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		return pagination.Newer(out[i].CreatedAt, out[i].ID, out[j].CreatedAt, out[j].ID)
+	})
+	if len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, false, nil
+}
+
+// pageLimit is the page size Page uses for a requested limit.
+func pageLimit(n int) int {
+	return max(0, min(n, DefaultListLimit))
+}
+
+// storable reports whether s can be the value of a stored id. PostgreSQL refuses U+0000 and
+// invalid UTF-8 even in a comparison, so a lookup for such a value matches nothing instead.
+func storable(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+// uniqueStorable returns the ids that can match a stored event, each once.
+func uniqueStorable(ids []string) []string {
+	out := slices.Clone(ids)
+	slices.Sort(out)
+	out = slices.Compact(out)
+	return slices.DeleteFunc(out, func(id string) bool { return !storable(id) })
 }
 
 // TenantDecision is the outcome stored for a tenant event: the two values POST /v1/notify
