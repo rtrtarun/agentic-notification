@@ -1,27 +1,29 @@
 # Metrics
 
-`GET /metrics` answers in the Prometheus text format (`text/plain; version=0.0.4`). Only the Go service serves it; the Java service gets the same names in milestone 42b.
+`GET /metrics` answers in the Prometheus text format (`text/plain; version=0.0.4`). Only the Go service answers on this route. The Java service uses the same names in milestone 42b.
 
-The metrics describe the **whole deployment**: all tenants together. There is no tenant label, and no label holds a tenant, person, event, rule, repository, address or raw path. Every label value comes from a closed list; a value outside it is counted as `other` (channel) or `none` (decision status). Nothing reads a metric to decide anything.
+The metrics describe the **whole deployment**. All tenants are counted together. No label contains a tenant, a person, an event, a rule, a repository, an address or a raw path.
 
-Counters are kept in memory, per process, and start at zero. Every series of a closed label set exists from start-up, except the two HTTP metrics, which appear after the first request of a route and status class.
+Each label value comes from a closed list. A value outside the list is counted as `other` (channel) or `none` (decision status). No part of the service reads a metric to make a decision.
+
+Counters are kept in memory for each process. They start at zero. Every series of a closed label set exists from start-up. The exception is the two HTTP metrics. These appear after the first request of a route and status class.
 
 ## All metrics
 
 | Name | Type | Labels | Meaning | Reported by |
 |---|---|---|---|---|
-| `notifications_accepted_total` | counter | none | `/notify` requests accepted | API |
-| `callbacks_dead_total` | counter | none | Tenant callbacks that used every attempt or were refused for good | dispatcher |
-| `http_requests_total` | counter | `route`, `code` | Finished requests; `code` is the status class (`2xx`) | API |
-| `http_request_duration_seconds` | histogram | `route`, `code` | Request latency, buckets 5 ms to 30 s | API |
+| `notifications_accepted_total` | counter | none | Accepted `/notify` requests | API |
+| `callbacks_dead_total` | counter | none | Tenant callbacks that used all attempts or were refused permanently | dispatcher |
+| `http_requests_total` | counter | `route`, `code` | Finished requests. `code` is the status class (`2xx`) | API |
+| `http_request_duration_seconds` | histogram | `route`, `code` | Request latency. Buckets from 5 ms to 30 s | API |
 | `attention_decisions_total` | counter | `class`, `status` | Decisions returned at ingest | pipeline |
-| `attention_budget_checks_total` | counter | `result` | Consultations of the attention budget; never for a critical event | pipeline, attention worker |
+| `attention_budget_checks_total` | counter | `result` | Checks of the attention budget. Never made for a critical event | pipeline, attention worker |
 | `attention_digests_total` | counter | none | Digests stored, for the workspace or one person | digest generator |
-| `attention_digest_events_total` | counter | none | Events covered by those digests | digest generator |
+| `attention_digest_events_total` | counter | none | Events in those digests | digest generator |
 | `delivery_inline_total` | counter | `result` | Finished inline deliveries of critical events | pipeline |
 | `delivery_jobs_total` | counter | `channel`, `result` | Finished dispatcher attempts | dispatcher |
 | `delivery_capped_total` | counter | `channel` | Jobs dead-lettered by the daily cap | dispatcher |
-| `span_export_spans_total` | counter | `result` | Spans of the OTLP exporter; all zero when export is off | exporter, read at scrape time |
+| `span_export_spans_total` | counter | `result` | Spans of the OTLP exporter. All values are zero when export is off | exporter, read at scrape time |
 | `delivery_queue_jobs` | gauge | `status` | Jobs in the queue that are not sent | delivery store, read at scrape time |
 
 ## Label values
@@ -32,23 +34,35 @@ Counters are kept in memory, per process, and start at zero. Every series of a c
 | `status` of `attention_decisions_total` | `sent`, `queued`, `merged`, `digest`, `delayed`, `budget_exceeded`, `none` |
 | `result` of `attention_budget_checks_total` | `allowed`, `exceeded`, `unavailable` |
 | `result` of `delivery_inline_total` | `sent`, `failed` |
-| `channel` | `email`, `slack`, `teams`, `sms`, `other` (for example app callbacks) |
+| `channel` | `email`, `slack`, `teams`, `sms`, `other` (for example, app callbacks) |
 | `result` of `delivery_jobs_total` | `sent`, `retry`, `dead` |
 | `result` of `span_export_spans_total` | `sent`, `dropped`, `failed` |
 | `status` of `delivery_queue_jobs` | `pending`, `sending`, `dead` |
-| `route` | the service's fixed route list, or `other` |
+| `route` | The fixed route list of the service, or `other` |
 
 ## What is counted when
 
-- **Decisions** are counted once, at ingest. A redelivery and a failed request count nothing. With `ATTENTION_ASYNC=true` an event the worker decides later shows as `queued`.
-- **Inline deliveries:** a console critical event counts one delivery, whatever channels it reaches. An app (tenant) critical event counts its inline email and, separately, its best-effort Slack direct message. A Slack message whose recipient cannot be read from the contact store counts as `result="failed"`. A person with no way to be reached inline counts nothing. A Slack message skipped because too many were already in flight also counts nothing: it is only logged as a warning, and the email is unaffected.
-- **Dispatcher attempts:** a capped job counts in `delivery_capped_total` and also as `result="dead"`.
-- **Queue gauge:** read from the store on each scrape, with a 2-second timeout. Only one read runs at a time: a scrape that arrives during another one leaves the gauge lines out. If the read fails, its lines are left out, the rest of the answer is still 200, and a warning is logged. `dead` includes failed critical deliveries from the delivery log, and stays until a person retries them.
+- **Decisions** are counted once, at ingest.
+  - A redelivery counts nothing.
+  - A failed request counts nothing.
+  - With `ATTENTION_ASYNC=true`, an event that the worker decides later shows as `queued`.
+- **Inline deliveries:**
+  - A console critical event counts as one delivery, for every channel it reaches.
+  - An app (tenant) critical event counts its inline email. It also counts its best-effort Slack direct message, as a separate delivery.
+  - A Slack message counts as `result="failed"` when its recipient cannot be read from the contact store.
+  - A person who cannot be reached inline counts nothing.
+  - A Slack message that is skipped, because too many Slack messages run at the same time, counts nothing. The service logs only a warning. The email is not affected.
+- **Dispatcher attempts:** a capped job counts in `delivery_capped_total`. It also counts as `result="dead"`.
+- **Queue gauge:**
+  - The service reads the queue from the store at each scrape. The read has a timeout of 2 seconds.
+  - Only one read runs at a time. A scrape that starts during another read leaves out the gauge lines.
+  - If the read fails, the service leaves out the gauge lines. The rest of the answer is still 200. The service logs a warning.
+  - `dead` counts the failed critical deliveries in the delivery log. They stay counted until a person retries them.
 
 ## Several processes
 
-- **Counters:** add them, for example `sum by (class, status) (rate(attention_decisions_total[5m]))`.
-- **`delivery_queue_jobs`:** every process reads the same database and reports the same numbers. Use `max by (status) (delivery_queue_jobs)`, never `sum`.
+- **Counters:** sum them across processes. For example: `sum by (class, status) (rate(attention_decisions_total[5m]))`.
+- **`delivery_queue_jobs`:** each process reads the same database, so each reports the same numbers. Use `max by (status) (delivery_queue_jobs)`. Do not use `sum`.
 
 ## PromQL examples
 
@@ -72,11 +86,11 @@ sum by (class) (rate(attention_decisions_total[5m]))
 | Queue growing | `max(delivery_queue_jobs{status="pending"}) > 100` for 15 minutes |
 | Spans dropped | `sum(increase(span_export_spans_total{result="dropped"}[15m])) > 0` |
 
-Choose the thresholds for your own traffic.
+Set the thresholds for your own traffic.
 
 ## Scraping
 
-`/metrics` needs the API key or a signed-in session. Prometheus sends the key as a Bearer token from a file:
+`/metrics` needs the API key or a signed-in session. Configure Prometheus to send the key as a Bearer token. Prometheus reads the token from a file:
 
 ```yaml
 authorization:
@@ -84,4 +98,6 @@ authorization:
   credentials_file: /etc/prometheus/attention-api-key
 ```
 
-`deploy/prometheus/prometheus.yml` is a complete example, and `deploy/grafana/attention-overview.json` is a Grafana dashboard to import (choose your Prometheus data source). No Prometheus or Grafana container ships with the project.
+- `deploy/prometheus/prometheus.yml` is a complete example.
+- `deploy/grafana/attention-overview.json` is a Grafana dashboard. Import it, then choose your Prometheus data source.
+- No Prometheus or Grafana container ships with the project.

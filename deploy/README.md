@@ -15,4 +15,4 @@ To run everything in containers instead (PostgreSQL, Redis, the Go service and t
 
 ## Metrics
 
-`prometheus/prometheus.yml` is an example scrape configuration and `grafana/attention-overview.json` a dashboard to import. No Prometheus or Grafana container ships with the project. See [docs/metrics.md](../docs/metrics.md).
+`prometheus/prometheus.yml` is an example scrape configuration. `grafana/attention-overview.json` is a dashboard to import. No Prometheus or Grafana container ships with the project. See [docs/metrics.md](../docs/metrics.md).

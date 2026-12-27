@@ -1,18 +1,18 @@
 # metrics
 
-Counters, one gauge and latency histograms rendered in the Prometheus text format (no client library). Every name, type and label is documented in `docs/metrics.md`; a test fails when the two differ.
+The package renders counters, one gauge and latency histograms in the Prometheus text format. It uses no client library. Each name, type and label is documented in `docs/metrics.md`. A test fails when the two differ.
 
-- `ObserveRequest(route, status, duration)` - route must be a fixed pattern, never the raw path.
-- `Decided`, `BudgetChecked`, `InlineDelivered` - `pipeline.Recorder`.
-- `DeliveryAttempted`, `DeliveryCapped` - `delivery.Recorder`.
-- `DigestStored` - `attention.DigestRecorder`.
-- `SetQueueDepth`, `SetSpanStats` - values read at scrape time; set them while wiring.
-- `WritePrometheus(ctx, w)` - served by `GET /metrics`. An error means only the queue gauge was left out. Only one queue read runs at a time: a scrape that arrives during one leaves the gauge out without reading.
+- `ObserveRequest(route, status, duration)`: the route must be a fixed pattern. Never use the raw path.
+- `Decided`, `BudgetChecked`, `InlineDelivered`: methods of `pipeline.Recorder`.
+- `DeliveryAttempted`, `DeliveryCapped`: methods of `delivery.Recorder`.
+- `DigestStored`: the method of `attention.DigestRecorder`.
+- `SetQueueDepth`, `SetSpanStats`: values read at scrape time. Set them while the service is wired.
+- `WritePrometheus(ctx, w)`: served by `GET /metrics`. An error means that only the queue gauge was left out. Only one queue read runs at a time. A scrape that arrives during one read leaves the gauge out and does not read the queue.
 
-The counters are lock-free atomic increments over closed label sets, built at start-up, so every series exists from zero and no value outside the set can become a label. A nil `*Registry` ignores every call.
+The counters are lock-free atomic increments. Their label sets are closed and built at start-up. Every series exists from zero. No value outside a set can become a label. A nil `*Registry` ignores every call.
 
 `CallbackDead()` counts a tenant callback that was dead-lettered; it is rendered as `callbacks_dead_total` (milestone 40b-2). It has no labels on purpose: a tenant or URL label would be unbounded and could leak.
 
-`docs/contract/providers/metrics-render.txt` holds the render of a fixed registry, so another implementation can be compared byte for byte.
+`docs/contract/providers/metrics-render.txt` holds the render of a fixed registry. Another implementation can be compared with it, byte for byte.
 
 Compute P99 in Prometheus: `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))`.

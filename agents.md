@@ -89,9 +89,13 @@ Things that have broken, or will break, if forgotten.
 - **Upgrade order is Go first.** Java waits up to 60 seconds for the schema, then refuses to start without `events.tenant_id`. A Java-only deploy against an old schema fails.
 - **Java never migrates.** If Java needs a column, the Go migration adds it first, in an earlier or the same PR.
 - **Two services, one database, two dispatchers.** Both claim `delivery_jobs`. A job goes to whichever claims first and is dead-lettered by a service missing that channel. Run one implementation per database, or configure both alike.
-- **Tenant isolation (40a-3).** Every console read, claim, retry and delete on `events`, `delivery_jobs`, `notification_state`, `event_trail`, `digests`, `feedback`, `overrides`, `learning_suggestions`, `learning_adjustments` filters `tenant_id = 'default'`, in **both** services. A new console query that forgets it leaks tenant rows. Deliberate exceptions: the dedup id check, the retention purge, the daily SMS cap, the queue gauge of `/metrics` (`delivery.Store.Depth`: whole-deployment counts by status, no tenant label).
+- **Tenant isolation (40a-3).** Every console read, claim, retry and delete on `events`, `delivery_jobs`, `notification_state`, `event_trail`, `digests`, `feedback`, `overrides`, `learning_suggestions`, `learning_adjustments` filters `tenant_id = 'default'`, in **both** services. A new console query that forgets it leaks tenant rows. Deliberate exceptions:
+  - the dedup id check;
+  - the retention purge;
+  - the daily SMS cap;
+  - the queue gauge of `/metrics` (`delivery.Store.Depth`). It counts the whole deployment by status, with no tenant label.
 - **Tenant `default` is refused on every `/v1/` endpoint** in any letter case. Tenant ids are validated, never trimmed or case-folded. An object of another tenant answers 404, same as an unknown id.
-- **In-memory stores now filter tenants like PostgreSQL (40a-4b).** `event` and `delivery` list, claim, count and requeue only tenant `default` in memory too, and one contract (`tenantContract`, `lifecycleContract`) runs on both. A new store method must keep that, and must say whether it is a deliberate exception (`Exists`, `CountSent`, `Depth`, the retention purge).
+- **In-memory stores now filter tenants like PostgreSQL (40a-4b).** `event` and `delivery` list, claim, count and requeue only tenant `default` in memory too, and one contract (`tenantContract`, `lifecycleContract`) runs on both. A new store method must keep that rule. It must say whether it is a deliberate exception: `Exists`, `CountSent`, `Depth` or the retention purge.
 - **Tenant jobs need a Go dispatcher with a contact directory.** `Dispatcher.Claim` takes tenant `default` only; `ClaimTenant` runs only when `WithRecipients` is wired, and tenant jobs are email only, sent to the address read from `contacts` at send time. Java never claims them.
 - **Upserts on `overrides.scope_key` and learning ids are not tenant-filtered.** Tenant keys must never collide with a console key.
 - **Shared rules files.** Java refuses rules using `payloadMatch` or per-rule `channels`. Don't share such a `rules.yaml` with Java.

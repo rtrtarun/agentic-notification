@@ -32,7 +32,7 @@ The single place that says **what is built, what was proven, what is open and wh
 | `traceparent` propagation, spans and OTLP span export | Yes (M39c export) | Yes (M39c, contract 18) | Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; read back from Jaeger 2.11.0 by `scripts/verify_jaeger.py` (39d) |
 | `/v1` tenant API for app integrations (contacts, rules, notify, preferences, feedback and analytics, callbacks and action links, learning suggestions, in-app feed, Slack direct messages) | Yes (M40a-1 to 40d-2, contract 19 to 27) | **No** (Go only; Java reads and claims only tenant `default` since 40a-3; not scheduled) | [app-integration.md](app-integration.md), [milestones/milestone-40.md](milestones/milestone-40.md) |
 | SMS, Novu, channels API | Yes | **No** (M41) | |
-| Metrics (`GET /metrics`: decisions, budget, digests, inline and dispatcher deliveries, queue gauge, span export) | Yes (M42a, contract 30, Go only) | **No** until M42b (no `/metrics` route in Java yet) | [metrics.md](metrics.md), [milestones/milestone-42.md](milestones/milestone-42.md) |
+| Metrics (`GET /metrics`: decisions, budget, digests, inline and dispatcher deliveries, queue gauge, span export) | Yes (M42a, contract 30, Go only) | **No** until M42b. Java has no `/metrics` route yet | [metrics.md](metrics.md), [milestones/milestone-42.md](milestones/milestone-42.md) |
 | Analytics (`/api/analytics`, `/api/activity`) | Yes | **No** (M42c) | |
 | Inbox, event retention | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |

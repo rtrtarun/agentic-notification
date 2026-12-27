@@ -740,7 +740,9 @@ Newest first. `limit` is 1 to 500 (default 100). The raw `payload` is deliberate
 
 ### 11.6 Metrics
 
-The Go service serves `GET /metrics` in the Prometheus text format, behind the API key or a session. The request metrics (`http_requests_total{route,code}`, `http_request_duration_seconds`, `notifications_accepted_total`) are joined in milestone 42a by decision, budget, digest and delivery counters, the span exporter's counts and one queue gauge. [metrics.md](metrics.md) is the reference for every name, label and reporter. Label values come from closed sets, so scanners cannot create unbounded cardinality, and no metric carries a tenant, person, event or address. The counters only observe; nothing reads them to decide. The Java service does not serve `/metrics` yet (milestone 42b).
+The Go service serves `GET /metrics` in the Prometheus text format. The route needs the API key or a session. Milestone 42a adds decision, budget, digest and delivery counters, the span exporter's counts and one queue gauge. The request metrics (`http_requests_total{route,code}`, `http_request_duration_seconds`, `notifications_accepted_total`) were already there. [metrics.md](metrics.md) is the reference for every name, label and reporter.
+
+Label values come from closed sets, so scanners cannot create unbounded cardinality. No metric carries a tenant, person, event or address. The counters only observe. Nothing reads them to decide. The Java service does not serve `/metrics` yet (milestone 42b).
 
 ### 11.7 Configuration
 

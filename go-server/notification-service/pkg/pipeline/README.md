@@ -33,4 +33,10 @@ The attention worker (milestone 29): `Handle` can defer the attention step with 
 
 ## Metrics (milestone 42a)
 
-`WithRecorder(Recorder)` counts, and never decides: `Decided` once per decision returned by `Handle` (not for a redelivery or an error), `BudgetChecked` for each budget consultation (never for a critical event) and `InlineDelivered` for each finished inline delivery of a critical event, including the background Slack message of a tenant one (a failed read of the person's Slack id counts as a failed delivery). Calls are in-memory and come after the delivery or decision they report. `recorder_test.go` proves a critical event is delivered and stored identically with and without it.
+`WithRecorder(Recorder)` counts. It never decides.
+
+- `Decided`: once for each decision that `Handle` returns. Not for a redelivery or an error.
+- `BudgetChecked`: for each budget check. Never for a critical event.
+- `InlineDelivered`: for each finished inline delivery of a critical event. This includes the background Slack message of a tenant critical event. A failed read of the person's Slack id counts as a failed delivery.
+
+The calls are in memory. Each call comes after the delivery or decision that it reports. `recorder_test.go` proves that a critical event is delivered and stored in the same way, with or without the recorder.
