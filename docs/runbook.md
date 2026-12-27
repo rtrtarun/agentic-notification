@@ -97,6 +97,9 @@ Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitH
 Look up the `request_id` in the logs. `deliver critical event` means every channel failed (the error lists each one); GitHub will redeliver and the retry runs again. `persist event` means PostgreSQL is failing; check the database. A failed attempt does not mark the event as seen, so the retry is processed, not dropped.
 
 ### Critical alerts are not arriving
+- A disconnect of the sender does not stop a critical send. The send has its own 60-second deadline, not `REQUEST_TIMEOUT`.
+- GitHub can show a timeout for an alert that the service sent. A redelivery gets `503` during the send and `200 duplicate` after it.
+- A shutdown waits only 10 seconds. It can stop a send. The first retry after the 2-minute lease then sends the alert.
 - Startup log `no delivery channel configured`: set `SMTP_*` plus `DEFAULT_NOTIFY_EMAIL`, or `SLACK_WEBHOOK_URL` / `TEAMS_WEBHOOK_URL`.
 - Webhook error `webhook target resolves to a blocked address`: the URL points at a private or loopback address. Only public hosts are allowed.
 - Each channel is tried independently; one failing channel does not stop the others, so check every error in the logged message.

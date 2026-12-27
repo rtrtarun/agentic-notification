@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix (critical invariant): the service now sends a critical alert when the caller disconnects during the send.
+  - Cause: the send used the context of the HTTP request. A disconnect or `REQUEST_TIMEOUT` stopped SMTP. It also stopped the SMTP fallback behind Novu. GitHub stops after 10 seconds and does not redeliver automatically.
+  - Change: the send keeps the values of the request, but not its cancellation. It has its own 60-second deadline (`criticalDeliveryTimeout`). This applies to console events and tenant events.
+  - The service writes the delivery log row with a new 2-second context.
+  - No change: standard events, background events, `POST /notify` and MCP `notify`. The last two have no attention class.
+  - `critical-invariant-guard` result: pass with notes.
+  - Known limit: Novu can hang with about 6 or more recipients. Then the 60 seconds end before the service tries SMTP. A follow-up can give Novu a separate time limit.
+  - Known limit: a disconnect before the send still stops the request, as before. Examples are a disconnect during `Lookup` or during the tenant `Rules.List`.
 - Milestone 45a: critical events are reserved before they are sent (Go, `feature/m45a-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
   - **Double send fixed (finding F2, Go only).** Two deliveries of one critical event at the same time sent it twice. The duplicate check and the save were two separate steps.
   - A critical event is now stored with status `sending` and a 2-minute lease before it is sent. After the send, it is completed with status `sent`.

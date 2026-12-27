@@ -27,6 +27,10 @@ Each phase has its own pull request against `master`. Each phase stops for revie
   - The request continues for an absent event or a stale event. The service takes over a stale reservation. It logs the takeover at warn, with the event id.
 - **A failed `Reserve` sends anyway.** See the owner decision below.
 - **`Reserve` does not stop with the request.** It runs without the request cancellation. It has a limit of 5 seconds. The service defers the release, so a panic also releases the reservation.
+- **The send continues after the request** (fix after 45a). The send ignores the cancellation of the request. It has a limit of 60 seconds (`criticalDeliveryTimeout`). A caller that disconnects does not lose the alert.
+  - `critical-invariant-guard` result for this fix: pass with notes.
+  - Known limit: Novu can hang with about 6 or more recipients. Then the 60 seconds end before the service tries SMTP. A follow-up can give Novu a separate time limit.
+  - Known limit: a disconnect before the send still stops the request, as before. Examples are a disconnect during `Lookup` or during the tenant `Rules.List`.
 - **A failed `Complete` also releases.** The send succeeded, but the final write failed. The service releases the reservation, so the retry sends again. This is the at-least-once rule that the runbook states.
 - **Fresh cleanup context.** `Complete` and `Release` run with a new 2-second context. A cancelled request cannot leave a sent alert with status `sending`.
 - **Non-critical events.** `Save` replaces a stale reservation. It uses the same rule as `Reserve`. It leaves a live reservation alone. The delivery of standard events is unchanged.
@@ -94,6 +98,8 @@ Test names below were found in the worktree.
   - `TestCriticalStaleReservationIsTakenOver`
   - `TestCriticalReserveFailureStillSends`, `TestTenantCriticalReserveFailureStillSends`, `TestCriticalReserveFailureThenSendFailureKeepsRetryPossible`
   - `TestCriticalCompleteFailureReleasesAndResends` and its tenant version, `TestCriticalCancelledAfterSendStillCompletes`, `TestCriticalCancelDuringReserveDoesNotLockTheEvent`, `TestCriticalPanicInSendReleases`, `TestCriticalFailedReleaseIsTakenOverAfterLease`, `TestTenantCriticalStaleReservationIsTakenOver`
+  - `TestCriticalCancelDuringReserveDoesNotLockTheEvent` expects one provider send. A cancel during `Reserve` no longer stops the send.
+- **Hang-up fix:** `pkg/pipeline/hangup_test.go`: `TestCriticalEmailFallsBackWhenTheCallerHangsUp`, `TestTenantCriticalEmailFallsBackWhenTheCallerHangsUp`, `TestCriticalDeliveryDeadlineBoundsAHangingProvider`. `pkg/server/hangup_test.go`: `TestCriticalWebhookIsDeliveredWhenTheClientDisconnects`.
   - `TestStandardConcurrentRedeliveryQueuesOnce`
   - `TestCriticalReservationKeepsTheInvariant`: a critical event under concurrent `Handle` calls. The test uses a classifier spy, a dedup that reports a duplicate, an exhausted budget, muting preferences and overrides that say "never". The event is sent once, and inline. It is never classified, merged, budgeted or queued. Its status is `sent`.
 - **Server:** `pkg/server/reservation_test.go`. `TestEntryPointsAnswerInProgressForAnEventBeingSent` checks the `503` and `Retry-After: 5` on each entry point in the API table. `TestReserveErrorStillSendsAndAnswersFromTheSave` checks that the alert is sent on each entry point. The answer follows the save.

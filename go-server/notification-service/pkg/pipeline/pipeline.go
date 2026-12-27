@@ -35,8 +35,14 @@ var ErrDeliveryInProgress = errors.New("event is being delivered; retry shortly"
 // that finish a reservation.
 const forgetTimeout = 2 * time.Second
 
-// criticalLease is how long a reservation of a critical event holds. It is longer than any
-// whole request, so a live send is never taken over; after a crash, the first retry once it has
+// criticalDeliveryTimeout bounds the inline delivery of a critical event, which does not follow
+// the caller's cancellation. It leaves room for Novu's 10 second timeout on several recipients
+// (or one webhook, Slack or SMS call) and then the SMTP fallback, which has no timeout of its own,
+// and it stays well inside criticalLease.
+const criticalDeliveryTimeout = 60 * time.Second
+
+// criticalLease is how long a reservation of a critical event holds. It is longer than the
+// reservation, the delivery and the writes after it together, so a live send is never taken over; after a crash, the first retry once it has
 // passed sends the alert.
 const criticalLease = 2 * time.Minute
 
@@ -147,6 +153,8 @@ type Pipeline struct {
 	// slackInFlight counts the best-effort Slack sends of critical tenant events (tenant_slack.go), to cap and drain them; slackTimeout overrides their timeout in tests.
 	slackInFlight atomic.Int64
 	slackTimeout  time.Duration
+	// criticalTimeout overrides criticalDeliveryTimeout in tests.
+	criticalTimeout time.Duration
 }
 
 func New(
@@ -277,7 +285,7 @@ func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, er
 	dedupSpan.End(nil)
 
 	if evt.AttentionClass == event.AttentionCritical {
-		err := p.sendReserved(ctx, &evt, stale, func() error {
+		err := p.sendReserved(ctx, &evt, stale, func(ctx context.Context) error {
 			err := p.deliverCritical(ctx, evt)
 			p.recorder.InlineDelivered(err == nil)
 			p.logDirect(ctx, evt, err)
@@ -337,10 +345,23 @@ func (p *Pipeline) checkRedelivery(ctx context.Context, id string) (stale bool, 
 }
 
 // sendReserved delivers a critical event once, however many requests carry it: it reserves the
-// id, runs send inline, then stores the decision send left in evt. If send or the store fails, or
+// id, runs deliver inline, then stores the decision deliver left in evt. If send or the store fails, or
 // either panics, the reservation is released so the sender's retry is processed afresh. A store
 // that cannot write the reservation does not block the alert (see sendUnreserved).
-func (p *Pipeline) sendReserved(ctx context.Context, evt *event.Event, stale bool, send func() error) error {
+//
+// deliver is given a context that keeps ctx's values but not its cancellation or deadline: a
+// caller that hangs up (GitHub gives up on a webhook after about 10 seconds) must not stop the
+// alert. criticalDeliveryTimeout bounds it instead.
+func (p *Pipeline) sendReserved(ctx context.Context, evt *event.Event, stale bool, deliver func(context.Context) error) error {
+	send := func() error {
+		timeout := p.criticalTimeout
+		if timeout <= 0 {
+			timeout = criticalDeliveryTimeout
+		}
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		return deliver(sctx)
+	}
 	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), reserveTimeout)
 	defer rcancel()
 	if err := p.eventRepo.Reserve(rctx, *evt, criticalLease); err != nil {
@@ -431,11 +452,14 @@ func (p *Pipeline) logDirect(ctx context.Context, evt event.Event, sendErr error
 	p.logDirectMessage(ctx, &evt, deliveryMessage(evt), sendErr)
 }
 
-// logDirectMessage records an inline delivery of m. Its failure is only logged.
+// logDirectMessage records an inline delivery of m. Its failure is only logged. It writes on its
+// own short context, so a delivery that used up its deadline still leaves its record.
 func (p *Pipeline) logDirectMessage(ctx context.Context, evt *event.Event, m delivery.Message, sendErr error) {
 	if p.outbox == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forgetTimeout)
+	defer cancel()
 	if err := p.outbox.RecordDirect(ctx, m, p.deliverySvc.ProviderName(), sendErr); err != nil {
 		p.logger.Warn("log critical delivery failed", "event_id", evt.ID, "error", delivery.RedactError(err))
 	}
