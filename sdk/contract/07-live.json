@@ -1,0 +1,92 @@
+{
+  "name": "against the real Go service: rules decide, a critical step is delivered inline, a re-sent step is a duplicate, the trace keeps its order and notify is accepted",
+  "mode": "live",
+  "cases": [
+    {
+      "name": "a run of steps is accepted; a step that says critical without a matching rule is standard",
+      "client": { "agentName": "sdk-live-agent", "raiseErrors": true },
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "sdk-live-1" } },
+        { "call": "run.plan", "args": { "tokensIn": 100, "tokensOut": 20, "costUsd": 0.001 } },
+        { "call": "run.tool", "args": { "toolName": "web_search", "outcome": "ok" } },
+        { "call": "run.event", "args": { "eventType": "agent.note", "stepKind": "reflect", "severity": "critical" } }
+      ],
+      "expect": {
+        "result": { "status": "accepted", "eventId": "sdk-live-1-003", "traceId": "sdk-live-1", "attentionClass": "standard",
+                    "decisionState": { "status": "queued", "reason": "no matching rule, default standard" } }
+      }
+    },
+    {
+      "name": "an agent.incident step matches the locked critical rule and is sent in the same call",
+      "client": { "agentName": "sdk-live-agent", "raiseErrors": true },
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "sdk-live-2" } },
+        { "call": "run.event", "args": { "eventType": "agent.incident", "severity": "info", "payload": { "detail": "the agent stopped" } } }
+      ],
+      "expect": {
+        "result": { "status": "accepted", "eventId": "sdk-live-2-001", "traceId": "sdk-live-2", "attentionClass": "critical",
+                    "decisionState": { "status": "sent", "matchedRule": "sdk-live-agent-incident" } }
+      }
+    },
+    {
+      "name": "a step sent again with the same id is a duplicate",
+      "client": { "agentName": "sdk-live-agent", "raiseErrors": true },
+      "steps": [
+        { "call": "run.start", "args": { "traceId": "sdk-live-1" } },
+        { "call": "run.plan", "args": {} }
+      ],
+      "expect": { "result": { "status": "duplicate", "eventId": "sdk-live-1-001" } }
+    },
+    {
+      "name": "trace returns the run's steps in order, each a child of the one before",
+      "client": { "raiseErrors": true },
+      "steps": [ { "call": "trace", "args": { "traceId": "sdk-live-1" } } ],
+      "expect": {
+        "result": {
+          "traceId": "sdk-live-1", "agentName": "sdk-live-agent", "steps": 3,
+          "stepList": [
+            { "eventId": "sdk-live-1-001", "stepKind": "plan", "tokensIn": 100, "tokensOut": 20, "depth": 0 },
+            { "eventId": "sdk-live-1-002", "parentEventId": "sdk-live-1-001", "stepKind": "tool_call", "toolName": "web_search", "attempt": 1, "depth": 1 },
+            { "eventId": "sdk-live-1-003", "parentEventId": "sdk-live-1-002", "stepKind": "reflect", "attentionClass": "standard", "depth": 2 }
+          ]
+        }
+      }
+    },
+    {
+      "name": "traces lists the most recently active run first",
+      "client": { "raiseErrors": true },
+      "steps": [ { "call": "traces", "args": { "limit": 1 } } ],
+      "expect": { "result": [ { "traceId": "sdk-live-2", "worstClass": "critical" } ] }
+    },
+    {
+      "name": "explain says why the incident was critical",
+      "client": { "raiseErrors": true },
+      "steps": [ { "call": "explain", "args": { "eventId": "sdk-live-2-001" } } ],
+      "expect": { "result": { "eventId": "sdk-live-2-001", "explanation": "$regex:sdk-live-agent-incident" } }
+    },
+    {
+      "name": "an unknown trace is a 404 with the service's text",
+      "client": { "raiseErrors": true },
+      "steps": [ { "call": "trace", "args": { "traceId": "sdk-live-missing" } } ],
+      "expect": { "error": { "status": 404, "messageContains": "trace not found" } }
+    },
+    {
+      "name": "a step the service refuses gives its text",
+      "client": { "raiseErrors": true },
+      "steps": [ { "call": "publish", "args": { "event": { "eventType": "agent.plan", "severity": "urgent" } } } ],
+      "expect": { "error": { "status": 400, "messageContains": "severity must be info, low, medium, high or critical" } }
+    },
+    {
+      "name": "a wrong key is refused with the fixed text, and the key is not shown",
+      "client": { "apiKey": "sdk-live-wrong-key", "raiseErrors": true },
+      "steps": [ { "call": "traces", "args": {} } ],
+      "expect": { "error": { "status": 401, "messageContains": "the API key was rejected" } }
+    },
+    {
+      "name": "notify is accepted",
+      "client": { "raiseErrors": true },
+      "steps": [ { "call": "notify", "args": { "agentName": "sdk-live-agent", "title": "SDK live run", "message": "the contract passed" } } ],
+      "expect": { "result": { "status": "accepted" } }
+    }
+  ]
+}
