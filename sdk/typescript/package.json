@@ -1,0 +1,37 @@
+{
+  "name": "@agentpulse/sdk",
+  "version": "0.1.0",
+  "description": "AgentPulse SDK for TypeScript and Node.js: report the steps of an AI agent's run and send plain notifications. Server-side only.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "test:live": "vitest run test/contract.test.ts -t \"live contract\"",
+    "example": "tsc -p tsconfig.example.json && node build/example/example.js"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@vitest/coverage-v8": "4.1.12",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}

@@ -409,7 +409,7 @@ The table lists the fifteen packages of the original pipeline. The service now h
 
 **Other deployables:** `apps/web` (the console, below), `java-server/notification-service` (parallel Java service), `deploy/`, `k8s/`, `docker-compose.yml`.
 
-**SDKs:** `sdk/python` (the Python SDK) and `sdk/contract` (the language-neutral SDK test contract, milestone 44a). Each SDK passes the contract against a fake server, and its CI job runs the live file against the real Go service. See [../sdk/README.md](../sdk/README.md).
+**SDKs:** `sdk/python` (the Python SDK), `sdk/typescript` (the TypeScript SDK for Node.js 18 or later, server-side only, milestone 44b) and `sdk/contract` (the language-neutral SDK test contract, milestone 44a). Each SDK passes the contract against a fake server, and its CI job runs the live file against the real Go service. See [../sdk/README.md](../sdk/README.md).
 
 ### 9.1 Web console (`apps/web`)
 
@@ -822,7 +822,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Step | Goal |
 |---|---|
 | **Verify against real services** | Run PostgreSQL, Redis, Ollama, Claude, Novu, SNS, an OpenID provider and a real MCP client against the code; record results; fix what they find. Get the CI run green end to end, including `-race` and the coverage gate |
-| **SDKs for other languages** | Documented only (2026-11-07): TypeScript/JavaScript, Go and Java first, modelled on the Python SDK (never breaks the agent, never decides severity, tested against a fake server and the real binary). No language order or build approach chosen; see `roadmap.md` |
+| **SDKs for other languages** | Milestone 44: hand-written SDKs held to one test contract (`sdk/contract`). TypeScript is built (44b, `sdk/typescript`). Go is next (44c). Java, .NET and Ruby are not planned |
 | **Per-person delivery** | Resolve a person's address at send time without storing it in jobs; deliver personal digests; per-person schedules and budgets |
 | **Console completeness** | Screens for predicates, per-rule channels, personal preferences and "my digest"; translations for the newer screens; component-level tests |
 | **Queue and scale** | Move the worker and delivery from polling to NATS (or another queue) if polling stops being enough; share the circuit breaker across replicas |

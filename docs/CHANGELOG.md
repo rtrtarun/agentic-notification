@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 44b: the TypeScript SDK (`feature/m44b-typescript-sdk`; record: [milestones/milestone-44.md](milestones/milestone-44.md#phase-44b-what-was-built); README: [sdk/typescript](../sdk/typescript/README.md)).
+  - New `sdk/typescript`: the SDK for Node.js 18 or later, server-side only, ESM with `.d.ts` types. It has no runtime dependencies.
+  - It has the behaviour of the Python SDK: chained steps, timed tool calls, `withRun`, `notify`, `traces`, `trace` and `explain`.
+  - By default a failure resolves to `null` and goes to the logger. With `raiseErrors: true`, it rejects with `AgentPulseError { status, retryAfter }`. The SDK never retries and never follows a redirect.
+  - Each request has `User-Agent: agentpulse-typescript/0.1.0`. The key is never in a log record or an error text.
+  - It passes every file of the SDK contract: 53 fake-mode cases, and the 10 live cases against the real Go service.
+  - New CI job `typescript-sdk` (Node 20): no runtime dependencies, `tsc --noEmit`, Vitest with an 80 percent coverage gate, the build and the live run.
+  - Not published to a registry. No service, database or contract change.
 - Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
   - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
   - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.
