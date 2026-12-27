@@ -3,6 +3,7 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Docs fix: `agents.md` section 4 and `docs/manual/features.md` said that the Java service refuses rules with `payloadMatch` or per-rule `channels`. This is false since milestone 37a. Both services accept them, and contract file `11` runs on both. The text is now correct. No code change.
 - Milestone 47h: the Rules screen now edits payload conditions and channels (console, `feature/m47h-rule-predicates-ui`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
   - An admin can add, change and remove a maximum of five payload conditions for each rule.
   - An admin can select channels for a rule. The list comes from `/api/channels`.
