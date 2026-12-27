@@ -37,6 +37,7 @@ import com.agentpulse.notification.infrastructure.LearningStores;
 import com.agentpulse.notification.infrastructure.TuningStores;
 import com.agentpulse.notification.infrastructure.MemoryAccountStore;
 import com.agentpulse.notification.infrastructure.MemoryStores;
+import com.agentpulse.notification.infrastructure.Metrics;
 import com.agentpulse.notification.infrastructure.OtlpExporter;
 import com.agentpulse.notification.infrastructure.PostgresAccountStore;
 import com.agentpulse.notification.infrastructure.PostgresDeliveryStore;
@@ -128,6 +129,11 @@ public final class Main {
             }
         }
 
+        Metrics metrics = new Metrics().withQueueDepth(deliveryStore::depth);
+        if (spanExporter != null) {
+            metrics.withSpanStats(spanExporter::stats);
+        }
+
         PolicyEngine engine = new PolicyEngine(List.of());
         RulesService rules = new RulesService(ruleStore, engine, seed);
 
@@ -174,12 +180,13 @@ public final class Main {
                 .withBudget(budget)
                 .withOutbox(outbox)
                 .withCriticalTargets(targets)
-                .withTracer(tracer);
+                .withTracer(tracer)
+                .withRecorder(metrics);
         if (config.attentionClassify()) {
             pipeline.withClassifier(GuardedClassifier.of(heuristic));
         }
         Digests.Generator digests = new Digests.Generator(() -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW), digestStore,
-                heuristic, heuristic, clock);
+                heuristic, heuristic, clock).withRecorder(metrics);
         Digests.Scheduler digestScheduler = new Digests.Scheduler(digests, config.attentionDigestEvery());
         Learning.Service learning = new Learning.Service(learningRepository, feedbackStore::list,
                 () -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW), Learning.ruleEditor(rules), overrides::upsert,
@@ -197,7 +204,8 @@ public final class Main {
         Tuning.Background tuningBackground = new Tuning.Background(tuner, config.learningTrainEvery());
         Dispatcher dispatcher = new Dispatcher(deliveryStore, targets, byChannel, clock,
                 Dispatcher.DEFAULT_MAX_ATTEMPTS, Dispatcher.DEFAULT_BACKOFF_BASE)
-                .withDailyCap(Targets.SMS, config.sms().dailyLimit());
+                .withDailyCap(Targets.SMS, config.sms().dailyLimit())
+                .withRecorder(metrics);
 
         if (config.githubWebhookSecret().isEmpty() && config.allowUnsignedWebhooks()) {
             LOG.warn("GITHUB_WEBHOOK_SECRET unset; accepting unsigned webhooks (ALLOW_UNSIGNED_WEBHOOKS=true)");
@@ -212,6 +220,7 @@ public final class Main {
                 .withLearning(learning, accounts)
                 .withTuning(tuner, accounts, config.learningTrainEvery())
                 .withTracer(tracer)
+                .withMetrics(metrics)
                 .withChannels(channelSettings, new com.agentpulse.notification.application.Channels.Tester(provider, channelSettings,
                         com.agentpulse.notification.application.Channels.TEST_GAP, clock))
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()

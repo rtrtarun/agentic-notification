@@ -1,6 +1,6 @@
 # Metrics
 
-`GET /metrics` answers in the Prometheus text format (`text/plain; version=0.0.4`). Only the Go service answers on this route. The Java service uses the same names in milestone 42b.
+`GET /metrics` answers in the Prometheus text format (`text/plain; version=0.0.4`). The Go service and the Java service answer on this route with the same names. [Java differences](#java-differences) lists what differs.
 
 The metrics describe the **whole deployment**. All tenants are counted together. No label contains a tenant, a person, an event, a rule, a repository, an address or a raw path.
 
@@ -58,6 +58,17 @@ Counters are kept in memory for each process. They start at zero. Every series o
   - Only one read runs at a time. A scrape that starts during another read leaves out the gauge lines.
   - If the read fails, the service leaves out the gauge lines. The rest of the answer is still 200. The service logs a warning.
   - `dead` counts the failed critical deliveries in the delivery log. They stay counted until a person retries them.
+
+## Java differences
+
+The names, help texts, labels, buckets and order are the same. A shared fixture proves it: `docs/contract/providers/metrics-render.txt`. The Java values differ in these cases:
+
+- `callbacks_dead_total` is always zero. The Java service sends no tenant callbacks.
+- `delivery_inline_total` counts only console critical events. The Java service has no `/v1` API.
+- `attention_budget_checks_total` counts only the pipeline. The Java service has no attention worker.
+- A path that the Java service does not serve, but that has a Go route label, counts as `code="4xx"`. An example is `/api/analytics`.
+
+In both services, a request for an unknown path is not counted.
 
 ## Several processes
 

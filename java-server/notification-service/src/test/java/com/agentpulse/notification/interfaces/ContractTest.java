@@ -21,6 +21,7 @@ import com.agentpulse.notification.infrastructure.FeedbackStores;
 import com.agentpulse.notification.infrastructure.LearningStores;
 import com.agentpulse.notification.infrastructure.MemoryAccountStore;
 import com.agentpulse.notification.infrastructure.MemoryStores;
+import com.agentpulse.notification.infrastructure.Metrics;
 import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
@@ -172,7 +173,9 @@ class ContractTest {
         Feedback.Store feedbackStore = new FeedbackStores.MemoryFeedback();
         Feedback.Service feedback = new Feedback.Service(feedbackStore,
                 id -> repository.listRecent(1000).stream().filter(e -> e.getId().equals(id)).findFirst(), overrides, Clock.systemUTC());
+        Metrics metrics = new Metrics().withQueueDepth(deliveries::depth);
         Pipeline pipeline = new Pipeline(engine, provider, repository)
+                .withRecorder(metrics)
                 .withCriticalTargets(targets)
                 .withOverrides(overrides)
                 .withDeduper(new MemoryDeduper(Duration.ofMinutes(10), Clock.systemUTC()))
@@ -189,12 +192,13 @@ class ContractTest {
         Tuning.Snapshot snapshot = new Tuning.Snapshot(Tuning.DEFAULT_MAX_AGE, Clock.systemUTC());
         Heuristic heuristic = new Heuristic().withTuning(snapshot);
         Digests.Store digestStore = new DigestStores.Memory();
-        Digests.Generator digests = new Digests.Generator(() -> repository.listRecent(1000), digestStore, heuristic, heuristic, ticking);
+        Digests.Generator digests = new Digests.Generator(() -> repository.listRecent(1000), digestStore, heuristic, heuristic, ticking).withRecorder(metrics);
         Tuning.Tuner tuner = new Tuning.Tuner(new TuningStores.MemoryAdjustments(), new TuningStores.MemoryRuns(), feedbackStore::list,
                 () -> repository.listRecent(1000), rules::list, snapshot, new Tuning.Config(5, 1, 20, null, null), Clock.systemUTC());
         tuner.refreshSnapshot();
         Channels.Settings channelSettings = Main.channelSettings(config);
         return new HttpApi(config, pipeline, repository, notify, rules, deliveries, Clock.systemUTC(), accounts, overrides, feedback)
+                .withMetrics(metrics)
                 .withLearning(new Learning.Service(new LearningStores.Memory(), feedbackStore::list,
                         () -> repository.listRecent(1000), Learning.ruleEditor(rules), overrides::upsert,
                         new Learning.Config(5, 0, null), Clock.systemUTC()), accounts)
@@ -294,6 +298,15 @@ class ContractTest {
             Map.Entry<String, JsonNode> h = it.next();
             assertEquals(h.getValue().asText(), response.headers().firstValue(h.getKey()).orElse(""),
                     step + ": header " + h.getKey());
+        }
+        // For bodies that are not JSON, as in the Go runner: each entry is one whole line.
+        for (JsonNode want : expect.path("textContains")) {
+            assertTrue(("\n" + response.body()).contains("\n" + want.asText() + "\n"),
+                    step + ": no line " + want.asText() + " in:\n" + response.body());
+        }
+        for (JsonNode never : expect.path("textAbsent")) {
+            assertFalse(response.body().contains(never.asText()),
+                    step + ": " + never.asText() + " must not appear in:\n" + response.body());
         }
         boolean needsJson = expect.has("json") || expect.has("absent") || expect.has("present") || expect.has("absentInEach")
                 || expect.has("textJson");

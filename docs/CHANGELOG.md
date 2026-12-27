@@ -3,6 +3,16 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 42b: the Java service serves `/metrics` and `/healthz`, and accepts a Bearer key (`feature/m42b-java-metrics`; record: [milestones/milestone-42.md](milestones/milestone-42.md)).
+  - `GET /metrics` uses the same names, help texts, labels, buckets and order as the Go service. It needs the API key or a session.
+  - The answers are 200, 401, 405 with `Allow: GET`, and 503. A queue that cannot be read leaves out only the gauge.
+  - `GET /healthz` gives the same answer as `GET /health`. It needs no key and has no trace.
+  - Each protected route accepts `Authorization: Bearer <key>`. `X-API-Key` wins when a request has both.
+  - The Java route labels are now the Go route labels. The request log writes a `/v1/` path as its route label.
+  - The counters only observe. A critical event is delivered and stored the same with and without them.
+  - A count that fails does not stop a save or a queue update. The service logs the first failure.
+  - `docs/contract/30-metrics.json` now runs on both services. It has new steps for the Bearer form and for `/notify`.
+  - No migration. No new setting. No new library.
 - Milestone 48f: live updates across Go replicas (`feature/m48f-live-updates`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
   - With `REDIS_URL` set, a console on one replica hears about events that a different replica decides.
   - The replicas send cues on the Redis pub/sub channel `stream:default`. A cue has no notification content.

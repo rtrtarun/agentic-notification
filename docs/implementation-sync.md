@@ -34,7 +34,7 @@ The single place that says **what is built, what was proven, what is open and wh
 | SMS (mock, HTTP and SNS gateways, daily cap) | Yes | Yes (41a; SNS in 41c, fixture `providers/sns-publish.json`) | SNS is tested with a fake server only. No real SNS call is verified (F9) |
 | Novu (email through the trigger API, SMTP fallback) | Yes | Yes (41b, fixture `providers/novu-trigger.json`) | Fakes only; a real Novu call is not verified (F9) |
 | Channels API (`GET /api/channels`, `POST /api/channels/{id}/test`) | Yes | Yes (41d, contract 29) | Tests run against loopback targets only; no real channel is verified (F9) |
-| Metrics (`GET /metrics`: decisions, budget, digests, inline and dispatcher deliveries, queue gauge, span export) | Yes (M42a, contract 30, Go only) | **No** until M42b. Java has no `/metrics` route yet | [metrics.md](metrics.md), [milestones/milestone-42.md](milestones/milestone-42.md) |
+| Metrics (`GET /metrics`: decisions, budget, digests, inline and dispatcher deliveries, queue gauge, span export) | Yes (M42a, contract 30) | Yes (M42b, contract 30, fixture `providers/metrics-render.txt`) | [metrics.md](metrics.md), [milestones/milestone-42.md](milestones/milestone-42.md) |
 | Analytics (`/api/analytics`, `/api/activity`) | Yes | **No** (M42c) | |
 | Inbox, event retention | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |
