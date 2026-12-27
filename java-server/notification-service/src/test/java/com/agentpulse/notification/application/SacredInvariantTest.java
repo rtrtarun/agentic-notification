@@ -598,4 +598,55 @@ class SacredInvariantTest {
             novu.stop(0);
         }
     }
+
+    // ---- text messages through Amazon SNS -----------------------------------------------------------------------
+
+    /** A critical event is texted inline through SNS, and an SNS failure fails its delivery loudly. */
+    @Test
+    void aCriticalEventIsTextedInlineThroughSnsAndAnSnsFailureFailsItLoudly() throws Exception {
+        var status = new java.util.concurrent.atomic.AtomicInteger(200);
+        List<String> bodies = java.util.Collections.synchronizedList(new ArrayList<>());
+        var sns = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        sns.createContext("/", x -> {
+            bodies.add(new String(x.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            x.sendResponseHeaders(status.get(), -1);
+            x.close();
+        });
+        sns.start();
+        try {
+            var gateway = new com.agentpulse.notification.infrastructure.SmsGateways.Sns(
+                    new com.agentpulse.notification.infrastructure.Config.Aws("eu-west-1", "AKIDEXAMPLE", "secret", ""),
+                    Clock.systemUTC(), null, java.net.URI.create("http://127.0.0.1:" + sns.getAddress().getPort() + "/"));
+            Targets targets = new Targets(null, null, null, List.of("+14155550100"));
+            var jobs = new com.agentpulse.notification.infrastructure.MemoryStores.Deliveries();
+            try (var all = com.agentpulse.notification.infrastructure.Providers.all(
+                    List.of(com.agentpulse.notification.infrastructure.Providers.sms(gateway)))) {
+                Pipeline pipeline = new Pipeline(Fakes.engine(), all, repository)
+                        .withDeduper(new MemoryDeduper(Duration.ofMinutes(10), Clock.systemUTC()))
+                        .withClassifier(classifier).withPreferences(preferences).withBudget(budget)
+                        .withOutbox(new QueueOutbox(jobs, targets, Map.of("standard", List.of("sms")), Clock.systemUTC()))
+                        .withCriticalTargets(targets);
+
+                Event sent = pipeline.handle(Fakes.event("c1", "security_advisory"));
+                assertEquals(Status.SENT, sent.getDecisionState().getStatus());
+                assertEquals(1, bodies.size(), "texted inline, before handle returned");
+                assertTrue(bodies.get(0).contains("PhoneNumber=%2B14155550100"), bodies.get(0));
+
+                status.set(500);
+                Pipeline.PipelineException e = assertThrows(Pipeline.PipelineException.class,
+                        () -> pipeline.handle(Fakes.event("c2", "security_advisory")));
+                assertTrue(String.valueOf(e.getCause()).contains("sns gateway returned status 500")
+                        || e.getMessage().contains("sns gateway returned status 500"), e.toString());
+                assertEquals(2, bodies.size(), "tried inline, not queued for later");
+                assertTrue(jobs.list(10).stream().anyMatch(j -> j.direct() && j.status().equals("dead")),
+                        "the failure is recorded as a dead direct delivery");
+                assertTrue(jobs.list(10).stream().allMatch(Delivery.Job::direct), "nothing for the worker");
+                assertEquals(0, classifier.calls);
+                assertEquals(0, budget.calls);
+                assertEquals(0, preferences.calls);
+            }
+        } finally {
+            sns.stop(0);
+        }
+    }
 }

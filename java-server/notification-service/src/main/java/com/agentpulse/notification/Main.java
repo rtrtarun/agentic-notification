@@ -289,9 +289,11 @@ public final class Main {
     }
 
     private static SmsGateway smsGateway(Config.Sms sms) {
-        return "http".equals(sms.gateway())
-                ? new SmsGateways.Http(sms.httpUrl(), sms.httpHeaders(), sms.httpBody())
-                : new SmsGateways.Mock();
+        return switch (sms.gateway()) {
+            case "http" -> new SmsGateways.Http(sms.httpUrl(), sms.httpHeaders(), sms.httpBody());
+            case "sns" -> new SmsGateways.Sns(sms.aws(), Clock.systemUTC());
+            default -> new SmsGateways.Mock();
+        };
     }
 
     /** The rules used when RULES_PATH is unset; the same two as the Go service's built-in defaults. */

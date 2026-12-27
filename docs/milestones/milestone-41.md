@@ -6,7 +6,7 @@ Plan: [milestone-41-plan.md](milestone-41-plan.md) (approved 2026-12-05). Phases
 |---|---|---|
 | 41a | SMS in Java (mock and HTTP gateways, daily cap, routes), concurrent fan-out | built, awaiting review |
 | 41b | Novu in Java (trigger API, SMTP fallback), closeable fan-out, Go retry fix | built, awaiting review |
-| 41c | Amazon SNS gateway in Java | not started |
+| 41c | Amazon SNS gateway in Java | built, awaiting review |
 | 41d | Channels API in Java | not started |
 
 **Contract numbering.** The plan names the 41d file `28-channels.json`. It is `29-channels.json` instead, because 41a took 28 (`28-sms.json`; the plan's `27` is the tenant feed).
@@ -106,4 +106,97 @@ Plan: [milestone-41-plan.md](milestone-41-plan.md) (approved 2026-12-05). Phases
 - [ ] The Go retry fix is accepted, including the known re-send to recipients who already succeeded.
 - [x] Guard review: first run failed (the fixed fan-out pool, fixed above); re-run passed with notes: Novu tries recipients one after another (N × 10 s before the fallback, as in Go), and the 16-thread HTTP pool is shared by `/notify` and critical ingest (not part of this phase).
 - [ ] Real Novu checked with one test recipient (not done).
+- [ ] Docs and CHANGELOG updated (this commit).
+
+## Phase 41c: what was built
+
+**Behaviour.** The Java service sends text messages through Amazon SNS. Set `SMS_GATEWAY=sns` to use it. The Go service does the same.
+- Each text is one SNS `Publish` request to `AWS_REGION`. The request is signed with AWS Signature Version 4 from the access key.
+- When `AWS_SESSION_TOKEN` is set, the service sends the header `X-Amz-Security-Token`.
+- Role-based credentials are not supported. Go does not support them either.
+- A 2xx status is sent. Every other status is retried, with the error `sns gateway returned status N`:
+  - 3xx: the redirect is never followed.
+  - 4xx and 5xx: the send is retried.
+- A network error is retried.
+- A bad number is permanent. The service sends no request for it.
+- With `SMS_GATEWAY=sns`, the service needs `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Without them, the service refuses to start. The error is `sns needs AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY`.
+- The service uses the values as written. It does not trim them.
+- A region that makes no valid host makes the service refuse to start.
+- An access key, secret key or session token with a character outside printable ASCII makes the service refuse to start. The error names the setting, not the value.
+- The start-up refusal of `sns` from 41a is removed.
+- Per-number text errors are joined with a newline for every gateway. 41a used `; `. Go's `errors.Join` also uses a newline.
+
+**Code (Java).**
+- `infrastructure/SmsGateways.Sns` has these parts:
+  - The signer uses `javax.crypto` HMAC-SHA256 and `MessageDigest`.
+  - The form encoder matches Go's. `java.net.URLEncoder` differs on `*` and `~`, so the service does not use it.
+  - The call has a 10-second timeout. Redirects are never followed. Errors never contain the URL or the body.
+- `infrastructure/Config`: `Config.Aws` is part of `Config.Sms`. Its `toString` hides the keys and the token.
+- `Main.smsGateway` creates `sns` with the system UTC clock. The test constructor takes a clock, the signed endpoint, the address that receives the request and a timeout.
+- `infrastructure/Providers`: per-number errors are joined with newlines.
+
+**Code (Go).** No production change. Two fixture test files in `pkg/sms`: `sns_fixture_test.go` and `sns_outcome_test.go`.
+
+**Database changes.** None. Java adds no table.
+
+**APIs.** None.
+
+**Shared proof.** `docs/contract/providers/sns-publish.json` is new. It fixes the clock, the region, the fake keys, the number and the text. It holds:
+- `cases[]`: no token, a session token, and form-encoding edge characters. Each case has the request bytes, the canonical request, the string to sign and the signature. An independent Python SigV4 implementation cross-checked the signatures. It is not in the repository.
+- `sigv4Vector`: AWS's `get-vanilla` test vector, which Go already uses.
+- `outcomes[]`: the table from reply status to outcome.
+- `networkError`, `invalidNumber` and `settings[]`.
+
+Go's `pkg/sms` tests and Java's `SnsGatewayTest` read the file.
+
+**Tests.**
+- Java `SnsGatewayTest` (14 tests, against a fake HTTP server):
+  - the AWS vector, and every fixture case, byte for byte;
+  - a non-default port is signed as the host that is sent, and a lone surrogate is sent as U+FFFD;
+  - every status in the shared table, with a redirect not followed;
+  - a hanging SNS times out and fails the send (`aHangingSnsTimesOutAndFailsTheSend`);
+  - a reply body that never ends does not hold the send (`aReplyBodyThatNeverEndsDoesNotHoldTheSend`);
+  - several numbers are all tried, and their errors are joined by a line;
+  - a bad number is permanent, and nothing is requested;
+  - the settings table is accepted or refused, and the AWS values are not trimmed;
+  - a region with no valid host stops the start (`theServiceDoesNotStartWithARegionThatMakesNoAddress`, through `Main.channels`);
+  - a key or token with a control character is refused at start, and the error does not show the value;
+  - no key, token or number reaches an error or a log.
+- Java `SacredInvariantTest` (23 tests). One new case: a critical text is sent inline through the fake SNS. A 500 fails the delivery and records a dead direct job.
+- Go `pkg/sms`: `sns_fixture_test.go` (request, vector, settings and failures) and `sns_outcome_test.go` (outcomes).
+- Results: the Maven summary of the Java build shows 461 tests, 0 failures and 5 skipped. Line coverage is 90.9%. The Go `pkg/sms` results are not recorded in this phase record. The review checklist asks for the run.
+
+**Guard review.** The `critical-invariant-guard` review result is pass with notes. The follow-ups are applied:
+- The reply timeout of the `Sns` gateway is package-private, so tests can shorten it.
+- Two tests prove that a hanging SNS fails the send, and that a reply body that never ends does not hold it.
+- A start-up test proves the region refusal through `Main.channels`.
+- `Config.load` refuses an AWS key or token with a character outside printable ASCII, only with `SMS_GATEWAY=sns`.
+
+The guard notes that are not fixed:
+- `Providers.sms` sends a text to each number in turn. With a hanging SNS, the send takes N × 10 seconds. This dates from 41a.
+- `SMS_GATEWAY=sns` without `SMS_RECIPIENTS` gives no warning. This applies to every gateway and predates 41c.
+
+**Divergences from Go (recorded, not fixed).**
+- A bad number's error has no `permanent delivery failure: ` prefix (as in 41a). The contract compares the status outcome, not this text.
+- A network error reads `send sns: <exception class>`, so the address does not leak. Go wraps the error text.
+- A header value that the JDK refuses gives `send sns: invalid request header`.
+- A region that makes no valid host stops the start. Go fails each send.
+- Java refuses to start with a key or token that has a character outside printable ASCII. Go does not make this check. The error names the setting, not the value.
+
+**Open question answered.** The plan asked whether Java needs SNS now. It is built now, so the gateway list matches Go. It is not checked against real SNS in either service.
+
+**Not done in this phase.**
+- Real SNS is not verified in either service (finding F9, milestone 49).
+- The owner checks account limits, such as the SMS sandbox.
+- Role-based credentials (instance roles, web identity) are not supported in either service.
+
+## Review checklist (41c)
+- [ ] The SNS request is identical to Go's for every fixture case. The AWS vector passes in both (`SnsGatewayTest`, `sns_fixture_test.go`).
+- [ ] The status rules match `providers/sns-publish.json` in both services (`SnsGatewayTest`, `sns_outcome_test.go`).
+- [ ] `sns` starts with valid settings and refuses to start with incomplete ones (`SnsGatewayTest`, `Config`).
+- [ ] No key, token or number in errors or logs (`SnsGatewayTest`).
+- [ ] A critical text is sent inline through the gateway. A failing gateway fails the delivery (`SacredInvariantTest`).
+- [ ] Coverage is at least 80 percent: Java 90.9% lines. The Go `pkg/sms` run is not recorded.
+- [x] Guard review: pass with notes; follow-ups applied.
+- [ ] Real SNS checked with one test text (not done; F9).
 - [ ] Docs and CHANGELOG updated (this commit).

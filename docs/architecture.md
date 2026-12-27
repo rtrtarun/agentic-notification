@@ -807,7 +807,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
 | Event window | Digests, traces and learning read the newest 1000 events |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
-| Java service | Matches Go for the core, `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b, 18-file shared contract); SMS, Novu, metrics, inbox, retention, single sign-on and a language model to follow (milestones 41 to 47). The `/v1` tenant API (milestone 40) is Go only; its contract files 19 to 24 are marked `goOnly` and Java reports them as skipped |
+| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). To follow: metrics, the channels API, inbox, retention, single sign-on and a language model (milestones 41 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
 | NATS | In the intended stack only; not in Compose and not used |
 | At-least-once critical delivery | If an alert is delivered but saving fails, the redelivery notifies again. Deliberate: a duplicate beats a lost critical alert |
 

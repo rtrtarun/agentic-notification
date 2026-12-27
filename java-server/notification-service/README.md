@@ -1,17 +1,24 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration core. It is brought to parity with the Go service milestone by milestone (34 to 39 so far), and a shared HTTP contract ([docs/contract](../../docs/contract/README.md), 17 files) proves both behave the same. What it does and does not do, its layout and settings: [docs/java-service.md](../../docs/java-service.md).
+The Java implementation of the Attention Orchestration core. It reaches parity with the Go service one milestone at a time. Milestones 34 to 39 are built so far, and delivery is built in 41a to 41c. A shared HTTP contract proves that both services behave the same. It has 18 files ([docs/contract](../../docs/contract/README.md)). For the scope, layout and settings, see [docs/java-service.md](../../docs/java-service.md).
 
 ## What it does
 `POST /webhooks/github` verifies the signature, normalises the event, evaluates the rules, deduplicates, delivers critical events inline, and stores everything in the PostgreSQL schema the Go service migrates. `GET /events` lists what was stored. `GET /health` is open.
 
-**Critical events** are decided by rules alone. They never reach AI, are never merged, muted, delayed or budgeted, and are delivered inline before they are stored. Five tests prove each guarantee (`SacredInvariantTest`).
+**Critical events** are decided by rules alone. They never reach AI. They are never merged, muted, delayed or budgeted. They are delivered inline before they are stored. The `SacredInvariantTest` cases prove each guarantee.
 
 Also: `POST /notify` (agents ask the service to notify people, with the Go service's validation), the rules API (`/api/rules`, `/api/policies`, stored in the shared `policy_rules` table and reloaded at run time), the durable delivery queue (`/api/deliveries`; retry with backoff, dead letters, manual retry) and Redis deduplication shared across replicas and with the Go service.
 
+**Delivery (41a to 41c).** The service delivers as follows:
+- Email goes through Novu when `NOVU_API_KEY` is set. SMTP is the fallback. Exactly one provider sends each email.
+- Slack and Teams go through webhooks.
+- Text messages use `SMS_GATEWAY`: `mock`, `http` or `sns`. The service sends texts to `SMS_RECIPIENTS` only. A daily cap limits queued texts (`SMS_DAILY_LIMIT`, default 50).
+- The SNS gateway signs each request with SigV4 in house.
+- Critical email and critical text are delivered inline.
+
 Accounts (milestone 36): `POST /api/auth/signup` (off unless `AUTH_SIGNUP=approval`; the account is pending until an admin approves it), `/api/auth/login`, `logout`, `me`, `status`, and `/api/users` (admin). Sessions use an `HttpOnly` cookie and a CSRF token, and the API key still works; settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`; `GET /health` returns `version` (`APP_VERSION`). No CORS and no single sign-on.
 
-Not here yet (Go only): metrics, inbox, channels API, Novu, Amazon SNS, single sign-on, language-model Attention Intelligence, event retention. Agent steps and traces (`/api/events`, `/api/traces`) work as in Go (milestone 39a), and so does the MCP server (`POST /api/mcp`, milestone 39b). Rule `payloadMatch` and `channels` work (milestone 37a).
+Not here yet (Go only): metrics, inbox, channels API, single sign-on, language-model Attention Intelligence and event retention. Agent steps and traces (`/api/events`, `/api/traces`) work as in Go (milestone 39a). The MCP server (`POST /api/mcp`) works in the same way (milestone 39b). Rule `payloadMatch` and `channels` work (milestone 37a).
 
 **Two services on one database must be configured alike**: both run a dispatcher against `delivery_jobs`, and a queued job goes to whichever claims it first.
 
@@ -20,7 +27,7 @@ Not here yet (Go only): metrics, inbox, channels API, Novu, Amazon SNS, single s
 com.agentpulse.notification
   domain/           Event, Rule, DecisionState (no I/O)
   application/      Pipeline, PolicyEngine, Dedup, RulesLoader, GitHubNormalizer, Ports (interfaces)
-  infrastructure/   PostgresEventRepository, Database, Providers (SMTP, Slack), Config
+  infrastructure/   PostgresEventRepository, Database, Providers (SMTP, Novu, Slack, Teams), SmsGateways (mock, HTTP, SNS), Config
   interfaces/       HttpApi, Signature, Cursor
   Main              the only place concrete classes are built
 ```
@@ -35,7 +42,7 @@ curl localhost:8081/health
 
 On Kubernetes: the optional manifests are in [`k8s/java/`](../../k8s/README.md). Apply them after `k8s/go/`.
 
-Settings use the Go service's names: `PORT`, `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `DEFAULT_NOTIFY_EMAIL`, `SMTP_*`, `SLACK_WEBHOOK_URL`, `LOG_LEVEL`. With no `API_KEY` the API refuses requests and with no `GITHUB_WEBHOOK_SECRET` the webhook does, unless `ALLOW_UNAUTHENTICATED_API=true` or `ALLOW_UNSIGNED_WEBHOOKS=true`. With no `DATABASE_URL` events are kept in memory.
+Settings use the Go service's names: `PORT`, `API_KEY`, `ALLOW_UNAUTHENTICATED_API`, `GITHUB_WEBHOOK_SECRET`, `ALLOW_UNSIGNED_WEBHOOKS`, `DATABASE_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `DEFAULT_NOTIFY_EMAIL`, `SMTP_*`, `NOVU_*` (`NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID`), `SMS_*`, `AWS_*` (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`), `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `LOG_LEVEL`. Unless `ALLOW_UNAUTHENTICATED_API=true`, the API refuses requests when `API_KEY` is not set. Unless `ALLOW_UNSIGNED_WEBHOOKS=true`, the webhook refuses requests when `GITHUB_WEBHOOK_SECRET` is not set. Without `DATABASE_URL`, events are kept in memory.
 
 ## Test
 No local JDK is needed; use the Maven container from the repository root:
