@@ -10,6 +10,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/agentevents"
 	"github.com/agentpulse/notification-service/pkg/attention"
 	"github.com/agentpulse/notification-service/pkg/delivery"
+	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/mcp"
 	"github.com/agentpulse/notification-service/pkg/notification"
 	"github.com/agentpulse/notification-service/pkg/pipeline"
@@ -48,24 +49,11 @@ func (b mcpBackend) PublishEvent(ctx context.Context, in agentevents.Input) (any
 
 // RecentEvents implements mcp.Backend.
 func (b mcpBackend) RecentEvents(ctx context.Context, traceID string, limit int) (any, error) {
-	stored, err := b.s.eventRepo.List(ctx)
+	stored, _, err := b.s.eventRepo.Page(ctx, event.PageQuery{TraceID: traceID, Limit: limit})
 	if err != nil {
 		return nil, errors.New("the events could not be read")
 	}
-	out := make([]eventSummary, 0, limit)
-	for i := len(stored) - 1; i >= 0 && len(out) < limit; i-- {
-		e := stored[i]
-		if traceID != "" && e.TraceID != traceID {
-			continue
-		}
-		out = append(out, eventSummary{
-			ID: e.ID, Source: e.Source, EventType: e.EventType, Repository: e.Repository,
-			AttentionClass: e.AttentionClass, DecisionState: e.DecisionState,
-			ThreadID: e.ThreadID, MergedInto: e.MergedInto, CreatedAt: e.CreatedAt,
-			TraceID: e.TraceID, ParentEventID: e.ParentEventID, AgentName: e.AgentName,
-		})
-	}
-	return map[string]any{"events": out}, nil
+	return map[string]any{"events": summarize(stored)}, nil
 }
 
 // Notify implements mcp.Backend. It uses the validating service, so the host and

@@ -60,7 +60,7 @@ type Tuner struct {
 	adjustments AdjustmentRepository
 	runs        RunRepository
 	feedback    FeedbackReader
-	events      EventReader
+	events      TunerEventReader
 	rules       RuleReader
 	tuning      *attention.Tuning
 	app         TenantAdjustmentRepository // nil unless WithApp was called
@@ -73,7 +73,7 @@ type Tuner struct {
 }
 
 // NewTuner wires the tuner. tuning may be nil, in which case no snapshot is kept.
-func NewTuner(adj AdjustmentRepository, runs RunRepository, fb FeedbackReader, ev EventReader, rules RuleReader, tuning *attention.Tuning, cfg TunerConfig) *Tuner {
+func NewTuner(adj AdjustmentRepository, runs RunRepository, fb FeedbackReader, ev TunerEventReader, rules RuleReader, tuning *attention.Tuning, cfg TunerConfig) *Tuner {
 	if cfg.MinSignals <= 0 {
 		cfg.MinSignals = DefaultMinSignals
 	}
@@ -238,6 +238,13 @@ type voter struct {
 	n        int
 }
 
+// TunerEventReader reads the events a tuning run works on: those the feedback is about, and the
+// newest ones for the impact estimate. event.Repository satisfies it.
+type TunerEventReader interface {
+	EventReader
+	Page(ctx context.Context, q event.PageQuery) ([]event.Event, bool, error)
+}
+
 // scope collects the evidence for one source and event type.
 type scope struct {
 	source, eventType string
@@ -256,11 +263,30 @@ func (t *Tuner) analyze(ctx context.Context) (readCounts, int, error) {
 		return read, 0, fmt.Errorf("read feedback: %w", err)
 	}
 	read.feedback = len(signals)
-	events, err := t.events.List(ctx)
+	// The newest events are what the impact estimate replays. Feedback can be about older ones,
+	// which are read by id.
+	recent, _, err := t.events.Page(ctx, event.PageQuery{Limit: event.DefaultListLimit})
 	if err != nil {
 		return read, 0, fmt.Errorf("read events: %w", err)
 	}
-	read.events = len(events)
+	byID := make(map[string]event.Event, len(recent))
+	for _, e := range recent {
+		byID[e.ID] = e
+	}
+	var older []string
+	for _, id := range feedbackEventIDs(signals) {
+		if _, ok := byID[id]; !ok {
+			older = append(older, id)
+		}
+	}
+	found, err := t.events.GetMany(ctx, older)
+	if err != nil {
+		return read, 0, fmt.Errorf("read events: %w", err)
+	}
+	for _, e := range found {
+		byID[e.ID] = e
+	}
+	read.events = len(byID)
 	rules, err := t.rules.List(ctx)
 	if err != nil {
 		return read, 0, fmt.Errorf("read rules: %w", err)
@@ -272,10 +298,6 @@ func (t *Tuner) analyze(ctx context.Context) (readCounts, int, error) {
 	byScope := map[string]Adjustment{}
 	for _, a := range existing {
 		byScope[ScopeKey(a.Source, a.EventType, a.Repository)] = a
-	}
-	byID := make(map[string]event.Event, len(events))
-	for _, e := range events {
-		byID[e.ID] = e
 	}
 	protectedByName := map[string]bool{}
 	for _, r := range rules {
@@ -293,7 +315,7 @@ func (t *Tuner) analyze(ctx context.Context) (readCounts, int, error) {
 		}
 		evt, ok := byID[f.EventID]
 		if !ok || !learnable(evt) {
-			continue // gone from the recent window, critical, or not delivered: never learned from
+			continue // deleted by retention, critical, or not delivered: never learned from
 		}
 		if evt.DecisionState != nil && protectedByName[evt.DecisionState.MatchedRule] {
 			continue
@@ -338,7 +360,7 @@ func (t *Tuner) analyze(ctx context.Context) (readCounts, int, error) {
 		if coveredByProtectedRule(rules, sc.source, sc.eventType) {
 			continue
 		}
-		adj, ok := t.propose(sc, events, now)
+		adj, ok := t.propose(sc, recent, now)
 		if !ok {
 			continue
 		}

@@ -216,7 +216,7 @@ App signals (`/v1/feedback`) are `opened`, `acted`, `dismissed`, `snoozed` and `
 - **Analytics** (`/api/analytics?range=24h|7d|30d`): totals by level and outcome, a time series, top sources, top repositories, interruptions, held events, median time to read.
 - **Activity** (`/api/activity`): arrivals and people's actions, newest first.
 
-**Limits.** Lists and analytics use the newest 1,000 events.
+**Limits.** The inbox, analytics, activity and traces use the newest 1,000 events. In the Go service, `GET /events` reaches all stored events through its cursor.
 
 **Safety.** These actions never change an event or its decision. Delete hides a notification. The event stays for audit and retention.
 
