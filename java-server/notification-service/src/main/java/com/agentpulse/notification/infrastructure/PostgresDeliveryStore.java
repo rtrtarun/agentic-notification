@@ -171,6 +171,25 @@ public final class PostgresDeliveryStore implements DeliveryStore {
         }
     }
 
+    /**
+     * Counts every tenant's jobs on purpose: the daily cap it serves limits what the whole deployment spends
+     * (a deliberate exception to the tenant filter, listed in agents.md section 4).
+     */
+    @Override
+    public int countSent(String channel, Instant since) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM delivery_jobs WHERE channel = ? AND status = 'sent' AND updated_at >= ?")) {
+            ps.setString(1, channel);
+            ps.setObject(2, OffsetDateTime.ofInstant(since, ZoneOffset.UTC));
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        } catch (SQLException e) {
+            throw new PortException("count sent deliveries: " + e.getMessage(), e);
+        }
+    }
+
     @Override
     public Map<String, Integer> counts() {
         try (Connection c = dataSource.getConnection();
