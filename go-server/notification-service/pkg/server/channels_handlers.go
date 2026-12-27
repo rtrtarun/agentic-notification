@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/channels"
+	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/integrations"
 	"github.com/agentpulse/notification-service/pkg/util"
 )
@@ -22,7 +23,7 @@ func (s *Server) channelSettings() channels.Settings {
 		SMTPHost: s.cfg.SMTPHost, SMTPSender: s.cfg.SMTPSender, NovuConfigured: s.cfg.NovuAPIKey != "", EmailRecipients: s.cfg.DefaultEmailRecipients(),
 		SlackWebhookURL: s.cfg.SlackWebhookURL, TeamsWebhookURL: s.cfg.TeamsWebhookURL,
 		SMSGateway: s.cfg.SMSGateway, SMSRecipients: s.cfg.SMSRecipients,
-		StandardChannels: s.cfg.StandardChannels, BackgroundChannels: s.cfg.BackgroundChannels,
+		StandardChannels: s.routes["standard"], BackgroundChannels: s.routes["background"],
 	}
 }
 
@@ -68,7 +69,7 @@ func (s *Server) channelsHandler(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusTooManyRequests, util.ErrorResponse{Error: err.Error()})
 	default:
 		// The send error can name hosts or addresses; log it, tell the caller only that it failed.
-		s.logFor(r.Context()).Error("channel test failed", "channel", id, "error", err)
+		s.logFor(r.Context()).Error("channel test failed", "channel", id, "error", delivery.RedactError(err))
 		util.WriteJSON(w, http.StatusBadGateway, util.ErrorResponse{Error: "the test message could not be delivered; check the service logs"})
 	}
 }

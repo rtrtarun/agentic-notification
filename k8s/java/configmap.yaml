@@ -1,0 +1,20 @@
+# Settings for the optional Java service that are not secret. Secrets, SMTP_PASSWORD
+# included, come from the Secret notification-service-secrets (see ../secret.example.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-service-java-config
+  labels:
+    app: notification-service-java
+data:
+  SMTP_HOST: "smtp.example.com"
+  SMTP_PORT: "587"
+  SMTP_SENDER: "noreply@example.com"
+  SMTP_USERNAME: "user@example.com"
+  # Two services share one database: the Go service runs the delivery queue, the digest
+  # schedule and learning, so the Java service runs none of them. Critical events are
+  # still delivered inline by whichever service receives them.
+  DISPATCHER_ENABLED: "false"
+  # "0s" means off. The Java service needs a unit: a bare "0" stops it at start-up.
+  ATTENTION_DIGEST_EVERY: "0s"
+  LEARNING_TRAIN_EVERY: "0s"

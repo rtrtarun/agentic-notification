@@ -31,7 +31,9 @@ The single place that says **what is built, what was proven, what is open and wh
 | MCP server (`/api/mcp`; stdio through Go's `cmd/mcp-server`) | Yes | Yes (M39b, contract 17; the stdio server also works against Java) | Protocol `2024-11-05`; Claude Code 2.1.328 and MCP Inspector 2.16.0 call all four tools against both (39d) |
 | `traceparent` propagation, spans and OTLP span export | Yes (M39c export) | Yes (M39c, contract 18) | Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; read back from Jaeger 2.11.0 by `scripts/verify_jaeger.py` (39d) |
 | `/v1` tenant API for app integrations (contacts, rules, notify, preferences, feedback and analytics, callbacks and action links, learning suggestions, in-app feed, Slack direct messages) | Yes (M40a-1 to 40d-2, contract 19 to 27) | **No** (Go only; Java reads and claims only tenant `default` since 40a-3; not scheduled) | [app-integration.md](app-integration.md), [milestones/milestone-40.md](milestones/milestone-40.md) |
-| SMS, Novu, channels API | Yes | **No** (M41) | |
+| SMS (mock, HTTP and SNS gateways, daily cap) | Yes | Yes (41a; SNS in 41c, fixture `providers/sns-publish.json`) | SNS is tested with a fake server only. No real SNS call is verified (F9) |
+| Novu (email through the trigger API, SMTP fallback) | Yes | Yes (41b, fixture `providers/novu-trigger.json`) | Fakes only; a real Novu call is not verified (F9) |
+| Channels API (`GET /api/channels`, `POST /api/channels/{id}/test`) | Yes | Yes (41d, contract 29) | Tests run against loopback targets only; no real channel is verified (F9) |
 | Metrics (`GET /metrics`: decisions, budget, digests, inline and dispatcher deliveries, queue gauge, span export) | Yes (M42a, contract 30, Go only) | **No** until M42b. Java has no `/metrics` route yet | [metrics.md](metrics.md), [milestones/milestone-42.md](milestones/milestone-42.md) |
 | Analytics (`/api/analytics`, `/api/activity`) | Yes | **No** (M42c) | |
 | Inbox, event retention | Yes | **No** (M43) | |
@@ -81,7 +83,7 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | Go integration tests (`-tags integration`) against PostgreSQL 16 and Redis 7 | Pass locally (milestone 39a, 2026-11-21) and in CI |
 | `go test -race`, `golangci-lint`, `govulncheck` | Not runnable locally; **green in CI** |
 | `mvn verify` (Maven container) | With PostgreSQL and Redis: 426 tests, none skipped, 95.0 percent (slice 39d). Offline: 395 tests, 5 skipped, 90.7 percent (milestone 39c) |
-| `npm test -- --run`, `npm run build` | Pass locally (238 Vitest tests, milestone 36; the console has not changed since) |
+| `npm test -- --run`, `npm run build` | Pass locally. On 2026-12-27: 262 Vitest tests in 29 files. 24 of them are component tests (jsdom, milestone 47g). Before milestone 47g: 238 tests (milestone 36). The build passes. The test dependencies do not change the bundle. Not yet run in CI |
 | Shared HTTP contract (23 files) | Go `TestContract` passes all 23; Java `ContractTest` runs files 01 to 18 and reports 19 to 23 as skipped (`goOnly`) |
 | Go and Java on one PostgreSQL | One agent run published through both gave identical traces (M39a); Go's stdio MCP server answered against the Java jar as against Go (M39b); both exported the same span tree for one caller trace to a fake OTLP collector (M39c) and to Jaeger (39d); one agent step sent to Go and again to Java is merged by Java through the shared Redis key (39d) |
 | Latest recorded CI | `master` after merging PR #24 (slice 39c): CI run 44913179270 and "Publish service images" run 44913179273, both green. Earlier: PR #20 (run 44879506261) and PR #21 (run 44879871735): `go-service`, `java-service`, `web`, `python-sdk` all green. The "Publish service images" workflow succeeded on both merges (runs 44879506245, 44879871660); `VERSION` is still `0.36.0`, so no new GitHub Release was made |

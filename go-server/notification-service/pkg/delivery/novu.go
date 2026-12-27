@@ -65,7 +65,7 @@ func NewNovuProvider(baseURL, apiKey, workflow string) (*NovuProvider, error) {
 func (p *NovuProvider) Name() string { return "novu" }
 
 // Send triggers the workflow once per email recipient and returns every failure joined.
-// A request with no email recipients is a no-op.
+// The result is permanent only when every failure is. A request with no email recipients is a no-op.
 func (p *NovuProvider) Send(ctx context.Context, req notification.NotificationRequest) error {
 	var errs []error
 	for _, to := range req.EmailRecipients {
@@ -73,7 +73,7 @@ func (p *NovuProvider) Send(ctx context.Context, req notification.NotificationRe
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return joinFailures(errs...)
 }
 
 func (p *NovuProvider) trigger(ctx context.Context, recipient string, req notification.NotificationRequest) error {
@@ -125,7 +125,8 @@ func NewFallbackProvider(primary, fallback Provider) *FallbackProvider {
 // Name lists both providers.
 func (f *FallbackProvider) Name() string { return f.primary.Name() + ">" + f.fallback.Name() }
 
-// Send uses the primary and, if it fails, the fallback. It returns an error only when both fail.
+// Send uses the primary and, if it fails, the fallback. It returns an error only when both fail,
+// and that error is permanent only when both failures are.
 func (f *FallbackProvider) Send(ctx context.Context, req notification.NotificationRequest) error {
 	primaryErr := f.primary.Send(ctx, req)
 	if primaryErr == nil {
@@ -135,7 +136,25 @@ func (f *FallbackProvider) Send(ctx context.Context, req notification.Notificati
 		return primaryErr
 	}
 	if fallbackErr := f.fallback.Send(ctx, req); fallbackErr != nil {
-		return errors.Join(primaryErr, fallbackErr)
+		return joinFailures(primaryErr, fallbackErr)
 	}
 	return nil
+}
+
+// joinFailures joins delivery failures. One email job carries every recipient and both
+// providers, so while any failure can still be fixed by a retry, the joined error must not
+// match ErrPermanent; the permanent ones then keep their text only.
+func joinFailures(errs ...error) error {
+	retryable := false
+	for _, err := range errs {
+		retryable = retryable || (err != nil && !errors.Is(err, ErrPermanent))
+	}
+	if retryable {
+		for i, err := range errs {
+			if errors.Is(err, ErrPermanent) {
+				errs[i] = errors.New(err.Error())
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

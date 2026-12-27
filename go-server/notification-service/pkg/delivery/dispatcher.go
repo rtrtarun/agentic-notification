@@ -408,7 +408,7 @@ func startOfDay(t time.Time) time.Time {
 var urlPattern = regexp.MustCompile(`https?://[^\s"']+`)
 
 // emailPattern matches an address well enough to mask one quoted in a provider error.
-var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+`)
+var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*`)
 
 // RedactError returns the error text with every URL reduced to its scheme and
 // host (a webhook's path is its credential), every email address replaced by

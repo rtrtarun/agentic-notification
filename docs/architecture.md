@@ -809,7 +809,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
 | Event window | Digests, traces and learning read the newest 1000 events |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
-| Java service | Matches Go for the core, `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b, 18-file shared contract); SMS, Novu, metrics, inbox, retention, single sign-on and a language model to follow (milestones 41 to 47). The `/v1` tenant API (milestone 40) is Go only; its contract files 19 to 24 are marked `goOnly` and Java reports them as skipped |
+| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). To follow: metrics, inbox, retention, single sign-on and a language model (milestones 42 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
 | NATS | In the intended stack only; not in Compose and not used |
 | At-least-once critical delivery | If an alert is delivered but saving fails, the redelivery notifies again. Deliberate: a duplicate beats a lost critical alert |
 
@@ -826,8 +826,8 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | **Queue and scale** | Move the worker and delivery from polling to NATS (or another queue) if polling stops being enough; share the circuit breaker across replicas |
 | **Observability** | Done in milestone 39c (OTLP/HTTP exporter, both services) |
 | **Product** | Event replay, an agent registry, multi-tenancy and billing for the hosted offering |
-| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Next: span export (39c), then channels, metrics, inbox and retention (milestones 41 to 43), extending the contract each time |
-| **Housekeeping** | Reconcile the two `k8s/` directories; raise packages below 80 percent coverage |
+| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Delivery and the channels API followed in milestone 41. Next: metrics, inbox and retention (milestones 42 and 43), extending the contract each time |
+| **Housekeeping** | Raise packages below 80 percent coverage. Milestone 46d made one `k8s/` directory from the two Kubernetes directories |
 
 ---
 

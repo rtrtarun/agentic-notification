@@ -25,7 +25,7 @@ What is running, where, and how to check it. No secrets here: values live in the
 | Image registry | GitHub Container Registry (public packages) | `ghcr.io/rtrtarun/agentic-notification/` | Two images, see "Releases and images" |
 | Java service | **Not deployed anywhere** | none | Images are published from milestone 36; no host runs one |
 | Releases | GitHub Releases, created by `publish-image.yml` | https://github.com/rtrtarun/agentic-notification/releases | One per version (`v0.36.0` once milestone 36 is merged); none exist yet |
-| CI | GitHub Actions | the repository's Actions tab | `ci.yml` (all five jobs, `docs` included), `pages.yml`, `publish-image.yml` (versioned images, then the GitHub Release) |
+| CI | GitHub Actions | the repository's Actions tab | `ci.yml` (six jobs, including `docs` and `k8s`), `pages.yml`, `publish-image.yml` (versioned images, then the GitHub Release) |
 
 **What the live service is running.** `GET https://agentpulse-rpyb.onrender.com/health` returns the release in `version` once it runs `0.36.0` or later. Before that it returns no `version` field, which means a release older than milestone 36 (the one deployed on 2026-11-07 predates it). Webhooks are not connected to a repository yet.
 
@@ -81,7 +81,14 @@ Every release publishes **two images** to GitHub Container Registry, built by [p
 - **Tags on each image:** `0.40.0` (this release), `0.40` (latest patch of that minor), `latest`, and `sha-<commit>` (always unique).
 - **Running service identification:** the version is baked into the image (`APP_VERSION`, also the `org.opencontainers.image.version` label) and `GET /health` returns it, so you can tell what is running without a commit hash. A build outside the workflow reports `dev`.
 - **GitHub Release:** after both images are pushed, the workflow creates a GitHub Release named `v<VERSION>` (for example `v0.36.0`) on the default branch only, targeting the merged commit. It is marked a **pre-release** while the version starts with `0.`; its notes list the two image references, how to check `/health`, the hand-written **"Changes included"** note from `docs/releases/<VERSION>.md` (highlights, what changed, upgrade notes, what was and was not checked, known issues), links to this changelog and deployment guide, and the pull requests merged since the previous release. A release that already exists is never changed (the run prints a notice), so a version is released once.
-- **To release:** edit `VERSION`, write `docs/releases/<VERSION>.md` (copy the previous one), update `docs/CHANGELOG.md`, merge to the default branch. The workflow runs when `VERSION`, either service or the workflow changes (or by hand from the Actions tab). Publishing a version that already exists moves the image tags to the new build and prints a warning, but leaves the existing GitHub Release alone; the `sha-` tag never moves. **Bump `VERSION` for every release you want a new GitHub Release for.**
+- **To release:** do these steps in order:
+  - Edit `VERSION`.
+  - Write `docs/releases/<VERSION>.md`. Copy the previous release file to start.
+  - Update `docs/CHANGELOG.md`.
+  - Set the image tags in `k8s/go/deployment.yaml` and `k8s/java/deployment.yaml` to the new version.
+  - Merge to the default branch. The workflow runs when `VERSION`, a service or the workflow changes. You can also run it by hand from the Actions tab.
+- **Existing version:** a version that already exists moves the image tags to the new build, and the workflow prints a warning. It leaves the existing GitHub Release unchanged. The `sha-` tag never moves.
+- **Bump `VERSION` for every release that needs a new GitHub Release.**
 - **To deploy a release:** point the host at a version tag instead of `latest`, for example `notification-service:0.40.0`, so a restart never picks up an unreviewed build. On Render: the service's settings, image URL, then redeploy.
 - **Check:** `docker run --rm -p 8080:8080 -e API_KEY=k ghcr.io/rtrtarun/agentic-notification/notification-service:0.39.0` then `curl localhost:8080/health`.
 
@@ -153,7 +160,50 @@ cd apps/web && npm install && npm run dev      # console on :3000
 
 Enter `http://localhost:8080` and the value of `API_KEY` in Connection settings. Compose allows the console origins `http://localhost:3000` and `http://localhost:5173` for CORS.
 
-On a server: build the service image from `go-server/notification-service/Dockerfile` (multi-stage, non-root, health check). Run it with the environment variables in the service README, using `k8s/` manifests if you use Kubernetes. Set secrets (`API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`) from your platform's secret store, never in the image or the repository.
+On a server, build the service image from `go-server/notification-service/Dockerfile`. The Dockerfile is multi-stage and non-root, and it has a health check. Run the image with the environment variables in the service README. On Kubernetes, use the manifests in `k8s/` instead (see "Kubernetes" below). Set secrets (`API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`) in your platform's secret store. Never put them in the image or the repository.
+
+## Kubernetes
+
+The manifests are in one directory, [`k8s/`](../k8s/README.md), since milestone 46d. The service-level `go-server/notification-service/k8s/` and `java-server/notification-service/k8s/` directories are removed; do not deploy from an old copy of them.
+
+| Path | What it holds |
+|---|---|
+| `k8s/secret.example.yaml` | The keys of the one Secret, `notification-service-secrets`, that both services read. A template: create the real Secret out of band |
+| `k8s/go/` | The Go service: Deployment (two replicas), Service (port 80 to 8080), ConfigMap |
+| `k8s/java/` | The optional Java service, the same shape |
+
+1. Provision PostgreSQL and, for two or more replicas, Redis. Without Redis set `replicas: 1`.
+2. Create the Secret with `API_KEY`, `GITHUB_WEBHOOK_SECRET` and `DATABASE_URL`, and optionally `REDIS_URL` and `SMTP_PASSWORD` (the command is in `k8s/secret.example.yaml`). No secret value is in a ConfigMap or a Deployment.
+3. `kubectl apply -f k8s/go/`. The Go service migrates the schema when it starts.
+4. Optionally `kubectl apply -f k8s/java/`. The Java service never migrates: it waits up to 60 seconds for the schema, exits, and Kubernetes restarts it until the Go service has migrated. Its ConfigMap sets `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`, so only the Go service claims queued deliveries, makes digests on a schedule and trains. (The Java service refuses a bare `0` for a duration; use `0s`.)
+5. Check `/health` on each Service, for example with `kubectl port-forward service/notification-service 8080:80`.
+
+- **Images:** `ghcr.io/rtrtarun/agentic-notification/notification-service:0.40.0` and `notification-service-java:0.40.0`, pinned to the current release. Bump both tags with each release (see "Releases and images").
+- **Pods:** non-root (user 10001), read-only root file system, no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp, no service account token, probes on `/health`, resource requests and memory limits.
+- **Validation:** CI job `k8s` runs [kubeconform](https://github.com/yannh/kubeconform) (pinned, strict mode) over `k8s/`. Not included: Ingress, TLS and autoscaling (milestone 49).
+
+## Kubernetes
+
+The manifests are in one directory, [`k8s/`](../k8s/README.md). This directory was made in milestone 46d. The service-level directories `go-server/notification-service/k8s/` and `java-server/notification-service/k8s/` are deleted. Do not deploy from an old copy of them.
+
+| Path | What it holds |
+|---|---|
+| `k8s/secret.example.yaml` | The keys of the one Secret, `notification-service-secrets`, that both services read. A template: create the real Secret out of band |
+| `k8s/go/` | The Go service: Deployment (two replicas), Service (port 80 to 8080), ConfigMap |
+| `k8s/java/` | The optional Java service, with the same structure |
+
+1. Provision PostgreSQL. For two or more replicas, also provision Redis. Without Redis, set `replicas: 1`.
+2. Create the Secret with `API_KEY`, `GITHUB_WEBHOOK_SECRET` and `DATABASE_URL`. Optionally add `REDIS_URL` and `SMTP_PASSWORD`. The command is in `k8s/secret.example.yaml`. No secret value is in a ConfigMap or a Deployment.
+3. Apply the Go manifests: `kubectl apply -f k8s/go/`. The Go service migrates the schema when it starts.
+4. Optionally apply the Java manifests: `kubectl apply -f k8s/java/`.
+   - The Java service never migrates. It waits up to 60 seconds for the schema, then exits. Kubernetes restarts it until the Go service has migrated.
+   - The Java ConfigMap sets `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. So only the Go service claims queued deliveries, makes digests on a schedule and trains.
+   - The Java service refuses a bare `0` for a duration. Write `0s` instead.
+5. Check `/health` on each Service. For example, run `kubectl port-forward service/notification-service 8080:80`.
+
+- **Images:** the Go and Java images are pinned to release `0.40.0`: `ghcr.io/rtrtarun/agentic-notification/notification-service:0.40.0` and `ghcr.io/rtrtarun/agentic-notification/notification-service-java:0.40.0`. Bump both tags with each release. See "Releases and images".
+- **Pods:** the containers run as non-root user 10001. The root file system is read-only. Privilege escalation is off, all capabilities are dropped, and the seccomp profile is `RuntimeDefault`. No service account token is mounted. Probes use `/health`. Each container has resource requests and memory limits.
+- **Validation:** the CI job `k8s` runs [kubeconform](https://github.com/yannh/kubeconform) in strict mode over `k8s/`. The tool version is pinned. Ingress, TLS and autoscaling are not included. They belong to milestone 49.
 
 ## Notes on connecting a hosted console
 
@@ -216,8 +266,9 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `SLACK_API_URL` | **Tests only**; leave unset. Slack's API base (default `https://slack.com/api`). Only https on `slack.com` (or a subdomain) and http(s) on `localhost` or `127.0.0.1` (a fake Slack) are accepted, so the token can only go to Slack or the machine itself |
 | Attention budget (milestone 29) | `ATTENTION_BUDGET_PER_HOUR` | Standard interruptions per rolling hour (default `10`, `0` off); shared across replicas through `REDIS_URL` |
 | | `ATTENTION_ASYNC`, `ATTENTION_WORKER_INTERVAL` | Defer the attention step to a background worker (default off); poll interval (default `2s`) |
-| Email (milestone 32) | `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID` | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email |
+| Email (milestone 32; Java since 41b) | `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID` | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email. `NOVU_API_URL` defaults to `https://api.novu.co` and must be http or https (both services refuse a bad value at start). `NOVU_WORKFLOW_ID` defaults to `attention-orchestration`. `NOVU_API_KEY` is a secret: never logged |
 | | `SMTP_REQUIRE_STARTTLS` | `true` refuses to send mail over a plaintext connection |
+| Text messages through Amazon SNS (milestone 41c; Java since 41c) | `SMS_GATEWAY=sns`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | With `SMS_GATEWAY=sns`, set `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Without them, the service refuses to start. `AWS_SESSION_TOKEN` is optional. Set it only for temporary credentials. Role-based credentials are not supported. The keys and the token are secrets. Neither service logs or prints them. Java also refuses to start with a key or token that has a character outside printable ASCII. Real SNS is not checked in either service (finding F9, milestone 49) |
 | Span export (milestone 39c, both services) | `OTEL_EXPORTER_OTLP_ENDPOINT` | The collector's base URL, for example `http://jaeger:4318` (`/v1/traces` is added). Unset: nothing is exported. No user, password, query or fragment |
 | | `OTEL_EXPORTER_OTLP_HEADERS` | For a hosted collector: `name=value,name2=value2`, values URL-encoded. A secret: never logged, and a bad entry is reported by position only |
 | | `OTEL_SERVICE_NAME` | Defaults `notification-service` (Go) and `notification-service-java` (Java) |
@@ -317,9 +368,9 @@ If Slack is not configured a critical delivery can fail and answer 500; that is 
 Image: `ghcr.io/rtrtarun/agentic-notification/notification-service-java` (published with every release, tagged like the Go image), or built from `java-server/notification-service/Dockerfile`; Compose service `java-notification-service` on port 8081.
 
 - **Run:** `docker compose up --build postgres redis go-notification-service java-notification-service`, then `curl localhost:8081/health`. The Go service must start first because it creates the schema (Java never migrates; it waits up to 60 seconds for the `events` table, and since milestone 40a-3 for its `tenant_id` column, so upgrade the Go service before the Java one). `go run ./cmd/migrate` in the Go module can create the schema on its own.
-- **Settings:** the Go service's names: `PORT`, `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `REDIS_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `SMTP_*`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `NOTIFY_*`, `EVENT_RETENTION`, `LOG_LEVEL`. With `REDIS_URL` set it refuses to start if Redis is unreachable.
+- **Settings:** the Go service's names: `PORT`, `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `REDIS_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `SMTP_*`, `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID`, `SMS_*` (41a), `AWS_*` (41c), `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `NOTIFY_*`, `EVENT_RETENTION`, `LOG_LEVEL`. **Email (41b):** with `NOVU_API_KEY` set, Java sends email through Novu, and SMTP (when configured) is the fallback. Exactly one provider sends each email; with neither set, email is off. With `REDIS_URL` set it refuses to start if Redis is unreachable.
 - **Rules:** it refuses rules that use `payloadMatch` or per-rule `channels` (Go only). Do not share a `rules.yaml` that uses them.
 - **Do not run both services against one database with different delivery settings.** Both run a dispatcher on `delivery_jobs`; a queued job goes to whichever claims it first and can be dead-lettered by a service that lacks the channel. Run one implementation per database, or configure both alike.
 - **Accounts (milestone 36):** the same sign-in, sign-up with admin approval and sessions as Go, shared database tables, settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`. No CORS and no single sign-on, so the console uses the Go service.
-- **Not in Java:** single sign-on, a language model for Attention Intelligence, SMS, Novu, metrics, retention (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
+- **Not in Java:** single sign-on, a language model for Attention Intelligence, metrics, retention (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
 - **Smoke checks:** same as the Go service for `/health`, `/events`, `/webhooks/github` and `/notify`; the shared contract in [contract/](contract/README.md) is the reference for behaviour.

@@ -167,7 +167,7 @@ func (t *Tester) Test(ctx context.Context, id string) error {
 	req := notification.NotificationRequest{
 		Agent:   notification.AgentInfo{Name: "attention-orchestration", Group: "channel-test"},
 		Title:   "[TEST] Attention channel check",
-		Message: "This is a test message from the Attention console. No action is needed.",
+		Message: "[TEST] This is a test message from the Attention console. No action is needed.",
 	}
 	switch id {
 	case IDEmail:

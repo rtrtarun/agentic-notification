@@ -2,7 +2,7 @@
 
 The files in this folder are the shared contract for the Go service and the Java service. Each service has a test that reads these files, starts itself, replays the requests and checks the answers. If a service disagrees with a file, that service's build fails, so "the two services behave the same" is checked by tests rather than by reading code.
 
-The contract covers milestones 34 to 39 (18 files that both services pass) and milestone 40 (files 19 to 24 and 26, Go only): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
+The contract covers milestones 34 to 39 (18 files that both services pass), milestone 41 (files 28 and 29, which both services pass) and milestone 40 (files 19 to 27, Go only): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
 
 Files 19 to 27 (milestone 40, the `/v1` tenant API for app integrations) are **Go only**: they carry `"goOnly": true`, Go replays them and Java's `ContractTest` reports them as skipped (see [Go-only files](#go-only-files)). Their content:
 - `19-tenant-basics.json`: `/healthz` without a key. `X-API-Key` and `Authorization: Bearer`. Per-person contacts. Tenant `default` is refused in four letter cases on every verb.
@@ -16,7 +16,11 @@ Files 19 to 27 (milestone 40, the `/v1` tenant API for app integrations) are **G
 - `27-tenant-feed.json`: `GET .../in-app-feed`. Auth, statuses, newest-first paging by 2. A muted item is kept with its status. Action links. A feed item's action link opens without a key. Other people and tenants are never visible. A critical item comes first, as critical and `sent`.
 - `30-metrics.json` (milestone 42a, Go only until 42b): `GET /metrics` needs the key. It answers only GET (405 with `Allow: GET`). It also checks `GET /healthz`, and the exact text lines after a critical, a standard and a redelivered webhook. No line has a tenant label.
 
-Milestone 40 is complete. Numbers 28 and 29 are reserved for milestone 41.
+Files 28 and 29 (milestone 41) run on both services:
+- `28-sms.json` (milestone 41a): text messages.
+- `29-channels.json` (milestone 41d): `GET /api/channels` and `POST /api/channels/{id}/test`. It examines the masked targets, `receives`, the SMS mock and each status, but not 403 and 503. Each service tests those two statuses itself. The file uses loopback targets only.
+
+Milestone 40 is complete. A new contract file takes the next number, 31.
 
 ## Environment both services run with
 
@@ -73,7 +77,7 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 ```
 
 - `goOnly: true` (top level, optional) marks a file that only the Go service passes yet. See [Go-only files](#go-only-files).
-- `env` (top level, optional) is a map of settings applied to that file's fresh service on top of the table above. Go's runner applies it today (`23-tenant-actions.json` sets `ACTIONS_CALLBACK_ALLOWED_HOSTS=callbacks.contract.test` and an `ACTIONS_CALLBACK_SECRET` of at least 32 bytes). Java ignores it; it only matters for files Java replays, and milestone 41a adds `env` support to both runners.
+- `env` (top level, optional) is a map of settings applied to that file's fresh service on top of the table above. Go's runner applies it today (`23-tenant-actions.json` sets `ACTIONS_CALLBACK_ALLOWED_HOSTS=callbacks.contract.test` and an `ACTIONS_CALLBACK_SECRET` of at least 32 bytes). Java's runner applies it too (since milestone 41a): a file with `env` builds the same delivery side the service builds, and is skipped under `CONTRACT_BASE_URL`, because a running service cannot be given settings. `providers/` holds fixtures that unit tests in both services read: `providers/sms-http.json` (HTTP body bytes, text folding, masking) and `providers/novu-trigger.json` (since milestone 41b: the Novu trigger request, one per recipient, the reply status to outcome table, multi-recipient and fallback rules). Go and Java both read `providers/sns-publish.json`, which holds the SNS request, the SigV4 signing, the status table, the settings and the `get-vanilla` vector. The HTTP runners ignore that folder.
 - `sign: true` adds `X-Hub-Signature-256`, the HMAC-SHA256 of the exact body bytes with `contract-secret`.
 - `json` is a **subset** match: every key written must be present and equal; extra keys in the answer are fine. Arrays must have the same length, and each element is a subset match of the same position.
 - `bodyEmpty: true` requires an answer with no body at all (a JSON-RPC notification's 202).
