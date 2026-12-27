@@ -151,7 +151,7 @@ public record Config(
                 text(env, "REDIS_URL"),
                 text(env, "RULES_PATH"),
                 duration(env, "DEDUP_WINDOW", Duration.ZERO, false),
-                duration(env, "EVENT_RETENTION", DEFAULT_RETENTION, true),
+                retention(env),
                 intValue(env, "MAX_BODY_BYTES", (int) DEFAULT_MAX_BODY_BYTES, 1, 1 << 30),
                 text(env, "DEFAULT_NOTIFY_EMAIL"),
                 text(env, "SMTP_HOST"),
@@ -369,6 +369,12 @@ public record Config(
             // reported below
         }
         throw new InvalidConfigException(name + " must be a whole number from " + min + " to " + max);
+    }
+
+    /** {@code EVENT_RETENTION}. A bare {@code 0} turns retention off, as in Go. */
+    private static Duration retention(Map<String, String> env) {
+        return "0".equals(text(env, "EVENT_RETENTION")) ? Duration.ZERO
+                : duration(env, "EVENT_RETENTION", DEFAULT_RETENTION, true);
     }
 
     private static Duration duration(Map<String, String> env, String name, Duration fallback, boolean allowZero) {

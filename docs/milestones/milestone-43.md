@@ -2,11 +2,51 @@
 
 Plan: [milestone-43-plan.md](milestone-43-plan.md) (approved 2026-12-05). Phases 43a to 43h, one PR each.
 
-This record describes phase 43b. It does not record the status of the other phases.
+This record describes phases 43a and 43b. It does not record the status of the other phases.
 
 | Phase | Scope | Status |
 |---|---|---|
+| 43a | Java event retention | built, awaiting review |
 | 43b | Go, finding F10, part 1: event by id, by ids and keyset page | built, awaiting review |
+
+## Phase 43a: what was built
+
+**Goal.** `GET /api/policies` showed a retention period, but the Java service did not apply it. Now it does.
+
+**Behaviour.**
+- The Java service deletes events older than `EVENT_RETENTION` (default 90 days). It does this at the start, then each hour.
+- `0` turns retention off. A service without `DATABASE_URL` deletes nothing.
+- It logs the number of deleted events. After an error it logs the cause and tries again one hour later.
+
+**Decisions.**
+- Uniform retention for all attention classes, as in Go (43a Q1). Longer retention for `critical` events belongs to milestone 46.
+- One `DELETE` statement, as in Go (43a Q2). Batched deletes belong to milestone 46.
+- The purge covers all tenants. [agents.md](../../agents.md) section 4 lists this exception.
+- The statement has a time limit of one hour. The Go service sets no time limit.
+- The Java service now accepts a bare `0` for `EVENT_RETENTION`, as Go does. Other Java duration settings still need a unit.
+
+**Code.** `Ports.EventPurger`, `application/Retention`, `PostgresEventRepository.deleteOlderThan`, `Config` and `Main`. `k8s/java/configmap.yaml` sets `EVENT_RETENTION` to the Go value.
+
+**Database changes.** None. The index `events_created_at_idx` exists.
+
+**API changes.** None.
+
+**Risks.**
+- On a shared database, a Java service deletes by its own `EVENT_RETENTION`. If Go has `0` or a longer period, set the same value in Java before the upgrade.
+- A long delete on a large table holds one database connection. It does not stop new events.
+
+**Tests.**
+- `RetentionTest`: start, the one hour interval, an error, stop, and the two cases with no retention.
+- `SacredInvariantTest`: a purge that never ends does not delay a `critical` event.
+- `PostgresEventRepositoryTest`: old rows go, recent rows stay, a tenant row goes, inbox state and trail go with their event.
+- `InfrastructureTest`: the value `0`, and no purge for the memory store.
+- No contract step, because retention has no HTTP behaviour. The contract files did not change.
+- Offline: 538 tests, 5 skipped, 91.8 percent of lines. With PostgreSQL 16 and Redis 7: 578 tests, none skipped, 95.4 percent of lines.
+
+## Review checklist (43a)
+- [ ] The Java purge is the Go statement.
+- [ ] The two services on one database have the same `EVENT_RETENTION`.
+- [ ] The invariant test and the PostgreSQL test pass in CI.
 
 ## Phase 43b: what was built
 

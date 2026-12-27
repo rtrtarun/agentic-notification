@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 43a: event retention in Java (`feature/m43a-java-retention`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43a-what-was-built)).
+  - The Java service now deletes events older than `EVENT_RETENTION` (default 90 days). It does this at the start, then each hour. `0` turns it off.
+  - **Upgrade note.** The Java service starts to delete data. On a shared database, set the same `EVENT_RETENTION` on Go and Java first.
+  - The purge covers all tenants and all attention classes, as in Go.
+  - The Java service now accepts a bare `0` for this setting.
+  - `k8s/java/configmap.yaml` now sets `EVENT_RETENTION`.
+  - No database, API or contract change.
 - Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
   - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
   - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.

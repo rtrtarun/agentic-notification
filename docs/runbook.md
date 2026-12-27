@@ -130,7 +130,11 @@ Start-up fails if `REDIS_URL` is set and unreachable. At runtime the service kee
 A Redis that hangs can slow `standard` and `background` events for some seconds. The dedup check does not delay a `critical` event for more than 250 ms. This applies to `redis://` and to `rediss://` (TLS). The service then writes the same warn log and sends the event.
 
 ### Database is full or slow
-Retention deletes events older than `EVENT_RETENTION` (default 90 days) every hour. Lower it, or investigate with `pg_stat_activity`. Queries are bounded by `REQUEST_TIMEOUT`; the pool is `DB_MAX_OPEN_CONNS`.
+Retention deletes events older than `EVENT_RETENTION` (default 90 days) every hour. Lower it, or investigate with `pg_stat_activity`.
+
+The Java service runs the same purge (milestone 43a). It is safe to run both purges on one database. Set the same `EVENT_RETENTION` on both services, because the shorter period wins. To stop retention, set `0` on both services.
+
+ Queries are bounded by `REQUEST_TIMEOUT`; the pool is `DB_MAX_OPEN_CONNS`.
 
 ### Requests return 413
 Body over `MAX_BODY_BYTES` (default 1 MiB). GitHub payloads are capped at 25 MB by GitHub; raise the limit only if you receive such events.
