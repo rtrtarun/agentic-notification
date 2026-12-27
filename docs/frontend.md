@@ -180,18 +180,21 @@ Point it at a service with `VITE_BACKEND_URL` (default `http://localhost:8080`).
 
 ### Writing a component test
 
-Logic belongs in `src/lib/` with a plain unit test. A component test covers what only shows on screen: which actions a person is offered, what a state says, what a click hands over.
+Put logic in `src/lib/`. Test it with a plain unit test. Write a component test for what only shows on the screen. Such a test checks which actions a person is offered, what a state says and what a click passes on.
 
-- Name it `*.test.tsx`, beside the component, and make the first line `// @vitest-environment jsdom`. Vitest runs everything else in Node, which keeps the `lib/` tests fast.
-- Render with `renderWithProviders` from `src/test/render.tsx`. It wraps the language, router, app state and toast providers, starts in demo mode, resets browser storage and the demo inbox after each test, and replaces `fetch` with a stub that always fails (returned as `network`, so a test can check that nothing was requested).
-- Data comes from the demo clients in `lib/`, or from a fake passed as a prop (see `LoginPage.test.tsx`). Never stub a response in `fetch`.
-- Find elements by role and label, the way a person or a screen reader would. No snapshots.
-- A test that says something is *absent* needs a control that shows the same query finds it when it should be there (see `NotificationDrawer.test.tsx`).
-- jsdom does no layout: it has no `matchMedia` and no `<dialog>` methods. Layout, motion and touch behaviour are still checked in a browser.
+- Name the file `*.test.tsx`. Put it beside the component. Make the first line `// @vitest-environment jsdom`. Vitest runs all other tests in Node. This keeps the `lib/` tests fast.
+- Render the component with `renderWithProviders`. Import it from `src/test/render.tsx`.
+  - The helper wraps the language, router, app state and toast providers. It starts in demo mode.
+  - After each test, it resets browser storage and the demo inbox.
+  - It replaces `fetch` with a stub that always fails. The stub returns `network`, so a test can check that nothing was requested.
+- Take data from the demo clients in `lib/`. Or pass a fake as a prop (see `LoginPage.test.tsx`). Never stub a response in `fetch`.
+- Find elements by role and label. Do this as a person or a screen reader does. Do not use snapshots.
+- A test that checks that something is *absent* also needs a control. The control shows that the same query finds the item when it should be there. See `NotificationDrawer.test.tsx`.
+- jsdom does no layout. It has no `matchMedia` and no `<dialog>` methods. Check layout, motion and touch behaviour in a browser.
 
 ## Known limits
 
 - The inbox, All notifications and `GET /events` page by cursor or page number; the Traces screen has no filters or search yet.
 - Live updates use server-sent events; the screens that poll refresh every 15 to 60 seconds as a fallback.
 - Feedback is stored, becomes overrides, and feeds the suggestions on the Rules screen (architecture section 3).
-- Component tests cover the critical event's detail sheet, the sign-in states, the welcome screen and the demo banner. Other screens are covered at the `lib/` level and were checked in a browser at desktop and mobile widths.
+- Component tests cover four areas: the detail sheet of a critical event, the sign-in states, the welcome screen and the demo banner. Other screens are covered at the `lib/` level. They were checked in a browser at desktop and mobile widths.
