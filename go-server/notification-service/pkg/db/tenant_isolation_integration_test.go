@@ -120,6 +120,21 @@ func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
 		only(t, "List", ids(must[[]event.Event](t)(repo.List(ctx)), id), "mine-pending", "mine-delayed")
 		only(t, "ListDelayed", ids(must[[]event.Event](t)(repo.ListDelayed(ctx, 10)), id), "mine-delayed")
 		only(t, "ClaimPending", ids(must[[]event.Event](t)(repo.ClaimPending(ctx, now, time.Minute, 10)), id), "mine-pending")
+		if _, err := repo.Get(ctx, "theirs-pending"); !errors.Is(err, event.ErrNotFound) {
+			t.Errorf("Get of a tenant event = %v, want ErrNotFound", err)
+		}
+		only(t, "GetMany", ids(must[[]event.Event](t)(repo.GetMany(ctx, []string{"mine-pending", "theirs-pending", "theirs-delayed"})), id), "mine-pending")
+		// One run id shared by both workspaces shows only the console's event of it.
+		if _, err := conn.ExecContext(ctx, `UPDATE events SET trace_id = 'shared-run' WHERE id IN ('mine-pending', 'theirs-pending')`); err != nil {
+			t.Fatal(err)
+		}
+		for trace, want := range map[string][]string{"": {"mine-pending", "mine-delayed"}, "shared-run": {"mine-pending"}} {
+			page, _, err := repo.Page(ctx, event.PageQuery{TraceID: trace, Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			only(t, "Page "+trace, ids(page, id), want...)
+		}
 		if n := count(t, conn, `SELECT count(*) FROM events WHERE tenant_id = 'acme' AND attention_state = 'pending' AND attention_attempts = 0`); n != 1 {
 			t.Errorf("the worker touched a tenant event: %d untouched", n)
 		}

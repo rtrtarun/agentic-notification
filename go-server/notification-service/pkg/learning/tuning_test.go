@@ -596,3 +596,23 @@ func TestTheScheduleMakesRunsAndTheRefresherKeepsTheSnapshot(t *testing.T) {
 	<-done
 	<-refreshed
 }
+
+// A tuning run counts feedback about events older than the newest event.DefaultListLimit, reading
+// them by id; the impact estimate still replays the newest events only (milestone 43b).
+func TestATuningRunCountsFeedbackAboutOldEvents(t *testing.T) {
+	r := newTuneRig(TunerConfig{}, defaultRules()...)
+	r.signals(6, twoPeople, feedback.ActionDismissed, "push")
+	for i := range r.ev.list {
+		r.ev.list[i].CreatedAt = r.clock.Add(-time.Hour)
+	}
+	for i := 0; i < event.DefaultListLimit; i++ {
+		r.ev.list = append(r.ev.list, event.Event{ID: fmt.Sprintf("new-%d", i), CreatedAt: r.clock})
+	}
+	run := r.run(t)
+	if run.ProposalsMade != 1 || run.EventsRead != event.DefaultListLimit+6 {
+		t.Fatalf("run = %+v", run)
+	}
+	if got := r.list(t, AdjustmentProposed); len(got) != 1 || got[0].Evidence.Negative != 6 || got[0].Impact.Replayed != 0 {
+		t.Fatalf("got %+v", got)
+	}
+}

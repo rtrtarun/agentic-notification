@@ -5,8 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/agentpulse/notification-service/pkg/pagination"
+	"github.com/lib/pq"
 )
+
+// getManyChunk bounds the ids of one GetMany statement.
+const getManyChunk = 1000
 
 type SQLExecutor interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -144,6 +151,103 @@ func (r *PostgresRepository) List(ctx context.Context) ([]Event, error) {
 		results[i], results[j] = results[j], results[i]
 	}
 	return results, nil
+}
+
+// Get implements Repository.
+func (r *PostgresRepository) Get(ctx context.Context, id string) (Event, error) {
+	if !storable(id) {
+		return Event{}, ErrNotFound
+	}
+	rows, err := r.queryer.QueryContext(ctx, `SELECT `+eventColumns+` FROM events WHERE tenant_id = 'default' AND id = $1`, id)
+	if err != nil {
+		return Event{}, fmt.Errorf("get event: %w", err)
+	}
+	evt, ok, err := firstEvent(rows)
+	if err != nil {
+		return Event{}, fmt.Errorf("get event: %w", err)
+	}
+	if !ok {
+		return Event{}, ErrNotFound
+	}
+	return evt, nil
+}
+
+// GetMany implements Repository, with at most getManyChunk ids in one statement.
+func (r *PostgresRepository) GetMany(ctx context.Context, ids []string) ([]Event, error) {
+	wanted := uniqueStorable(ids)
+	var out []Event
+	for len(wanted) > 0 {
+		n := min(len(wanted), getManyChunk)
+		rows, err := r.queryer.QueryContext(ctx,
+			`SELECT `+eventColumns+` FROM events WHERE tenant_id = 'default' AND id = ANY($1)`, pq.Array(wanted[:n]))
+		if err != nil {
+			return nil, fmt.Errorf("get events: %w", err)
+		}
+		list, err := scanEvents(rows)
+		if err != nil {
+			return nil, fmt.Errorf("get events: %w", err)
+		}
+		out = append(out, list...)
+		wanted = wanted[n:]
+	}
+	return out, nil
+}
+
+// Page implements Repository. The order and the keyset predicate are served by
+// events_tenant_created_id_idx; ids compare byte-wise, whatever the database's collation.
+func (r *PostgresRepository) Page(ctx context.Context, q PageQuery) ([]Event, bool, error) {
+	limit := pageLimit(q.Limit)
+	if limit == 0 || !storable(q.TraceID) {
+		return nil, false, nil
+	}
+	query, args := pageStatement(q, limit)
+	rows, err := r.queryer.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, false, fmt.Errorf("page events: %w", err)
+	}
+	out, err := scanEvents(rows)
+	if err != nil {
+		return nil, false, fmt.Errorf("page events: %w", err)
+	}
+	if len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, false, nil
+}
+
+// pageStatement builds the query of one page. It asks for one row more than limit, which is how
+// Page knows whether older events remain.
+func pageStatement(q PageQuery, limit int) (string, []any) {
+	query := `SELECT ` + eventColumns + ` FROM events WHERE tenant_id = 'default'`
+	var args []any
+	if q.TraceID != "" {
+		args = append(args, q.TraceID)
+		query += fmt.Sprintf(` AND trace_id = $%d`, len(args))
+	}
+	if q.Before != nil {
+		at, id, op := keyset(*q.Before)
+		args = append(args, at, id)
+		query += fmt.Sprintf(` AND (created_at, id COLLATE "C") %s ($%d::timestamptz, $%d::text)`, op, len(args)-1, len(args))
+	}
+	args = append(args, int64(limit)+1)
+	query += fmt.Sprintf(` ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT $%d`, len(args))
+	return query, args
+}
+
+// keyset turns a cursor into the bound of the page query, selecting the same rows as
+// pagination.Cursor.Before does on stored events. A cursor this service made is used as it is.
+// A hand-made one can carry what PostgreSQL would round (a fraction of a microsecond) or refuse
+// (U+0000), so both are rewritten into an equal bound.
+func keyset(c pagination.Cursor) (at time.Time, id, op string) {
+	if whole := c.At.Truncate(time.Microsecond); !whole.Equal(c.At) {
+		// Every event stored at whole is older than the cursor, and no id is below "".
+		return whole.Add(time.Microsecond), "", "<"
+	}
+	if prefix, _, cut := strings.Cut(c.ID, "\x00"); cut {
+		// No stored id has U+0000, so those below the cursor id are those up to its prefix.
+		return c.At, prefix, "<="
+	}
+	return c.At, c.ID, "<"
 }
 
 // scanEvents reads every row and closes them.
