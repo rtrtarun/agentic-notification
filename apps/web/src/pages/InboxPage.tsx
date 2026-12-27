@@ -4,24 +4,18 @@ import { useApp } from '../app/AppState'
 import { EmptyNotice, ErrorNotice } from '../components/Notices'
 import { Lead } from '../components/Lead'
 import { Pager } from '../components/Pager'
-import { QuickStats } from '../features/dashboard/QuickStats'
-import { RecentActivity } from '../features/dashboard/RecentActivity'
-import { InboxHero } from '../features/dashboard/InboxHero'
-import { StatCards } from '../features/dashboard/StatCards'
 import { ConfirmDialog } from '../design/ConfirmDialog'
 import { SkeletonRows } from '../design/Skeleton'
 import { useToast } from '../design/Toast'
 import { BulkBar } from '../features/inbox/BulkBar'
+import { InboxHeader } from '../features/inbox/InboxHeader'
 import { copyNotificationLink } from '../features/inbox/link'
 import { NotificationRow } from '../features/inbox/NotificationRow'
 import { NotificationTabs } from '../features/inbox/NotificationTabs'
 import { useInbox } from '../features/inbox/useInbox'
 import { useI18n } from '../lib/i18n/I18nContext'
 import type { Action } from '../lib/inbox'
-import { clearFilters, isFiltered, toggleTab } from '../lib/inboxQuery'
-import { bucketCounts } from '../lib/sparkline'
-import { LEVELS } from '../lib/priority'
-import type { Level } from '../lib/inbox'
+import { clearFilters, isFiltered } from '../lib/inboxQuery'
 
 /** The inbox: filter tabs, a list with selection and bulk actions, and paging. The drawer is hosted by the shell. */
 export default function InboxPage() {
@@ -96,11 +90,6 @@ export default function InboxPage() {
   }
 
   const events = app.feed.events
-  const series = useMemo(() => {
-    const out = {} as Record<Level, number[]>
-    for (const level of LEVELS) out[level] = bucketCounts(events, now, filters.range, level)
-    return out
-  }, [events, now, filters.range])
   const filtered = isFiltered(filters)
   const totalNone = page !== null && page.total === 0
 
@@ -114,14 +103,12 @@ export default function InboxPage() {
           </button>
         </p>
       )}
-      <InboxHero unread={summary.unread} critical={page?.counts.critical ?? 0} onMarkAllRead={markAll} />
-      <StatCards counts={page?.counts} series={series} active={filters.priorities} onToggle={(level) => setFilters(toggleTab(filters, level))} />
+      <InboxHeader unread={summary.unread} critical={page?.counts.critical ?? 0} onMarkAllRead={markAll} />
 
       {state.status === 'error' && (
         <ErrorNotice error={state.error} settings={app.settings} onOpenSettings={app.openSettings} onRetry={app.invalidate} />
       )}
 
-      <div className="inbox-grid">
       <section className="card list-card" aria-label={t('inbox.list')}>
       <NotificationTabs filters={filters} counts={page?.counts} onChange={setFilters} onClear={() => setFilters(clearFilters(filters))} />
 
@@ -185,11 +172,6 @@ export default function InboxPage() {
       {totalNone && !filtered && state.status === 'ready' && (events.length === 0 ? <EmptyNotice settings={app.settings} /> : <p className="ledger-empty">{t('inbox.caughtUp')}</p>)}
 
       </section>
-      <aside className="inbox-rail" aria-label={t('quick.title')}>
-        <QuickStats counts={page?.counts} />
-        <RecentActivity events={events} now={now} onOpen={app.selectEvent} onViewAll={() => setFilters(clearFilters(filters))} />
-      </aside>
-      </div>
 
       <ConfirmDialog
         open={confirming !== null}
