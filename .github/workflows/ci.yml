@@ -157,8 +157,23 @@ jobs:
           cache-dependency-path: go-server/notification-service/go.sum
       # Strict mode also fails on unknown or misspelt fields. The kubeconform release and the
       # Kubernetes schema version are pinned, like the other tools in this workflow.
+      # kubeconform downloads the schemas from GitHub. A failed download is tried again, up to
+      # three times. An invalid manifest fails at once.
       - name: Validate the Kubernetes manifests (kubeconform, strict)
-        run: go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary -kubernetes-version 1.35.0 k8s/
+        run: |
+          for attempt in 1 2 3; do
+            if go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary -kubernetes-version 1.35.0 k8s/ > kubeconform.log 2>&1; then
+              cat kubeconform.log
+              exit 0
+            fi
+            cat kubeconform.log
+            if ! grep -q 'failed downloading schema' kubeconform.log || grep -Eq 'Invalid: [1-9]' kubeconform.log; then
+              exit 1
+            fi
+            echo "Schema download failed (attempt $attempt of 3). Trying again in 10 seconds."
+            sleep 10
+          done
+          exit 1
 
   docs:
     runs-on: ubuntu-latest
