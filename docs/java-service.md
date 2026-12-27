@@ -39,6 +39,10 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 ## What it does not do yet (Go only)
 Metrics and analytics, the interactive API reference (`/docs`, `/openapi.json`), the inbox, event retention (shown by `/api/policies`, not enforced), single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
+## Open items
+
+- **A Redis that hangs delays `critical` events (found 2026-12-27).** Java runs the dedup check before the inline send (`Pipeline.java`). The Redis timeout is 2 seconds (`JedisKeyStore.java`). Thus a Redis that does not answer can delay a `critical` event by 2 seconds or more. Go has a limit of 250 ms. The Java fix needs its own change.
+
 ## Architecture
 ```text
 com.agentpulse.notification

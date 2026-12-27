@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"testing"
@@ -132,13 +133,139 @@ func TestStandardDuplicateStillMergesIntoACriticalOriginal(t *testing.T) {
 		r.withRules(criticalTenantRule())
 		r.handle(t, criticalTenantEvent("tc1"))
 
-		// The same person, task and text, without the priority that made the first one critical.
-		repeat := criticalTenantEvent("tc1")
-		repeat.ID, repeat.IdempotencyKey = "ts1", "key-ts1"
-		delete(repeat.Payload, "priority")
-		out := r.handle(t, repeat)
+		out := r.handle(t, standardRepeat("tc1", "ts1"))
 		if out.DecisionState.Status != event.DecisionMerged || out.MergedInto != "tc1" {
 			t.Fatalf("status = %s, merged into %q", out.DecisionState.Status, out.MergedInto)
 		}
+	})
+}
+
+// spyDeduper is a memory deduper that runs onCheck after recording an event, for critical events.
+type spyDeduper struct {
+	*dedup.MemoryDeduper
+	onCheck func(context.Context) error
+}
+
+func (d *spyDeduper) Check(ctx context.Context, evt event.Event) (dedup.Result, error) {
+	res, err := d.MemoryDeduper.Check(ctx, evt)
+	if err != nil || evt.AttentionClass != event.AttentionCritical {
+		return res, err
+	}
+	return res, d.onCheck(ctx)
+}
+
+// standardRepeat is the same person, task and text as criticalTenantEvent(of), without the
+// priority that made that one critical.
+func standardRepeat(of, id string) event.Event {
+	repeat := criticalTenantEvent(of)
+	repeat.ID, repeat.IdempotencyKey = id, "key-"+id
+	delete(repeat.Payload, "priority")
+	return repeat
+}
+
+// deafLookup answers the redelivery check of a cancelled request, so the request reaches dedup
+// as one whose sender hung up just after that check.
+type deafLookup struct{ EventStore }
+
+func (d deafLookup) Lookup(ctx context.Context, id string) (event.ReservationState, error) {
+	return d.EventStore.Lookup(context.WithoutCancel(ctx), id)
+}
+
+func TestCriticalDedupCheckSurvivesACancelledRequest(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	live := func(t *testing.T) *spyDeduper {
+		return &spyDeduper{MemoryDeduper: dedup.NewMemoryDeduper(time.Hour), onCheck: func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				t.Errorf("dedup context is done: %v", err)
+			}
+			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 250*time.Millisecond {
+				t.Errorf("dedup deadline = %v (set %v), want at most 250ms away", time.Until(deadline), ok)
+			}
+			return nil
+		}}
+	}
+	wantMerged := func(t *testing.T, out event.Event, into string) {
+		t.Helper()
+		if out.DecisionState.Status != event.DecisionMerged || out.MergedInto != into {
+			t.Fatalf("status = %s, merged into %q", out.DecisionState.Status, out.MergedInto)
+		}
+	}
+
+	t.Run("workspace", func(t *testing.T) {
+		repo, shared := event.NewInMemoryRepository(), live(t)
+		critical := newPipelineWith(deafLookup{repo}, &recordingProvider{}, []policy.Rule{criticalPRRule}).WithDeduper(shared)
+		standard := newPipelineWith(repo, &recordingProvider{}, nil).WithDeduper(shared)
+
+		if _, err := critical.Handle(cancelled, prEvent("c1")); err != nil {
+			t.Fatalf("critical: %v", err)
+		}
+		out, err := standard.Handle(context.Background(), prEvent("s1"))
+		if err != nil {
+			t.Fatalf("standard: %v", err)
+		}
+		wantMerged(t, out, "c1")
+	})
+
+	t.Run("tenant", func(t *testing.T) {
+		r := newTenantRig(t)
+		r.withRules(criticalTenantRule())
+		r.p.WithDeduper(live(t))
+		r.p.eventRepo = deafLookup{r.p.eventRepo}
+
+		if _, err := r.p.Handle(cancelled, criticalTenantEvent("tc1")); err != nil {
+			t.Fatalf("critical: %v", err)
+		}
+		wantMerged(t, r.handle(t, standardRepeat("tc1", "ts1")), "tc1")
+	})
+}
+
+func TestFailedCriticalSendAfterADedupTimeoutForgetsTheKey(t *testing.T) {
+	// The store records the key, but its reply does not come before the deadline.
+	lateReply := func() *spyDeduper {
+		return &spyDeduper{MemoryDeduper: dedup.NewMemoryDeduper(time.Hour), onCheck: func(ctx context.Context) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(testWait):
+				return errors.New("the dedup check was never bounded")
+			}
+		}}
+	}
+	sendFailed := errors.New("provider down")
+	wantNotMerged := func(t *testing.T, out event.Event) {
+		t.Helper()
+		status := out.DecisionState.Status
+		if out.MergedInto != "" || (status != event.DecisionSent && status != event.DecisionQueued) {
+			t.Fatalf("status = %s, merged into %q; want sent or queued", status, out.MergedInto)
+		}
+	}
+
+	t.Run("workspace", func(t *testing.T) {
+		repo, shared := event.NewInMemoryRepository(), lateReply()
+		critical := newPipelineWith(repo, failingProvider{err: sendFailed}, []policy.Rule{criticalPRRule}).WithDeduper(shared)
+		standard := newPipelineWith(repo, &recordingProvider{}, nil).WithDeduper(shared)
+
+		if _, err := critical.Handle(context.Background(), prEvent("c1")); !errors.Is(err, sendFailed) {
+			t.Fatalf("critical err = %v, want the send failure", err)
+		}
+		out, err := standard.Handle(context.Background(), prEvent("s1"))
+		if err != nil {
+			t.Fatalf("standard: %v", err)
+		}
+		wantNotMerged(t, out)
+	})
+
+	t.Run("tenant", func(t *testing.T) {
+		r := newTenantRig(t)
+		r.withRules(criticalTenantRule())
+		r.p.WithDeduper(lateReply())
+		r.provider.failWith = sendFailed
+
+		if _, err := r.p.Handle(context.Background(), criticalTenantEvent("tc1")); !errors.Is(err, sendFailed) {
+			t.Fatalf("critical err = %v, want the send failure", err)
+		}
+		r.provider.failWith = nil
+		wantNotMerged(t, r.handle(t, standardRepeat("tc1", "ts1")))
 	})
 }

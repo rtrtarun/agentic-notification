@@ -2,8 +2,10 @@ package dedup
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -12,6 +14,12 @@ import (
 )
 
 const redisKeyPrefix = "dedup:"
+
+// The dial settings of go-redis v9, kept when RedisOptions replaces its TLS dialer.
+const (
+	redisDialTimeout = 5 * time.Second
+	redisKeepAlive   = 5 * time.Minute
+)
 
 // KeyStore is the slice of Redis the deduper needs, kept small so it can be faked.
 type KeyStore interface {
@@ -67,13 +75,24 @@ func (d *RedisDeduper) Forget(ctx context.Context, key, id string) error {
 
 // RedisOptions parses url into the options of the service's Redis client. It turns on
 // ContextTimeoutEnabled: without it go-redis ignores a context deadline while it waits for a
-// reply, and a Redis that hangs holds the caller for its own timeouts and retries.
+// reply, and a Redis that hangs holds the caller for its own timeouts and retries. For rediss://
+// it also replaces the dialer: go-redis's TLS dial ignores the context during the handshake too.
+// Its plain TCP dial obeys the context already.
 func RedisOptions(url string) (*redis.Options, error) {
 	opts, err := redis.ParseURL(url)
 	if err != nil {
 		return nil, err
 	}
 	opts.ContextTimeoutEnabled = true
+	if opts.TLSConfig != nil {
+		// go-redis applies its default DialTimeout only in NewClient, so set it here.
+		timeout := opts.DialTimeout
+		if timeout <= 0 {
+			timeout = redisDialTimeout
+		}
+		dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout, KeepAlive: redisKeepAlive}, Config: opts.TLSConfig}
+		opts.Dialer = dialer.DialContext
+	}
 	return opts, nil
 }
 
