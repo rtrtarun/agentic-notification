@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49g: backup and restore drills for self-hosted installs (`chore/m49g-backup-drills`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
+  - New `scripts/backup_postgres.sh`. It runs `pg_dump -Fc` in the `postgres:16` image and writes a `.sha256` checksum. It deletes its own backups after 14 days (owner decision D9).
+  - New `scripts/restore_drill.sh`. It restores a backup into a new container and runs the migrate command, which must change nothing. Then it starts the Go service and does smoke checks.
+  - The smoke checks are `/health`, the event count, the latest event time, a contract subset and sign-in with a test account. A critical event must be `sent` inline.
+  - The drill sends nothing to people. The service has no provider, Redis, model or dispatcher.
+  - First drill (2026-12-27, small database): all checks passed. The RTO was 69 s. The target is less than 1 hour.
+  - `docs/runbook.md` "Backup and recovery" now has the D9 targets, a backup procedure, the drill and the restore of a live install. It replaces the old proposed targets (RPO 5 minutes, RTO 30 minutes).
+  - `docs/deployment.md` has a new "Backups" checklist. Git ignores `backups/` and `*.dump`.
+  - Redis is not backed up, by design. Its loss lets dedup and the budget fail open for one window. Critical events are not affected.
 - Fix: PostgreSQL cannot store the character U+0000, so a write that contained it always failed.
   - A critical event with U+0000 failed again on each retry. Now both services remove it from event text before the rules.
   - The rule covers GitHub webhooks, `POST /api/events`, `POST /notify` and the MCP tools `publish_event` and `notify_user`.
