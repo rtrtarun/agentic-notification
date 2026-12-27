@@ -12,6 +12,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - `docs/runbook.md` "Backup and recovery" now has the D9 targets, a backup procedure, the drill and the restore of a live install. It replaces the old proposed targets (RPO 5 minutes, RTO 30 minutes).
   - `docs/deployment.md` has a new "Backups" checklist. Git ignores `backups/` and `*.dump`.
   - Redis is not backed up, by design. Its loss lets dedup and the budget fail open for one window. Critical events are not affected.
+- Docs fix: `agents.md` section 4 and `docs/manual/features.md` said that the Java service refuses rules with `payloadMatch` or per-rule `channels`. This is false since milestone 37a. Both services accept them, and contract file `11` runs on both. The text is now correct. No code change.
 - Milestone 47h: the Rules screen now edits payload conditions and channels (console, `feature/m47h-rule-predicates-ui`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
   - An admin can add, change and remove a maximum of five payload conditions for each rule.
   - An admin can select channels for a rule. The list comes from `/api/channels`.
