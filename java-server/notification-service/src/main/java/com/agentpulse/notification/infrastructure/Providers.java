@@ -26,15 +26,22 @@ import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Flow;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The delivery providers behind {@link NotificationProvider}. Each sends to the targets the notification carries
@@ -44,8 +51,16 @@ public final class Providers {
     private static final Logger LOG = LoggerFactory.getLogger(Providers.class);
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String NOVU_TRIGGER_PATH = "/v1/events/trigger";
+    private static final int MAX_NOVU_REPLY = 64 * 1024;
 
     private Providers() {}
+
+    /** A provider that owns threads and must be closed. */
+    public interface FanOut extends NotificationProvider, AutoCloseable {
+        @Override
+        void close();
+    }
 
     /** Settings for the SMTP provider. */
     public record Smtp(String host, int port, String username, String password, String sender, boolean requireStartTls) {}
@@ -92,6 +107,178 @@ public final class Providers {
                 return "email";
             }
         };
+    }
+
+    /**
+     * Email through Novu's trigger API: one trigger per email recipient, a no-op without recipients. Every recipient
+     * is tried. A 429, a 5xx or a network failure can be retried; any other non-2xx reply, redirects included
+     * (never followed: one could carry the key), is permanent. No error names the key, the address or the reply.
+     */
+    public static NotificationProvider novu(String apiUrl, String apiKey, String workflow) {
+        return novu(apiUrl, apiKey, workflow, TIMEOUT);
+    }
+
+    static NotificationProvider novu(String apiUrl, String apiKey, String workflow, Duration timeout) {
+        HttpClient client = HttpClient.newBuilder().connectTimeout(timeout).followRedirects(HttpClient.Redirect.NEVER).build();
+        String endpoint = apiUrl.replaceAll("/+$", "") + NOVU_TRIGGER_PATH;
+        return new NotificationProvider() {
+            @Override
+            public void send(Notification n) {
+                List<RuntimeException> failures = new ArrayList<>();
+                for (String recipient : n.targets().email()) {
+                    try {
+                        trigger(recipient, n);
+                    } catch (RuntimeException e) {
+                        failures.add(e);
+                    }
+                }
+                throwJoined(failures);
+            }
+
+            private void trigger(String recipient, Notification n) {
+                HttpRequest request;
+                try {
+                    String body = JSON.writeValueAsString(Map.of(
+                            "name", workflow,
+                            "to", Map.of("subscriberId", recipient, "email", recipient),
+                            "payload", Map.of("title", text(n.title()), "message", text(n.message()),
+                                    "agent", text(n.agentName()), "group", text(n.agentGroup()))));
+                    request = HttpRequest.newBuilder(URI.create(endpoint)).timeout(timeout)
+                            .header("Content-Type", "application/json")
+                            .header("Authorization", "ApiKey " + apiKey)
+                            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+                } catch (JsonProcessingException | IllegalArgumentException e) {
+                    // The cause is dropped on purpose: a rejected header value is quoted in it, and it holds the key.
+                    throw new PortException("novu could not be reached", null);
+                }
+                int status = post(client, request, timeout);
+                if (status / 100 == 2) {
+                    return;
+                }
+                if (status == 429 || status >= 500) {
+                    throw new PortException("novu is not accepting triggers right now (status " + status + ")", null);
+                }
+                throw new Delivery.PermanentException("novu refused the trigger (status " + status + ")");
+            }
+
+            @Override
+            public String name() {
+                return "novu";
+            }
+        };
+    }
+
+    /**
+     * Sends the request and returns the reply status. The timeout covers the whole exchange, the reply body included;
+     * once a status has arrived it decides the outcome, whatever happens to the body.
+     */
+    private static int post(HttpClient client, HttpRequest request, Duration timeout) {
+        AtomicInteger status = new AtomicInteger();
+        CompletableFuture<HttpResponse<Void>> reply = client.sendAsync(request, info -> {
+            status.set(info.statusCode());
+            return discardAtMost(MAX_NOVU_REPLY);
+        });
+        try {
+            reply.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (ExecutionException | TimeoutException e) {
+            reply.cancel(true);
+        } catch (InterruptedException e) {
+            reply.cancel(true);
+            Thread.currentThread().interrupt();
+        }
+        if (status.get() == 0) {
+            throw new PortException("novu could not be reached", null);
+        }
+        return status.get();
+    }
+
+    /** Reads and throws away a reply body, and stops reading once it passes {@code max} bytes. */
+    private static HttpResponse.BodySubscriber<Void> discardAtMost(int max) {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        return new HttpResponse.BodySubscriber<>() {
+            private Flow.Subscription subscription;
+            private long read;
+
+            @Override
+            public CompletionStage<Void> getBody() {
+                return done;
+            }
+
+            @Override
+            public void onSubscribe(Flow.Subscription s) {
+                subscription = s;
+                s.request(1);
+            }
+
+            @Override
+            public void onNext(List<ByteBuffer> buffers) {
+                for (ByteBuffer b : buffers) {
+                    read += b.remaining();
+                }
+                if (read > max) {
+                    subscription.cancel();
+                    done.complete(null);
+                } else {
+                    subscription.request(1);
+                }
+            }
+
+            @Override
+            public void onError(Throwable t) {
+                done.completeExceptionally(t);
+            }
+
+            @Override
+            public void onComplete() {
+                done.complete(null);
+            }
+        };
+    }
+
+    /**
+     * Uses {@code primary} and, only if it fails, {@code fallback}, so nobody is sent the same message twice. It
+     * fails only when both fail, and that failure is permanent only when both are.
+     */
+    public static NotificationProvider fallback(NotificationProvider primary, NotificationProvider fallback) {
+        return new NotificationProvider() {
+            @Override
+            public void send(Notification n) {
+                try {
+                    primary.send(n);
+                } catch (RuntimeException first) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw first;
+                    }
+                    LOG.warn("primary provider failed; using the fallback provider={} error={}", primary.name(),
+                            Delivery.redact(first.getMessage()));
+                    try {
+                        fallback.send(n);
+                    } catch (RuntimeException second) {
+                        throwJoined(List.of(first, second));
+                    }
+                }
+            }
+
+            @Override
+            public String name() {
+                return primary.name() + ">" + fallback.name();
+            }
+        };
+    }
+
+    /**
+     * Throws the failures as one, a line each; nothing when there are none. One email job carries every recipient
+     * and both providers, so while any failure can still be fixed by a retry, the joined one is not permanent.
+     */
+    private static void throwJoined(List<RuntimeException> failures) {
+        if (failures.isEmpty()) {
+            return;
+        }
+        String message = String.join("\n", failures.stream().map(RuntimeException::getMessage).toList());
+        if (failures.stream().allMatch(e -> e instanceof Delivery.PermanentException)) {
+            throw new Delivery.PermanentException(message);
+        }
+        throw new PortException(message, null);
     }
 
     /**
@@ -220,15 +407,24 @@ public final class Providers {
      * Sends through every provider at once and waits for all of them, so a slow or hanging channel cannot hold back
      * a critical Slack alert, and a broken email channel cannot stop it either. It then fails if any failed (the
      * failures are joined in provider order), exactly as the Go service's multi-provider does, so the caller never
-     * records a delivery that only partly happened. Each provider keeps its own timeout.
+     * records a delivery that only partly happened. Each provider keeps its own timeout. Closing it releases the
+     * sending threads.
      */
-    public static NotificationProvider all(List<NotificationProvider> providers) {
-        ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, providers.size()), r -> {
+    public static FanOut all(List<NotificationProvider> providers) {
+        // Never a fixed pool: /notify and critical events share it, so a send queued behind a hanging provider would
+        // delay a later critical alert. Senders wait for their sends, which bounds the threads at the number of
+        // concurrent senders (HTTP threads) times the number of providers.
+        ExecutorService pool = Executors.newCachedThreadPool(r -> {
             Thread t = new Thread(r, "provider-fan-out");
             t.setDaemon(true);
             return t;
         });
-        return new NotificationProvider() {
+        return new FanOut() {
+            @Override
+            public void close() {
+                pool.shutdown();
+            }
+
             @Override
             public void send(Notification n) {
                 List<Future<String>> results = new ArrayList<>();
@@ -267,6 +463,10 @@ public final class Providers {
                 return String.join("+", providers.stream().map(NotificationProvider::name).toList());
             }
         };
+    }
+
+    private static String text(String s) {
+        return s == null ? "" : s;
     }
 
     private static String oneLine(String s) {

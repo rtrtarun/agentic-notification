@@ -7,6 +7,7 @@ import com.agentpulse.notification.application.Fakes.CountingPreferences;
 import com.agentpulse.notification.application.Fakes.RecordingProvider;
 import com.agentpulse.notification.application.Fakes.RecordingRepository;
 import com.agentpulse.notification.application.Ports.Adjustment;
+import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.domain.Rule;
 import com.agentpulse.notification.infrastructure.MemoryStores;
@@ -17,6 +18,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -443,5 +445,157 @@ class SacredInvariantTest {
         assertEquals(0, preferences.calls);
         assertEquals(List.of("deliver"), order, "nothing was stored or deferred; the provider was the only step");
     }
-}
 
+    // ---- email through Novu ------------------------------------------------------------------------------------
+
+    private static final Targets NOVU_TARGETS = new Targets(List.of("oncall@example.com"),
+            List.of("https://hooks.slack.com/services/x"), null);
+
+    /** A fake Novu that waits for {@code release}, then answers {@code status}. */
+    private static com.sun.net.httpserver.HttpServer fakeNovu(int status, java.util.concurrent.CountDownLatch release,
+                                                             List<String> triggers) throws java.io.IOException {
+        com.sun.net.httpserver.HttpServer novu = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        novu.createContext("/", x -> {
+            triggers.add(new String(x.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            try {
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            x.sendResponseHeaders(status, -1);
+            x.close();
+        });
+        novu.start();
+        return novu;
+    }
+
+    private Pipeline withNovu(com.sun.net.httpserver.HttpServer novu, NotificationProvider smtp,
+                              NotificationProvider slack, com.agentpulse.notification.infrastructure.MemoryStores.Deliveries jobs) {
+        NotificationProvider email = com.agentpulse.notification.infrastructure.Providers.fallback(
+                com.agentpulse.notification.infrastructure.Providers.novu(
+                        "http://127.0.0.1:" + novu.getAddress().getPort(), "test-key", "wf"), smtp);
+        return new Pipeline(Fakes.engine(), com.agentpulse.notification.infrastructure.Providers.all(List.of(slack, email)),
+                new Fakes.RecordingRepository(new ArrayList<>()))
+                .withOutbox(new QueueOutbox(jobs, NOVU_TARGETS, Map.of("standard", List.of("email")), Clock.systemUTC()))
+                .withCriticalTargets(NOVU_TARGETS);
+    }
+
+    @Test
+    void aCriticalEmailGoesThroughNovuInlineAndTheFallbackStaysIdle() throws Exception {
+        List<String> triggers = java.util.Collections.synchronizedList(new ArrayList<>());
+        var novu = fakeNovu(201, new java.util.concurrent.CountDownLatch(0), triggers);
+        var smtp = new Fakes.RecordingProvider(new ArrayList<>());
+        var slack = new Fakes.RecordingProvider(new ArrayList<>());
+        var jobs = new com.agentpulse.notification.infrastructure.MemoryStores.Deliveries();
+        try {
+            Event result = withNovu(novu, smtp, slack, jobs).handle(Fakes.event("c1", "security_advisory"));
+
+            assertEquals(Status.SENT, result.getDecisionState().getStatus());
+            assertEquals(1, triggers.size(), "triggered before handle() returned");
+            assertTrue(triggers.get(0).contains("oncall@example.com"));
+            assertTrue(smtp.sent.isEmpty(), "nobody is emailed twice");
+            assertEquals(1, slack.sent.size());
+            assertTrue(jobs.list(10).stream().allMatch(com.agentpulse.notification.application.Delivery.Job::direct),
+                    "never queued");
+        } finally {
+            novu.stop(0);
+        }
+    }
+
+    @Test
+    void whenNovuRefusesACriticalEmailSmtpSendsIt() throws Exception {
+        var novu = fakeNovu(401, new java.util.concurrent.CountDownLatch(0), new ArrayList<>());
+        var smtp = new Fakes.RecordingProvider(new ArrayList<>());
+        try {
+            Event result = withNovu(novu, smtp, new Fakes.RecordingProvider(new ArrayList<>()),
+                    new com.agentpulse.notification.infrastructure.MemoryStores.Deliveries())
+                    .handle(Fakes.event("c1", "security_advisory"));
+
+            assertEquals(Status.SENT, result.getDecisionState().getStatus());
+            assertEquals(1, smtp.sent.size());
+            assertEquals(List.of("oncall@example.com"), smtp.sent.get(0).targets().email());
+        } finally {
+            novu.stop(0);
+        }
+    }
+
+    @Test
+    void whenNovuAndSmtpBothFailTheCriticalDeliveryFailsLoudlyAndIsRecordedDead() throws Exception {
+        var novu = fakeNovu(503, new java.util.concurrent.CountDownLatch(0), new ArrayList<>());
+        var smtp = new Fakes.RecordingProvider(new ArrayList<>());
+        smtp.fail = true;
+        var slack = new Fakes.RecordingProvider(new ArrayList<>());
+        var jobs = new com.agentpulse.notification.infrastructure.MemoryStores.Deliveries();
+        try {
+            Pipeline pipeline = withNovu(novu, smtp, slack, jobs);
+            assertThrows(Pipeline.PipelineException.class,
+                    () -> pipeline.handle(Fakes.event("c1", "security_advisory")));
+            assertEquals(1, slack.sent.size(), "one failing channel never stops another");
+            assertTrue(jobs.list(10).stream().anyMatch(j -> j.direct() && j.status().equals("dead")));
+        } finally {
+            novu.stop(0);
+        }
+    }
+
+    @Test
+    void aHangingNovuDoesNotDelayTheCriticalSlackAlert() throws Exception {
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var slackDone = new java.util.concurrent.CountDownLatch(1);
+        var novu = fakeNovu(201, release, new ArrayList<>());
+        NotificationProvider slack = new NotificationProvider() {
+            @Override public void send(com.agentpulse.notification.application.Ports.Notification n) { slackDone.countDown(); }
+            @Override public String name() { return "webhook"; }
+        };
+        try {
+            Pipeline pipeline = withNovu(novu, new Fakes.RecordingProvider(new ArrayList<>()), slack,
+                    new com.agentpulse.notification.infrastructure.MemoryStores.Deliveries());
+            Thread sender = new Thread(() -> pipeline.handle(Fakes.event("c1", "security_advisory")));
+            sender.start();
+            assertTrue(slackDone.await(2, java.util.concurrent.TimeUnit.SECONDS), "slack was sent while Novu hung");
+            assertTrue(sender.isAlive(), "the delivery still waits for Novu");
+            release.countDown();
+            sender.join(5000);
+            assertFalse(sender.isAlive());
+        } finally {
+            release.countDown();
+            novu.stop(0);
+        }
+    }
+
+    @Test
+    void aHangingNovuDoesNotDelayALaterCriticalSlackAlert() throws Exception {
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var firstTwo = new java.util.concurrent.CountDownLatch(2);
+        var allThree = new java.util.concurrent.CountDownLatch(3);
+        var novu = fakeNovu(201, release, java.util.Collections.synchronizedList(new ArrayList<>()));
+        NotificationProvider slack = new NotificationProvider() {
+            @Override public void send(com.agentpulse.notification.application.Ports.Notification n) {
+                firstTwo.countDown();
+                allThree.countDown();
+            }
+            @Override public String name() { return "webhook"; }
+        };
+        List<Thread> senders = new ArrayList<>();
+        try {
+            Pipeline pipeline = withNovu(novu, new Fakes.RecordingProvider(new ArrayList<>()), slack,
+                    new com.agentpulse.notification.infrastructure.MemoryStores.Deliveries());
+            for (String id : List.of("c1", "c2", "c3")) {
+                if (id.equals("c3")) {
+                    assertTrue(firstTwo.await(2, java.util.concurrent.TimeUnit.SECONDS), "the first two are in flight");
+                }
+                Thread sender = new Thread(() -> pipeline.handle(Fakes.event(id, "security_advisory")));
+                senders.add(sender);
+                sender.start();
+            }
+            assertTrue(allThree.await(2, java.util.concurrent.TimeUnit.SECONDS),
+                    "the third critical Slack alert must not queue behind sends waiting for Novu");
+        } finally {
+            release.countDown();
+            for (Thread sender : senders) {
+                sender.join(10000);
+            }
+            novu.stop(0);
+        }
+    }
+}

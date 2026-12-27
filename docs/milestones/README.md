@@ -5,7 +5,7 @@ Records for the **current milestone** only. Finished milestones, 1 to 38, with t
 | Milestone | State |
 |---|---|
 | [40](milestone-40.md) Tenant notification API (Taskify) | Plan approved 2026-11-23 ([plan](tenant-api-plan.md)); plans for the remaining phases approved 2026-12-05. **All phases merged**, 40a-1 to 40d-2 (PRs #27 to #49, last on 2026-12-14); the owner's milestone review is open |
-| [41](milestone-41.md) Delivery parity in Java | Phase 41a (SMS) built, awaiting review; 41b to 41d not started ([plan](milestone-41-plan.md)) |
+| [41](milestone-41.md) Delivery parity in Java | Phases 41a (SMS) and 41b (Novu) built, awaiting review; 41c and 41d not started ([plan](milestone-41-plan.md)) |
 | [46](milestone-46.md) Core resilience and audit | Plan approved 2026-12-05 ([plan](milestone-46-plan.md)). 46d one Kubernetes directory: built, awaiting review (PR #59). 46a to 46c: not started |
 | [47](milestone-47.md) Identity and console | Plan approved 2026-12-05 ([plan](milestone-47-plan.md)). **47g component test harness: built. It waits for review** (branch `chore/m47g-component-tests`, PR #58). 47f waits for Taskify (D6). The other phases are not started |
 | 42 to 50 (old 41 to 49, renumbered), except 46 and 47 | Plans approved 2026-12-05, not started: [42 metrics](milestone-42-plan.md), [43 inbox and read path](milestone-43-plan.md), [44 SDKs](milestone-44-plan.md), [45 security](milestone-45-plan.md), [48 queue and scale](milestone-48-plan.md), [49 production readiness](milestone-49-plan.md), [50 hosted product](milestone-50-plan.md) |

@@ -54,6 +54,7 @@ public record Config(
         List<String> standardChannels,
         List<String> backgroundChannels,
         Sms sms,
+        Novu novu,
         String authBootstrapEmail,
         String authBootstrapPassword,
         Duration authSessionTtl,
@@ -77,6 +78,22 @@ public record Config(
         /** Whether texts can be sent: a gateway and at least one number. */
         public boolean enabled() {
             return !gateway.isEmpty() && !recipients.isEmpty();
+        }
+    }
+
+    /** The Novu settings, with Go's names and defaults. With a key, email goes through Novu. */
+    public record Novu(String apiKey, String apiUrl, String workflowId) {
+        public static final String DEFAULT_API_URL = "https://api.novu.co";
+        public static final String DEFAULT_WORKFLOW_ID = "attention-orchestration";
+
+        public boolean enabled() {
+            return !apiKey.isEmpty();
+        }
+
+        /** Never prints the key. */
+        @Override
+        public String toString() {
+            return "Novu[enabled=" + enabled() + "]";
         }
     }
 
@@ -133,6 +150,7 @@ public record Config(
                 standard,
                 background,
                 sms(env),
+                novu(env),
                 text(env, "AUTH_BOOTSTRAP_EMAIL"),
                 env.getOrDefault("AUTH_BOOTSTRAP_PASSWORD", ""),
                 duration(env, "AUTH_SESSION_TTL", Duration.ofHours(12), false),
@@ -148,8 +166,13 @@ public record Config(
     }
 
     /** Whether SMTP is configured well enough to send. */
-    public boolean emailConfigured() {
+    public boolean smtpConfigured() {
         return !smtpHost.isEmpty() && !smtpSender.isEmpty();
+    }
+
+    /** Whether anything can send email: SMTP or Novu. */
+    public boolean emailConfigured() {
+        return smtpConfigured() || novu.enabled();
     }
 
     /** Where critical events (and routed standard and background events) are delivered. */
@@ -181,6 +204,25 @@ public record Config(
     /** The limits applied to what a /notify caller may ask the service to contact. */
     public Notify.Limits notifyLimits() {
         return new Notify.Limits(webhookHostAllowList(), allowedEmailDomains);
+    }
+
+    private static Novu novu(Map<String, String> env) {
+        String url = text(env, "NOVU_API_URL");
+        if (!url.isEmpty() && !httpAddress(url)) {
+            throw new InvalidConfigException("NOVU_API_URL must be an http or https address");
+        }
+        String workflow = text(env, "NOVU_WORKFLOW_ID");
+        return new Novu(text(env, "NOVU_API_KEY"), url.isEmpty() ? Novu.DEFAULT_API_URL : url,
+                workflow.isEmpty() ? Novu.DEFAULT_WORKFLOW_ID : workflow);
+    }
+
+    private static boolean httpAddress(String raw) {
+        try {
+            URI uri = URI.create(raw);
+            return uri.getHost() != null && ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static Sms sms(Map<String, String> env) {
