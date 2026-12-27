@@ -127,6 +127,8 @@ The request names a host or domain outside `NOTIFY_ALLOWED_WEBHOOK_HOSTS` / `NOT
 ### Redis is down
 Start-up fails if `REDIS_URL` is set and unreachable. At runtime the service keeps working and treats events as unique (`dedup check failed; treating event as unique`), so duplicates may get through but nothing is suppressed.
 
+A Redis that hangs can slow `standard` and `background` events for some seconds. It does not delay a `critical` event for more than 250 ms. The service then writes the same warn log and sends the event.
+
 ### Database is full or slow
 Retention deletes events older than `EVENT_RETENTION` (default 90 days) every hour. Lower it, or investigate with `pg_stat_activity`. Queries are bounded by `REQUEST_TIMEOUT`; the pool is `DB_MAX_OPEN_CONNS`.
 

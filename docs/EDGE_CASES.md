@@ -59,6 +59,7 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-34 | The tuning snapshot is never loaded, or it is old. | Scores are the same as with no learning. | `TestASnapshotThatIsNeverLoadedOrHasGoneStaleIsNotUsed` |
 | EC-35 | The dedup store fails on a critical tenant event. | The event is still sent. | `TestTenantCriticalDedupStoreFailureFailsOpenAndStillDelivers` |
 | EC-36 | The span buffer is full. | New spans are dropped and counted. Requests do not wait. | `TestExportNeverBlocksAndAFullBufferDropsAndCounts` |
+| EC-37 | Redis accepts a connection but does not answer, and a `critical` event arrives. | The dedup check stops after 250 ms. The event is sent. | `TestCriticalEventIsNotDelayedByAHangingDeduper` |
 
 ## Concurrency
 

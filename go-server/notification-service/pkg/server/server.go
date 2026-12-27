@@ -458,7 +458,7 @@ func (s *Server) connectRedis(ctx context.Context) (*redis.Client, error) {
 	if s.redisClient != nil {
 		return s.redisClient, nil
 	}
-	opts, err := redis.ParseURL(s.cfg.RedisURL)
+	opts, err := dedup.RedisOptions(s.cfg.RedisURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse REDIS_URL: %w", err)
 	}

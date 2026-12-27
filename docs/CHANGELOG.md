@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`).
+  - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
+  - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.
+  - A sender that hangs up does not stop this check. Later duplicates still merge into the `critical` event.
+  - The Redis client now sets `ContextTimeoutEnabled`. For other events and for the attention budget, a Redis call now also stops at the deadline of its context. For example, a request stops at `REQUEST_TIMEOUT`.
+  - No database or API change.
 - Claude Code setup: an audit of the agent instructions (`chore/claude-setup-audit`).
   - `agents.md` section 7 gives the merged phases. Section 9 no longer calls milestone 40 the current milestone.
   - `docs/milestones/README.md` gives the merged phases and the phases in progress.

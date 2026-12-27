@@ -50,6 +50,11 @@ const criticalLease = 2 * time.Minute
 // written but reported as cancelled would hold an unsent alert for the whole lease.
 const reserveTimeout = 5 * time.Second
 
+// criticalDedupTimeout bounds the dedup check of a critical event, which runs before its inline
+// send. A healthy Redis answers in a few milliseconds, so 250 ms also covers a new connection or a
+// short pause, and it is a delay that no person notices. After it, the event is treated as unique.
+const criticalDedupTimeout = 250 * time.Millisecond
+
 // Reserver makes sure one critical event is sent by one request at a time: the event is
 // stored as "sending" before delivery and completed or released after it.
 type Reserver interface {
@@ -514,15 +519,23 @@ func (p *Pipeline) applyPreferences(evt *event.Event) (overridden bool) {
 }
 
 // applyDedup tags the event with its dedup key and thread. It reports whether the
-// event duplicates a recent one. Critical events are tagged but never merged.
+// event duplicates a recent one. Critical events are tagged but never merged, and the check never
+// holds them for longer than criticalDedupTimeout.
 func (p *Pipeline) applyDedup(ctx context.Context, evt *event.Event) bool {
 	if p.deduper == nil {
 		return false
 	}
+	if evt.AttentionClass == event.AttentionCritical {
+		// The caller's cancellation is dropped, as for the send: later duplicates must still find
+		// this event after its sender hangs up.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), criticalDedupTimeout)
+		defer cancel()
+	}
 	res, err := p.deduper.Check(ctx, *evt)
 	if err != nil {
 		// Fail open: an unavailable dedup store must never suppress an event.
-		p.logger.Warn("dedup check failed; treating event as unique", "event_id", evt.ID, "error", err)
+		p.logger.Warn("dedup check failed; treating event as unique", "event_id", evt.ID, "error", delivery.RedactError(err))
 	}
 	evt.DedupKey = res.DedupKey
 	evt.ThreadID = res.ThreadID

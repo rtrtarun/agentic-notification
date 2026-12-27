@@ -65,6 +65,18 @@ func (d *RedisDeduper) Forget(ctx context.Context, key, id string) error {
 	return d.store.DeleteIfEqual(ctx, redisKeyPrefix+key, id)
 }
 
+// RedisOptions parses url into the options of the service's Redis client. It turns on
+// ContextTimeoutEnabled: without it go-redis ignores a context deadline while it waits for a
+// reply, and a Redis that hangs holds the caller for its own timeouts and retries.
+func RedisOptions(url string) (*redis.Options, error) {
+	opts, err := redis.ParseURL(url)
+	if err != nil {
+		return nil, err
+	}
+	opts.ContextTimeoutEnabled = true
+	return opts, nil
+}
+
 // redisStore adapts a go-redis client to KeyStore.
 type redisStore struct {
 	client *redis.Client
