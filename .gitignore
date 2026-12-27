@@ -49,3 +49,8 @@ __pycache__/
 
 # Documentation site (mkdocs build)
 /site/
+
+# Database backups (scripts/backup_postgres.sh). They contain personal data: never commit them.
+backups/
+*.dump
+*.dump.sha256

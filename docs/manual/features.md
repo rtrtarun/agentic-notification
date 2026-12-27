@@ -69,7 +69,7 @@ The built-in rules are:
 
 **How to use it.** Use the Rules screen, or `/api/rules`. Use **Test** (`POST /api/rules/test`) to see which rule decides a sample event. Or start with a YAML file in `RULES_PATH`.
 
-**Limits.** Only admins change rules. The Java service refuses rule files with `payloadMatch` or `channels`.
+**Limits.** Only admins change rules. Both services accept `payloadMatch` and per-rule `channels`.
 
 **Safety.** A change takes effect at the next event. A typo in an attention class stops the load, so a critical rule cannot become standard by error.
 
