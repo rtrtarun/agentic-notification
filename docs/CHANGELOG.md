@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Writing rule (`chore/ste100-everywhere`): the ASD-STE100 rule now applies to all text, not only to the documentation.
+  - The rule covers agent responses, plans, reports, commit messages, PR descriptions, review comments and code comments.
+  - `agents.md` section 8, the writing rules in `docs/manual/README.md`, every subagent in `.claude/agents/` and the `milestone` skill state the rule.
+  - Code, identifiers, command output and quoted text do not change.
 - Milestone 45, fix after 45a and 45b, Go and Java (`fix/critical-reserve-bounds`; record: [milestones/milestone-45.md](milestones/milestone-45.md#fix-after-45b-bounds-and-write-order)).
   - In Java, the duplicate read before the reservation now has a limit of 5 seconds. Before, a hung database could stop all request threads. A read that gives no answer is an error, as in Go. The service sends nothing, and the sender retries.
   - In Java, `save` now has a statement limit of 5 seconds.
