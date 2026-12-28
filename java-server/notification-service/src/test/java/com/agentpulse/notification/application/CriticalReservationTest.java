@@ -80,6 +80,10 @@ class CriticalReservationTest {
         boolean failComplete;
         boolean failRelease;
         boolean failLookupOnce;
+        /** reserve throws and writes later: during the send, or between the two final writes. */
+        boolean lateCommit;
+        boolean landsBetweenTheFinishingWrites;
+        private Event pending;
 
         Faulty() {
             this(Clock.systemUTC());
@@ -89,7 +93,27 @@ class CriticalReservationTest {
             inner = new InMemoryEventRepository(clock);
         }
 
-        @Override public void save(Event event) { inner.save(event); }
+        @Override
+        public void save(Event event) {
+            landBefore();
+            inner.save(event);
+            land();
+        }
+
+        private void landBefore() {
+            if (!landsBetweenTheFinishingWrites) {
+                land();
+            }
+        }
+
+        /** The store refuses a late reservation if it already has the event. */
+        private void land() {
+            if (pending != null) {
+                inner.reserve(pending, Pipeline.CRITICAL_LEASE);
+                pending = null;
+            }
+        }
+
         @Override public boolean exists(String id) { return inner.exists(id); }
         @Override public List<Event> listRecent(int limit) { return inner.listRecent(limit); }
 
@@ -115,6 +139,10 @@ class CriticalReservationTest {
             if (failReserve) {
                 throw new PortException("read-only database", null);
             }
+            if (lateCommit) {
+                pending = event.copy();
+                throw new PortException("no answer in time", null);
+            }
             return inner.reserve(event, lease);
         }
 
@@ -123,7 +151,9 @@ class CriticalReservationTest {
             if (failComplete) {
                 throw new PortException("disk full", null);
             }
+            landBefore();
             inner.complete(event);
+            land();
         }
 
         @Override
@@ -259,6 +289,20 @@ class CriticalReservationTest {
         assertEquals(Status.SENT, sent.getDecisionState().getStatus());
         assertEquals(1, provider.sends.get());
         assertEquals(Status.SENT, onlyStored().getDecisionState().getStatus());
+    }
+
+    @Test
+    void aLateReservationCommitStillEndsAsSent() {
+        for (boolean between : new boolean[] {false, true}) {
+            Faulty store = new Faulty();
+            store.lateCommit = true;
+            store.landsBetweenTheFinishingWrites = between;
+
+            new Pipeline(Fakes.engine(), provider, store).handle(critical("c1"));
+
+            assertEquals(ReservationState.DONE, store.lookup("c1"), "landed between the writes: " + between);
+            assertEquals(Status.SENT, store.listRecent(10).get(0).getDecisionState().getStatus());
+        }
     }
 
     @Test

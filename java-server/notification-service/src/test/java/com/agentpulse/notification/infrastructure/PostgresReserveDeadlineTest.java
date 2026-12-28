@@ -4,6 +4,7 @@ import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.PolicyEngine;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
+import com.agentpulse.notification.application.Ports.PortException;
 import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.domain.Rule;
 import com.agentpulse.notification.domain.Status;
@@ -15,15 +16,22 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Needs no database: a stand-in driver whose reserving write never answers, as on a hung connection. */
+/** Needs no database. A stub driver and a stub pool give no answer, as a connection that stops. */
 class PostgresReserveDeadlineTest {
     private final CountDownLatch released = new CountDownLatch(1);
 
@@ -53,6 +61,88 @@ class PostgresReserveDeadlineTest {
         return stub(DataSource.class, (p, m, a) -> m.getName().equals("getConnection") ? connection : null);
     }
 
+    /** Gives {@code answered} connections. Later requests wait for the release, and then they fail. */
+    private DataSource poolThatStopsAnswering(int answered) {
+        DataSource working = hangingOnReserve();
+        AtomicInteger requests = new AtomicInteger();
+        return stub(DataSource.class, (p, m, a) -> {
+            if (!m.getName().equals("getConnection")) {
+                return null;
+            }
+            if (requests.getAndIncrement() < answered) {
+                return working.getConnection();
+            }
+            released.await();
+            throw new SQLException("pool closed");
+        });
+    }
+
+    private static Pipeline criticalPipeline(NotificationProvider provider, DataSource pool) {
+        PolicyEngine engine = new PolicyEngine(List.of(new Rule("1", "advisory", "",
+                new Rule.Condition("github", "security_advisory", ""),
+                new Rule.Outcome("critical", "security vulnerability detected", true), false, true)));
+        return new Pipeline(engine, provider, new PostgresEventRepository(pool));
+    }
+
+    private static Event advisory(String id) {
+        return new Event(id, "github", "security_advisory", "acme/api", null);
+    }
+
+    private static NotificationProvider counting(AtomicInteger sends, CountDownLatch sent) {
+        return new NotificationProvider() {
+            @Override public void send(Notification n) {
+                sends.incrementAndGet();
+                sent.countDown();
+            }
+            @Override public String name() { return "recording"; }
+        };
+    }
+
+    /** The pool answers only the duplicate read. The service stops the reservation and sends the alert. */
+    @Test
+    @Timeout(30)
+    void aPoolThatNeverAnswersStillSendsTheAlert() throws Exception {
+        AtomicInteger sends = new AtomicInteger();
+        CountDownLatch sent = new CountDownLatch(1);
+        Pipeline pipeline = criticalPipeline(counting(sends, sent), poolThatStopsAnswering(1));
+        ExecutorService request = Executors.newSingleThreadExecutor();
+        try {
+            long start = System.nanoTime();
+            Future<Event> answer = request.submit(() -> pipeline.handle(advisory("silent")));
+
+            assertTrue(sent.await(8, TimeUnit.SECONDS), "sent while the pool is still silent");
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            assertTrue(took.compareTo(Duration.ofSeconds(5)) >= 0, "after the reservation limit, took " + took);
+            assertEquals(1, sends.get());
+
+            released.countDown(); // the final write fails, so the sender must retry
+            ExecutionException failed = assertThrows(ExecutionException.class, () -> answer.get(10, TimeUnit.SECONDS));
+            assertTrue(failed.getCause() instanceof Pipeline.PipelineException);
+        } finally {
+            released.countDown();
+            request.shutdownNow();
+        }
+    }
+
+    /** A read with no answer releases the request thread and returns an error, as in Go. */
+    @Test
+    @Timeout(30)
+    void aLookupThatHangsAnswersAnErrorInTime() {
+        AtomicInteger sends = new AtomicInteger();
+        Pipeline pipeline = criticalPipeline(counting(sends, new CountDownLatch(1)), poolThatStopsAnswering(0));
+        long start = System.nanoTime();
+        try {
+            assertThrows(PortException.class, () -> pipeline.handle(advisory("unread")));
+
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            assertTrue(took.compareTo(Duration.ofSeconds(5)) >= 0 && took.compareTo(Duration.ofSeconds(8)) < 0,
+                    "bounded near 5 seconds, took " + took);
+            assertEquals(0, sends.get());
+        } finally {
+            released.countDown();
+        }
+    }
+
     @Test
     @Timeout(30)
     void aReserveThatHangsStillSendsTheAlert() {
@@ -72,6 +162,7 @@ class PostgresReserveDeadlineTest {
             Duration took = Duration.ofNanos(System.nanoTime() - start);
             assertEquals(Status.SENT, out.getDecisionState().getStatus());
             assertEquals(1, sends.get());
+            assertTrue(took.compareTo(Duration.ofSeconds(5)) >= 0, "waited for the reservation, took " + took);
             assertTrue(took.compareTo(Duration.ofSeconds(8)) < 0, "bounded near 5 seconds, took " + took);
         } finally {
             released.countDown();
