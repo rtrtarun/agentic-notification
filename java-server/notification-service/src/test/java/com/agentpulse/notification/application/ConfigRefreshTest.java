@@ -207,6 +207,52 @@ class ConfigRefreshTest {
         service.refresh(); // no SuspectRulesException
     }
 
+    private static Rule lockedOn(String op, Object value) {
+        return new Rule("7", "payload", "", new Rule.Condition("github", "", "", List.of(new Predicate("x", op, value))),
+                new Rule.Outcome("critical", "payload alert", false), false, true);
+    }
+
+    @Test
+    void aLockedPredicateThatChangesTypeIsSuspect() {
+        record Change(String op, Object seeded, Object stored, Map<String, Object> payload) {}
+        for (Change change : List.of(new Change("eq", true, "true", Map.of("x", true)),
+                new Change("exists", false, "false", Map.of()))) {
+            SharedRules rules = new SharedRules();
+            PolicyEngine engine = new PolicyEngine(List.of());
+            RulesService service = new RulesService(rules, engine, List.of(lockedOn(change.op(), change.seeded())));
+            rules.lie = List.of(lockedOn(change.op(), change.stored()));
+            assertThrows(RulesService.SuspectRulesException.class, service::refresh, change.op());
+            Event event = Fakes.event("c1", "push", new java.util.LinkedHashMap<>(change.payload()));
+            assertEquals("critical", engine.evaluate(event).map(d -> d.attentionClass()).orElse("none"), change.op());
+        }
+    }
+
+    /** A predicate such as exists may have no value at all; the guard must accept that unchanged. */
+    @Test
+    void aLockedPredicateWithoutAValueIsNotSuspect() {
+        SharedRules rules = new SharedRules();
+        RulesService service = new RulesService(rules, new PolicyEngine(List.of()), List.of(lockedOn("exists", null)));
+        rules.lie = List.of(lockedOn("exists", null));
+        assertFalse(service.refresh());
+    }
+
+    @Test
+    void aCriticalEventIgnoresAReloadedOverride() {
+        SharedOverrides choices = new SharedOverrides();
+        Overrides.Service a = new Overrides.Service(choices, clock);
+        Overrides.Service b = new Overrides.Service(choices, clock);
+        a.upsert(new Overrides.Override("", "github", "", "", Overrides.NEVER, "ann", "", null));
+        assertTrue(b.refresh());
+
+        List<String> order = new ArrayList<>();
+        Event decided = new Pipeline(Fakes.engine(), new RecordingProvider(order), new RecordingRepository(order))
+                .withOverrides(b)
+                .handle(Fakes.event("c1", "security_advisory"));
+        assertEquals("critical", decided.getAttentionClass());
+        assertEquals(Status.SENT, decided.getDecisionState().getStatus());
+        assertEquals(List.of("deliver", "save"), order);
+    }
+
     private static Rule locked(Object value) {
         return new Rule("9", "big", "", new Rule.Condition("github", "", "", List.of(new Predicate("amount", "gt", value))),
                 new Rule.Outcome("critical", "big", false), false, true);

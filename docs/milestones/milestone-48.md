@@ -45,6 +45,24 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 - A "never" override made on Go sent a standard event to the digest on Java.
 - A locked rule was deleted directly in the database. Both services wrote the warning, and they sent the `security_advisory` event as `critical`.
 
+**Guard review.** The `critical-invariant-guard` subagent reviewed this phase. Its verdict: the invariant holds.
+
+The review gave these corrections, which are done:
+
+- The Java guard compared a predicate value that is not a number as text. Thus `true` was equal to `"true"`. A locked rule that changed in this way passed the guard and then matched no event. The guard now keeps the type, as Go does.
+- The runbook told the operator to restart the replica. A restart can accept a weakened locked rule. The runbook now tells the operator to repair `policy_rules` first.
+
+New tests from the review:
+
+- Java: a locked predicate that changes type is refused (`aLockedPredicateThatChangesTypeIsSuspect`). A predicate without a value is accepted. A `critical` event ignores a reloaded override.
+- Go: a `critical` event ignores reloaded overrides and preferences. A hung reload does not delay a `critical` send. A reload never replaces a newer rule edit or override.
+- Go: the bad-reload test now also covers an unlocked, a disabled and a weakened rule.
+
+**Follow-ups for the owner (not built).**
+
+1. The guard does not check the order of the rules or new locked rules. It accepts a stored list that adds a broad locked rule that is not critical above a locked critical rule. Only a direct database write can make such a list.
+2. This problem is older than this phase. A local create, update, delete or reorder writes back the stored list without a locked-rule check. Thus the replica that edits drops a locked rule that was deleted or weakened in the database. A possible fix: run the same guard before the save, answer 409, and add a metric or health signal for the refused state.
+
 **Not verified.**
 
 - The race detector did not run on the owner's machine (no cgo). CI runs it.

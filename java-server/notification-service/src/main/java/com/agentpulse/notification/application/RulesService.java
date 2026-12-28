@@ -10,6 +10,7 @@ import com.agentpulse.notification.domain.StoredText;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -255,8 +256,9 @@ public final class RulesService {
                 r.then().channels()));
         for (Predicate p : r.when().payloadMatch()) {
             Object value = p.value() instanceof Number n
-                    ? new BigDecimal(n.toString()).stripTrailingZeros() : String.valueOf(p.value());
-            out.add(List.of(p.field(), p.op(), value));
+                    ? new BigDecimal(n.toString()).stripTrailingZeros() : p.value();
+            // The type is kept: true is not "true". The value may be null, which List.of refuses.
+            out.add(Arrays.asList(p.field(), p.op(), value));
         }
         return out;
     }

@@ -9,6 +9,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The replica that makes a change applies it immediately, as before. A new `critical` rule reaches the other replicas in one interval or less (owner decision D2).
   - A failed reload keeps the last good set.
   - A replica ignores a stored rule list that removes or changes a locked rule, and it writes a warning.
+  - In Java, the guard also sees a predicate value that changes type, for example `true` to `"true"`.
   - No database or API change.
 - Milestone 43d: the Go inbox runs in SQL (`feature/m43d-inbox-sql`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43d-what-was-built)).
   - The inbox list, tab counts, one notification, mark-all-read and bulk actions reach all retained events, not only the newest 1,000.

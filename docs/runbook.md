@@ -158,7 +158,13 @@ Rules are stored in the `policy_rules` table and edited in the console (Rules an
 A change on one replica reaches the other replicas at their next reload (`CONFIG_REFRESH_INTERVAL`, default 10 seconds). If a change does not arrive, look for these log messages:
 
 - `reloading the rules failed; keeping the rules in force` (Java: `reloading failed; keeping the last good set`). The `error` field gives the cause. Make sure that the database answers.
-- `error` = `the stored rules lack a locked rule that is in force`. A person or a script changed `policy_rules` directly, or the replicas have different rules files. Restart the replica to accept the stored list. At start, the service adds back the locked rules of its file.
+- `error` = `the stored rules lack a locked rule that is in force`. A person or a script changed `policy_rules` directly, or the replicas have different rules files. The replica that writes this warning still uses the protected rules. Do these steps:
+    1. Do not restart a replica. Do not edit rules in the console.
+    2. Compare `policy_rules` with the rules file.
+    3. Repair `policy_rules`. Make each locked rule locked, enabled and equal to the rule in the file.
+    4. Make sure that the warning stops.
+    5. Restart a replica only after the repair, if a restart is still necessary.
+- A restart does not repair the table. At start, the service adds only a locked rule whose name is missing. It accepts a rule that is unlocked, disabled or changed.
 
 ### Live updates show "Reconnecting"
 The console reads `GET /api/stream` (server-sent events) and falls back to polling every 15 seconds, so nothing is lost while it reconnects. Behind a reverse proxy the stream needs response buffering off and a read timeout above 60 seconds (the service already sends `X-Accel-Buffering: no` and a heartbeat every 25 seconds). A wrong API key or a `503` makes the console retry slowly on purpose. The broker is in process: with several replicas a console hears about events handled by the replica it is connected to, and polling covers the rest. At most 100 streams are accepted per replica (`503` with `Retry-After` beyond that).
