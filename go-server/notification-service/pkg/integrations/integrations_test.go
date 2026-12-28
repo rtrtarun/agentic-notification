@@ -20,22 +20,19 @@ func TestStatusFollowsTheWebhookAuthRules(t *testing.T) {
 		{"nothing set fails closed", integrations.GitHubSettings{}, integrations.StatusBlocked},
 	}
 	for _, c := range cases {
-		if got := integrations.GitHub(c.in, nil); got.Status != c.want || got.Signing == "" || got.WebhookPath != "/webhooks/github" {
+		if got := integrations.GitHub(c.in, event.SourceSummary{}); got.Status != c.want || got.Signing == "" || got.WebhookPath != "/webhooks/github" {
 			t.Errorf("%s: %+v", c.name, got)
 		}
 	}
 }
 
-func TestCountsOnlyGitHubEventsAndFindsTheLatest(t *testing.T) {
-	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	events := []event.Event{
-		{Source: "github", EventType: "push", CreatedAt: base},
-		{Source: "github", EventType: "push", CreatedAt: base.Add(time.Minute)},
-		{Source: "github", EventType: "issues", CreatedAt: base.Add(2 * time.Minute)},
-		{Source: "gitlab", EventType: "push", CreatedAt: base.Add(time.Hour)},
-	}
-	got := integrations.GitHub(integrations.GitHubSettings{SecretConfigured: true}, events)
-	if got.EventsReceived != 3 || got.LastEventType != "issues" || !got.LastEventAt.Equal(base.Add(2*time.Minute)) {
+func TestReportsTheStoredSummary(t *testing.T) {
+	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	got := integrations.GitHub(integrations.GitHubSettings{SecretConfigured: true}, event.SourceSummary{
+		Total: 3, LastAt: &at, LastType: "issues",
+		Top: []event.TypeCount{{EventType: "push", Count: 2}, {EventType: "issues", Count: 1}},
+	})
+	if got.EventsReceived != 3 || got.LastEventType != "issues" || !got.LastEventAt.Equal(at) {
 		t.Fatalf("got = %+v", got)
 	}
 	if len(got.EventTypes) != 2 || got.EventTypes[0].EventType != "push" || got.EventTypes[0].Count != 2 {
@@ -44,18 +41,8 @@ func TestCountsOnlyGitHubEventsAndFindsTheLatest(t *testing.T) {
 }
 
 func TestNoEventsGivesEmptyArraysNotNull(t *testing.T) {
-	got := integrations.GitHub(integrations.GitHubSettings{}, nil)
+	got := integrations.GitHub(integrations.GitHubSettings{}, event.SourceSummary{})
 	if got.EventTypes == nil || got.LastEventAt != nil || got.EventsReceived != 0 {
 		t.Fatalf("got = %+v", got)
-	}
-}
-
-func TestEventTypesAreCapped(t *testing.T) {
-	var events []event.Event
-	for i := 0; i < 12; i++ {
-		events = append(events, event.Event{Source: "github", EventType: string(rune('a' + i))})
-	}
-	if got := integrations.GitHub(integrations.GitHubSettings{}, events); len(got.EventTypes) != 8 {
-		t.Fatalf("types = %d", len(got.EventTypes))
 	}
 }

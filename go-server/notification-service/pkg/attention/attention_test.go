@@ -217,9 +217,16 @@ func TestCountsTruncates(t *testing.T) {
 
 // ---- digests ----
 
-type listEvents []event.Event
-
-func (l listEvents) List(context.Context) ([]event.Event, error) { return l, nil }
+// listEvents is a memory repository that holds the given events.
+func listEvents(events []event.Event) *event.InMemoryRepository {
+	repo := event.NewInMemoryRepository()
+	for _, e := range events {
+		if err := repo.Save(ctx, e); err != nil {
+			panic(err)
+		}
+	}
+	return repo
+}
 
 type recordingNotifier struct {
 	titles []string
@@ -411,5 +418,51 @@ func TestDigestStoreGet(t *testing.T) {
 	}
 	if _, err := s.Get(ctx, "nope"); !errors.Is(err, ErrDigestNotFound) {
 		t.Fatalf("get missing = %v", err)
+	}
+}
+
+// brokenStore returns what it was given, without the filters a real store applies.
+type brokenStore []event.Event
+
+func (b brokenStore) Held(context.Context, time.Time, time.Time, int) ([]event.Event, error) {
+	return b, nil
+}
+
+type failingEvents struct{}
+
+func (failingEvents) Held(context.Context, time.Time, time.Time, int) ([]event.Event, error) {
+	return nil, errors.New("db down")
+}
+
+func TestDigestRefusesCriticalAndMergedEventsFromTheStore(t *testing.T) {
+	crit := held("crit", "security_advisory", t0.Add(time.Hour), event.DecisionDigest, nil)
+	crit.AttentionClass = event.AttentionCritical
+	merged := held("dup", "push", t0.Add(time.Hour), event.DecisionDigest, nil)
+	merged.MergedInto = "a"
+	g, _ := newGen(nil, nil)
+	g.events = brokenStore{crit, merged}
+	if _, made, err := g.Generate(ctx, "x"); made || err != nil {
+		t.Fatalf("generate = %v %v; nothing may be digested", made, err)
+	}
+	g.events = failingEvents{}
+	if _, made, err := g.Generate(ctx, "x"); made || err == nil {
+		t.Fatalf("generate = %v %v; want the read error", made, err)
+	}
+}
+
+// A person who excludes a whole first batch still gets the events after it.
+func TestPersonalDigestReadsPastAFullyExcludedBatch(t *testing.T) {
+	var events []event.Event
+	for i := 0; i < maxDigestEvents+3; i++ {
+		typ := "star"
+		if i >= maxDigestEvents {
+			typ = "push"
+		}
+		events = append(events, held(fmt.Sprintf("e%03d", i), typ, t0.Add(time.Duration(i+1)*time.Second), event.DecisionDigest, nil))
+	}
+	g, _ := newGen(events, nil)
+	d, made, err := g.GenerateFor(ctx, "x", "u1", func(e event.Event) bool { return e.EventType == "star" })
+	if err != nil || !made || d.Count != 3 {
+		t.Fatalf("digest = %+v %v %v", d, made, err)
 	}
 }

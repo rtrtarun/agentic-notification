@@ -216,6 +216,9 @@ public final class Main {
                 .withDailyCap(Targets.SMS, config.sms().dailyLimit())
                 .withRecorder(metrics);
 
+        for (String warning : config.startupWarnings()) {
+            LOG.warn(warning);
+        }
         if (config.githubWebhookSecret().isEmpty() && config.allowUnsignedWebhooks()) {
             LOG.warn("GITHUB_WEBHOOK_SECRET unset; accepting unsigned webhooks (ALLOW_UNSIGNED_WEBHOOKS=true)");
         }

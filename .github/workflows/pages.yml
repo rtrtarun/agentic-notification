@@ -8,6 +8,11 @@ name: Deploy docs and console to GitHub Pages
 # variable BACKEND_URL (Settings > Secrets and variables > Actions > Variables), for example
 # https://my-service.example.com; the console then asks visitors to sign in instead.
 #
+# Console and API on one site (milestone 45h): when the site has a custom domain, for example
+# console.example.com, the site is served from / and the console from /console/. Then set the
+# repository variable CONSOLE_BASE_PATH to /console/. With no value, the console is built for
+# /<repository>/console/, the project-site path. See docs/deployment.md, "Console and API on one site".
+#
 # One-time setup: repository Settings > Pages > Source: GitHub Actions.
 
 on:
@@ -50,7 +55,8 @@ jobs:
         run: npm run build
         env:
           # A project site is served from /<repository>/; the console sits under console/.
-          VITE_BASE: /${{ github.event.repository.name }}/console/
+          # A custom domain serves the site from /: set CONSOLE_BASE_PATH to /console/.
+          VITE_BASE: ${{ vars.CONSOLE_BASE_PATH || format('/{0}/console/', github.event.repository.name) }}
           VITE_BACKEND_URL: ${{ vars.BACKEND_URL }}
           VITE_DEFAULT_DEMO: ${{ vars.BACKEND_URL == '' && 'true' || 'false' }}
 

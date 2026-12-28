@@ -78,24 +78,9 @@ func (s *Server) tracesHandler(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusMethodNotAllowed, util.ErrorResponse{Error: errMethod})
 		return
 	}
-	events, err := s.eventRepo.List(r.Context())
-	if err != nil {
-		s.logFor(r.Context()).Error("list events for traces failed", "error", err)
-		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
-		return
-	}
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, tracesPrefix), "/")
 	if rest != "" {
-		if strings.Contains(rest, "/") {
-			util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "not found"})
-			return
-		}
-		t, ok := traces.Find(events, rest)
-		if !ok {
-			util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "trace not found"})
-			return
-		}
-		util.WriteJSON(w, http.StatusOK, t)
+		s.traceHandler(w, r, rest)
 		return
 	}
 	limit := defaultTraces
@@ -107,13 +92,44 @@ func (s *Server) tracesHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	all := traces.Group(events)
-	summaries := make([]traces.Summary, 0, min(limit, len(all)))
+	ids, err := s.eventRepo.RecentTraceIDs(r.Context(), limit)
+	if err != nil {
+		s.traceReadFailed(w, r, err)
+		return
+	}
+	steps, err := s.eventRepo.TraceSteps(r.Context(), ids)
+	if err != nil {
+		s.traceReadFailed(w, r, err)
+		return
+	}
+	all := traces.Group(steps)
+	summaries := make([]traces.Summary, 0, len(all))
 	for _, t := range all {
-		if len(summaries) == limit {
-			break
-		}
 		summaries = append(summaries, t.Summary)
 	}
 	util.WriteJSON(w, http.StatusOK, map[string]any{"traces": summaries})
+}
+
+// traceHandler answers GET /api/traces/{id} with every step of one run.
+func (s *Server) traceHandler(w http.ResponseWriter, r *http.Request, id string) {
+	if strings.Contains(id, "/") {
+		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "not found"})
+		return
+	}
+	steps, err := s.eventRepo.TraceSteps(r.Context(), []string{id})
+	if err != nil {
+		s.traceReadFailed(w, r, err)
+		return
+	}
+	t, ok := traces.Find(steps, id)
+	if !ok {
+		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "trace not found"})
+		return
+	}
+	util.WriteJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) traceReadFailed(w http.ResponseWriter, r *http.Request, err error) {
+	s.logFor(r.Context()).Error("read traces failed", "error", err)
+	util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 }
