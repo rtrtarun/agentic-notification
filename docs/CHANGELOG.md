@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49b: tools to check real language models, Go (`feature/m49b-language-models`; record: [milestones/milestone-49.md](milestones/milestone-49.md#phase-49b-language-models-go)).
+  - Live tests (build tag `live`) for Ollama and Claude, and the script `scripts/verify_models.py`.
+  - A Compose profile `verification` with Ollama and the model `llama3.2:1b`.
+  - Docker Compose now gives the model settings from your shell to the Go service. The default stays the heuristic.
+  - New tests: a critical event makes no call through either provider client, and the heuristic answers after a failure or a timeout.
+  - No product code, database or API change. No real model is verified yet. The owner runs the checks.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

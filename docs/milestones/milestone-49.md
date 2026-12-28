@@ -4,18 +4,18 @@ Plan: [milestone-49-plan.md](milestone-49-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-27): 49g is merged (PR #72). 49h is built. It awaits review** (branch `chore/m49h-security-scan`). The other phases are not started.
+**State (2026-12-28): 49g is merged (PR #72). 49h is merged (PR #81). 49b is built. It awaits review** (branch `feature/m49b-language-models`). The other phases are not started.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 49a | Managed PostgreSQL and Redis; migration lock time | not started |
-| 49b | Language models: Ollama and Claude | not started |
+| 49b | Language models: Ollama and Claude | check tools built, awaiting review; real runs are owner actions |
 | 49c | Delivery providers: SMTP, Novu, SNS | not started |
 | 49d | OpenID providers: Keycloak and one hosted provider | not started |
 | 49e | SLOs, alert rules and dashboard | not started |
 | 49f | Load tests against the SLOs | not started |
 | 49g | Backup and restore drills (self-hosted) | merged (PR #72) |
-| 49h | Security review and scanning | built, awaiting review |
+| 49h | Security review and scanning | merged (PR #81) |
 | 49i | AWS deployment templates and guide | not started |
 | 49j | AWS deployment, drills and smoke checks (owner-run) | not started |
 
@@ -177,3 +177,56 @@ The local commands: gitleaks with `GOTOOLCHAIN=go1.26.12 go run github.com/zrice
 - [ ] `MIGRATE_ON_START` defaults to `true`; nothing changes for current deployments.
 - [ ] `runtime-role.sql` gives row rights only, and contains no secret.
 - [ ] Decide when production moves to the runtime role (D5: AWS in 49j).
+
+## Phase 49b: language models (Go)
+
+### What was built
+- **Live tests** (build tag `live`). CI does not run them.
+  - `pkg/attention/llm/live_test.go`: classify, summarize and explain; redaction of a canary email, token and secret in each outbound prompt; zero calls for a critical event; a timeout, the breaker and the rate cap.
+  - `pkg/ollama/live_test.go`: a JSON answer and its latency.
+  - `pkg/claude/live_test.go`: an accepted request, and an unknown model that gives the status only.
+- **The recording wrapper** (`recorder_test.go`). It records each prompt before the real client gets it. It refuses more than 20 calls for each provider and test.
+- **`scripts/verify_models.py`** checks a running service: classify, explain, digest, a critical event, latency, fallback rate and, with `--breaker`, the breaker. It sends a maximum of 20 events to classify. It fails if a run makes more than 200 calls.
+- **Compose:** the `verification` profile has `ollama` (port on `127.0.0.1` only) and `ollama-pull`. The Go service gets the model settings from the shell.
+- Docs: [deployment.md](../deployment.md#language-models-milestone-49b-go-only), `configuration.md`, package READMEs.
+
+### Decisions made while building
+- **No product code changed.** The adapters, the fallback, the redaction, the rate cap and the breaker exist since milestone 26.
+- **The model stays a setting.** `ATTENTION_MODEL` chooses the Claude model. Without it, the service keeps its default, `claude-haiku-5-5`.
+- **The script does not check redaction.** It cannot see the outbound prompt. The live test checks it with the recording wrapper.
+- **The script does not force an invalid answer.** A real model cannot do that on demand. Unit tests cover invalid answers.
+- **The `verification` profile has Ollama only.** Phases 49c and 49d add Mailpit and Keycloak.
+
+### Database changes
+None.
+
+### APIs
+None.
+
+### Results
+No real model was called. The owner fills this table.
+
+| Date | Provider and model | Latency (median, slowest) | Fallback rate | Breaker | Redaction | Calls | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|---|---|---|---|
+| not run | Ollama | | | | | | | | |
+| not run | Claude | | | | | | | | |
+
+### Owner actions
+1. Run the Ollama check: [deployment.md](../deployment.md#language-models-milestone-49b-go-only), "Check Ollama". It downloads an image and a model.
+2. Create an Anthropic API key for this check. Set a spend limit for it in the Anthropic Console.
+3. Run the Claude check: the same section, "Check Claude". It costs money. The cap is 200 calls (D1).
+4. Write the results in the table above. Write the service, the version and the date only. Do not write a key.
+5. If a check fails, open a `fix/` pull request and give the finding an ID in `implementation-sync.md`.
+6. Delete the API key after the check, if no deployment uses it.
+
+### Tests
+- **Unit:** `TestRecorderKeepsEachPromptAndStopsAtItsLimit`.
+- **Critical path:** `TestProviderAdaptersGetNoCallForACriticalEvent`, for both provider clients.
+- **Fallback:** `TestHeuristicAnswersWhenAProviderFailsOrTimesOut`, for both provider clients.
+- **Against a fake Ollama on this machine:** the live tests and `verify_models.py` with `--breaker` passed. This checks the tools, not a model.
+
+### Open questions
+1. Which model must the Ollama check use? The plan suggests `llama3.2:1b`, and the build uses it.
+2. Is `claude-haiku-5-5` the correct default model for Claude? The build keeps it.
+3. The Claude client asks for a maximum of 600 tokens and reads text blocks only. A real run must show that the configured model gives a full answer in that limit.
+

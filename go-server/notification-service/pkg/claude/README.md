@@ -7,4 +7,4 @@ A minimal client for the Anthropic Messages API (`POST /v1/messages`), built on 
 - Errors carry the HTTP status only, never the response body.
 - The caller's context sets the deadline.
 
-Tested against a fake server; not run against the live API.
+Tested against a fake server. It is not run against the live API yet. `live_test.go` (build tag `live`, `LIVE_ANTHROPIC_API_KEY`) is the check that the owner runs.

@@ -81,6 +81,8 @@ This page is the full list for the Go service. Production values are in the [dep
 | `ATTENTION_ASYNC` | `false` | Move the attention step to a background worker, off the ingest path |
 | `ATTENTION_WORKER_INTERVAL` | `2s` | How often that worker polls |
 
+Docker Compose gives these model settings from your shell to the Go service: `ATTENTION_PROVIDER`, `OLLAMA_URL`, `OLLAMA_MODEL`, `ANTHROPIC_API_KEY`, `ATTENTION_MODEL`, `ATTENTION_TIMEOUT` and `ATTENTION_MAX_CALLS_PER_MIN`. An empty value gives the default. [Language models](deployment.md#language-models-milestone-49b-go-only) gives the model choice, the timeout, the spend limit and the live checks.
+
 ### Learning
 
 Nothing learning proposes changes a score until an admin approves it, and it never touches critical or locked rules.
