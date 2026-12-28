@@ -3,6 +3,7 @@ package com.agentpulse.notification.interfaces;
 import com.agentpulse.notification.application.Accounts;
 import com.agentpulse.notification.application.MemoryDeduper;
 import com.agentpulse.notification.application.Notify;
+import com.agentpulse.notification.application.Oidc;
 import com.agentpulse.notification.application.PolicyEngine;
 import com.agentpulse.notification.application.QueueOutbox;
 import com.agentpulse.notification.application.RulesService;
@@ -24,6 +25,7 @@ import com.agentpulse.notification.infrastructure.LearningStores;
 import com.agentpulse.notification.infrastructure.MemoryAccountStore;
 import com.agentpulse.notification.infrastructure.MemoryStores;
 import com.agentpulse.notification.infrastructure.Metrics;
+import com.agentpulse.notification.infrastructure.OidcHttp;
 import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
@@ -37,6 +39,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -72,6 +75,8 @@ class ContractTest {
     private static final String KEY = "contract-key";
     private static final String SECRET = "contract-secret";
     private static final String GO_ONLY_REASON = "Go only until a Java parity milestone";
+    /** In a file's settings and expectations: the address of the fake identity provider the runner starts. */
+    private static final String FAKE_ISSUER = "{{fakeIssuer}}";
 
     @TestFactory
     Stream<DynamicTest> contractFiles() throws Exception {
@@ -117,6 +122,15 @@ class ContractTest {
         Assumptions.assumeFalse(external != null && !external.isEmpty() && env.size() > 0,
                 "needs its own settings, which a running service cannot be given");
         HttpServer server = null;
+        HttpServer provider = null;
+        String issuer = "";
+        if (env.toString().contains(FAKE_ISSUER)) {
+            provider = startFakeIssuer();
+            issuer = "http://127.0.0.1:" + provider.getAddress().getPort();
+            // The same text replacement as the Go runner makes, in the settings and in the expectations.
+            contract = JSON.readTree(contract.toString().replace(FAKE_ISSUER, issuer));
+            env = contract.path("env");
+        }
         String base;
         if (external == null || external.isEmpty()) {
             server = startService(env);
@@ -130,9 +144,41 @@ class ContractTest {
             if (server != null) {
                 server.stop(0);
             }
+            if (provider != null) {
+                provider.stop(0);
+            }
             opened.forEach(Main.Channels::close);
             opened.clear();
         }
+    }
+
+    /** A provider that answers discovery and refuses every code; enough for what the contract checks. */
+    private static HttpServer startFakeIssuer() throws Exception {
+        HttpServer provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String issuer = "http://127.0.0.1:" + provider.getAddress().getPort();
+        provider.createContext("/.well-known/openid-configuration", x -> {
+            byte[] body = JSON.writeValueAsBytes(Map.of("issuer", issuer, "authorization_endpoint", issuer + "/authorize",
+                    "token_endpoint", issuer + "/token", "jwks_uri", issuer + "/keys"));
+            x.sendResponseHeaders(200, body.length);
+            x.getResponseBody().write(body);
+            x.close();
+        });
+        provider.createContext("/token", x -> {
+            x.sendResponseHeaders(400, -1);
+            x.close();
+        });
+        provider.start();
+        return provider;
+    }
+
+    /** The single sign-on flow of the settings; an http loopback issuer is accepted, for the fake provider only. */
+    private static Oidc singleSignOn(Config config) {
+        if (!config.sso().enabled()) {
+            return null;
+        }
+        return Oidc.createForLoopbackTests(
+                Main.oidcSettings(config.sso(), config.sso().publicUrl() + "/api/auth/oidc/callback"),
+                new OidcHttp(true), Clock.systemUTC());
     }
 
     /** The delivery sides built for the current file, closed after it. */
@@ -210,6 +256,9 @@ class ContractTest {
                 .withChannels(channelSettings, new Channels.Tester(provider, channelSettings, Channels.TEST_GAP, Clock.systemUTC()))
                 .withAttention(digests, digestStore, id -> repository.listRecent(1000).stream().filter(e -> e.getId().equals(id)).findFirst(),
                         Duration.ZERO, accounts)
+                .withSingleSignOn(singleSignOn(config), new Oidc.Policy(
+                        config.sso().authSecret().getBytes(StandardCharsets.UTF_8), config.sso().consoleUrl(),
+                        config.sso().allowedDomains()))
                 .start(0);
     }
 
@@ -312,6 +361,9 @@ class ContractTest {
             assertFalse(response.body().contains(never.asText()),
                     step + ": " + never.asText() + " must not appear in:\n" + response.body());
         }
+        if (expect.has("redirect")) {
+            checkRedirect(step, expect.get("redirect"), response.headers().firstValue("Location").orElse(""));
+        }
         boolean needsJson = expect.has("json") || expect.has("absent") || expect.has("present") || expect.has("absentInEach")
                 || expect.has("textJson");
         if (!needsJson) {
@@ -343,6 +395,21 @@ class ContractTest {
                         assertFalse(item.has(key.asText()), step + ": " + e.getKey() + " element must not have " + key.asText());
                     }
                 }
+            }
+        }
+    }
+
+    private static void checkRedirect(String step, JsonNode want, String location) {
+        int mark = location.indexOf('?');
+        assertEquals(want.get("to").asText(), mark < 0 ? location : location.substring(0, mark), step + ": redirect to");
+        Map<String, String> query = Query.parse(mark < 0 ? "" : location.substring(mark + 1));
+        for (Iterator<Map.Entry<String, JsonNode>> it = want.path("query").fields(); it.hasNext(); ) {
+            Map.Entry<String, JsonNode> e = it.next();
+            String got = query.getOrDefault(e.getKey(), "");
+            if ("*".equals(e.getValue().asText())) {
+                assertFalse(got.isEmpty(), step + ": " + e.getKey() + " must be present in " + location);
+            } else {
+                assertEquals(e.getValue().asText(), got, step + ": query " + e.getKey());
             }
         }
     }

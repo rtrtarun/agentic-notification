@@ -110,6 +110,28 @@ class PostgresAccountStoreTest {
     }
 
     @Test
+    void anIdentityIsLinkedFoundAndMovedByASecondLink() {
+        PostgresAccountStore store = new PostgresAccountStore(source);
+        User first = user("sso-one", Accounts.STATUS_ACTIVE);
+        User second = user("sso-two", Accounts.STATUS_ACTIVE);
+        store.createUser(first);
+        store.createUser(second);
+        String issuer = "https://idp.java-" + RUN + ".test";
+        assertTrue(store.userByIdentity(issuer, "s").isEmpty());
+        store.linkIdentity(first.id(), issuer, "s");
+        assertEquals(first.id(), store.userByIdentity(issuer, "s").orElseThrow().id());
+        store.linkIdentity(second.id(), issuer, "s");
+        assertEquals(second.id(), store.userByIdentity(issuer, "s").orElseThrow().id());
+
+        Accounts.Service service = new Accounts.Service(store, Duration.ofHours(1), Clock.systemUTC());
+        String email = "new-sso@java-" + RUN + ".test";
+        Accounts.Login login = service.loginFederated(issuer, "new", email, "New",
+                java.util.List.of("java-" + RUN + ".test"), "10.0.0.1");
+        assertEquals(email, store.userByIdentity(issuer, "new").orElseThrow().email());
+        assertTrue(service.authenticate(login.token()).isPresent());
+    }
+
+    @Test
     void aWholeSignUpAndApprovalWorksAgainstTheDatabase() {
         PostgresAccountStore store = new PostgresAccountStore(source);
         Accounts.Service service = new Accounts.Service(store, Duration.ofHours(1), Clock.systemUTC()).withSignup(true);

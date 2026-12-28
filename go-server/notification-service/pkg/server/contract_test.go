@@ -68,6 +68,12 @@ type contractStep struct {
 		TextAbsent   []string `json:"textAbsent"`
 		// BodyEmpty requires an answer with no body at all (a JSON-RPC notification's 202).
 		BodyEmpty bool `json:"bodyEmpty"`
+		// Redirect checks the Location header: To is the address without its query, and each
+		// Query entry is one parameter ("*" means present and not empty).
+		Redirect *struct {
+			To    string            `json:"to"`
+			Query map[string]string `json:"query"`
+		} `json:"redirect"`
 		// TextJSON parses result.content[0].text (an MCP tool result) as JSON and subset-matches it.
 		TextJSON json.RawMessage `json:"textJson"`
 		// Traceparent checks the response's W3C traceparent header.
@@ -94,16 +100,44 @@ func TestContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var idp *http.Client
+			if bytes.Contains(raw, []byte(fakeIssuer)) {
+				provider := startFakeIssuer(t)
+				idp = provider.Client()
+				raw = bytes.ReplaceAll(raw, []byte(fakeIssuer), []byte(provider.URL))
+			}
 			var file contractFile
 			if err := json.Unmarshal(raw, &file); err != nil {
 				t.Fatalf("parse %s: %v", path, err)
 			}
-			runContractFile(t, file)
+			runContractFile(t, file, idp)
 		})
 	}
 }
 
-func newContractServer(t *testing.T, env map[string]string) http.Handler {
+// fakeIssuer stands, in a file's settings and expectations, for the address of the fake identity
+// provider that the runner starts.
+const fakeIssuer = "{{fakeIssuer}}"
+
+// startFakeIssuer serves a discovery document and refuses every code; that is enough for what the
+// contract checks. It is https, as the service requires.
+func startFakeIssuer(t *testing.T) *httptest.Server {
+	t.Helper()
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer": srv.URL, "authorization_endpoint": srv.URL + "/authorize",
+			"token_endpoint": srv.URL + "/token", "jwks_uri": srv.URL + "/keys",
+		})
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) })
+	srv = httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newContractServer(t *testing.T, env map[string]string, idp *http.Client) http.Handler {
 	t.Helper()
 	t.Setenv("API_KEY", contractKey)
 	t.Setenv("GITHUB_WEBHOOK_SECRET", contractSecret)
@@ -128,11 +162,14 @@ func newContractServer(t *testing.T, env map[string]string) http.Handler {
 		t.Fatalf("NewServer: %v", err)
 	}
 	t.Cleanup(func() { _ = s.closeAll() })
+	if s.oidc != nil && idp != nil {
+		s.oidc.WithHTTPClient(idp) // trusts the fake provider's certificate
+	}
 	return s.Handler()
 }
 
-func runContractFile(t *testing.T, file contractFile) {
-	handler := newContractServer(t, file.Env)
+func runContractFile(t *testing.T, file contractFile, idp *http.Client) {
+	handler := newContractServer(t, file.Env, idp)
 	vars := map[string]string{}
 	lastStep := time.Now().UTC()
 	for _, step := range file.Steps {
@@ -200,6 +237,22 @@ func runContractFile(t *testing.T, file contractFile) {
 		for name, want := range step.Expect.Headers {
 			if got := rr.Header().Get(name); got != want && (want != "*" || got == "") {
 				t.Fatalf("%s: header %s = %q, want %q", step.Name, name, got, want)
+			}
+		}
+		if want := step.Expect.Redirect; want != nil {
+			location, err := url.Parse(rr.Header().Get("Location"))
+			if err != nil {
+				t.Fatalf("%s: bad Location: %v", step.Name, err)
+			}
+			query := location.Query()
+			location.RawQuery = ""
+			if location.String() != want.To {
+				t.Fatalf("%s: redirect to %q, want %q", step.Name, location, want.To)
+			}
+			for name, value := range want.Query {
+				if got := query.Get(name); got != value && (value != "*" || got == "") {
+					t.Fatalf("%s: query %s = %q, want %q", step.Name, name, got, value)
+				}
 			}
 		}
 		for _, want := range step.Expect.TextContains {

@@ -21,6 +21,7 @@ public final class MemoryAccountStore implements Store {
     private final Map<String, User> users = new HashMap<>();
     private final Map<String, Session> sessions = new HashMap<>();
     private final List<AuditEntry> audit = new ArrayList<>();
+    private final Map<List<String>, String> identities = new HashMap<>(); // (issuer, subject) to user id
 
     @Override
     public synchronized void createUser(User user) {
@@ -40,6 +41,16 @@ public final class MemoryAccountStore implements Store {
     @Override
     public synchronized Optional<User> userByEmail(String email) {
         return users.values().stream().filter(u -> u.email().equals(email)).findFirst();
+    }
+
+    @Override
+    public synchronized Optional<User> userByIdentity(String issuer, String subject) {
+        return Optional.ofNullable(identities.get(List.of(issuer, subject))).map(users::get);
+    }
+
+    @Override
+    public synchronized void linkIdentity(String userId, String issuer, String subject) {
+        identities.put(List.of(issuer, subject), userId);
     }
 
     @Override

@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 47c: single sign-on in Java (`feature/m47c-java-sso`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - The Java service signs people in through an OpenID Connect provider, as the Go service does. It has `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`, and `GET /api/auth/status` now reports the provider.
+  - Java reads the Go settings `OIDC_*`, `ENTRA_TENANT_ID`, `AUTH_SECRET`, `PUBLIC_URL` and `CONSOLE_URL`. The transaction cookie has the Go format.
+  - Java does not start with a single sign-on setting that is not usable, as Go does not.
+  - New contract files `34-sso.json` and `35-sso-off.json` run on both services. Both runners have a new check, `redirect`, and a fake identity provider.
+  - No schema change, no new library and no change to the critical path.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

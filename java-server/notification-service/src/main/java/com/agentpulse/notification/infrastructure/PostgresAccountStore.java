@@ -81,6 +81,36 @@ public final class PostgresAccountStore implements Store {
     }
 
     @Override
+    public Optional<User> userByIdentity(String issuer, String subject) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT u.id, u.email, u.name, u.role, u.password_hash, u.disabled, "
+                     + "u.status, u.created_at FROM users u JOIN user_identities i ON i.user_id = u.id "
+                     + "WHERE i.issuer = ? AND i.subject = ?")) {
+            ps.setString(1, issuer);
+            ps.setString(2, subject);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(user(rs)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new PortException("read user by identity: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void linkIdentity(String userId, String issuer, String subject) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("INSERT INTO user_identities (issuer, subject, user_id) "
+                     + "VALUES (?,?,?) ON CONFLICT (issuer, subject) DO UPDATE SET user_id = EXCLUDED.user_id")) {
+            ps.setString(1, issuer);
+            ps.setString(2, subject);
+            ps.setString(3, userId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new PortException("link identity: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
     public List<User> listUsers() {
         try (Connection c = dataSource.getConnection();
              PreparedStatement ps = c.prepareStatement("SELECT " + USER_COLUMNS + " FROM users ORDER BY email");

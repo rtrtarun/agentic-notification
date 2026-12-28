@@ -4,6 +4,10 @@ The files in this folder are the shared contract for the Go service and the Java
 
 The contract covers milestones 34 to 39 (18 files that both services pass), milestones 41 and 42 (files 28 to 31, which both services pass) and milestone 40 (files 19 to 27, Go only): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
 
+Files 34 and 35 (milestone 47c) run on both services:
+- `34-sso.json`: single sign-on with `AUTH_SECRET` and a fake identity provider. It checks the status, the parameters of the redirect to the provider, and each refused callback. It uses sealed transaction cookies that are written in the file.
+- `35-sso-off.json`: single sign-on that is not configured. The status says so, and the two routes answer 404.
+
 Files 19 to 27 (milestone 40, the `/v1` tenant API for app integrations) are **Go only**: they carry `"goOnly": true`, Go replays them and Java's `ContractTest` reports them as skipped (see [Go-only files](#go-only-files)). Their content:
 - `19-tenant-basics.json`: `/healthz` without a key. `X-API-Key` and `Authorization: Bearer`. Per-person contacts. Tenant `default` is refused in four letter cases on every verb.
 - `20-tenant-rules.json`: `/v1/rules`. Taskify's three default rules. Repeat and conflict. Refusals. A rule of another tenant answers 404.
@@ -26,7 +30,7 @@ Files 28 to 31 (milestones 41 and 42) run on both services:
 
 `33-rate-limits.json` (milestone 45d) is **Go only** until milestone 45e. It sets `RATE_LIMIT_PER_MINUTE=2`. It checks `429` with `Retry-After` on each limited route group, `401` before `429`, no limit on `/health`, and a critical webhook that is `sent` while `/api/events` is over its limit.
 
-Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. A new contract file takes the next number, 34.
+Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. A new contract file takes the next number, 36.
 
 ## Environment both services run with
 
@@ -70,6 +74,7 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
         "present": ["top-level keys that must exist"],
         "absentInEach": { "events": ["keys no element of the array may have"] },
         "bodyEmpty": true,
+        "redirect": { "to": "https://host/path", "query": { "state": "*" } },
         "textJson": { "subset": "of the JSON in result.content[0].text" },
         "traceparent": { "present": true, "traceId": "…", "notTraceId": "…", "notSpanId": "…", "sampled": true },
         "headers": { "Allow": "GET" },
@@ -84,10 +89,12 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 
 - `goOnly: true` (top level, optional) marks a file that only the Go service passes yet. See [Go-only files](#go-only-files).
 - `goOnly: true` (in a step, optional) marks one step that needs a feature the Java service does not have. Go replays it. Java does not send it, and reports one skipped test with the step name. Put such a step at the end of its file, because a later step must not depend on it. Today: the console preferences step in `13-attention.json`.
-- `env` (top level, optional) is a map of settings applied to that file's fresh service on top of the table above. Go's runner applies it today (`23-tenant-actions.json` sets `ACTIONS_CALLBACK_ALLOWED_HOSTS=callbacks.contract.test` and an `ACTIONS_CALLBACK_SECRET` of at least 32 bytes). Java's runner applies it too (since milestone 41a): a file with `env` builds the same delivery side the service builds, and is skipped under `CONTRACT_BASE_URL`, because a running service cannot be given settings. `providers/` holds fixtures that unit tests in both services read: `providers/sms-http.json` (HTTP body bytes, text folding, masking) and `providers/novu-trigger.json` (since milestone 41b: the Novu trigger request, one per recipient, the reply status to outcome table, multi-recipient and fallback rules). Go and Java both read `providers/sns-publish.json`, which holds the SNS request, the SigV4 signing, the status table, the settings and the `get-vanilla` vector. The HTTP runners ignore that folder.
+- `env` (top level, optional) is a map of settings applied to that file's fresh service on top of the table above. Go's runner applies it today (`23-tenant-actions.json` sets `ACTIONS_CALLBACK_ALLOWED_HOSTS=callbacks.contract.test` and an `ACTIONS_CALLBACK_SECRET` of at least 32 bytes). Java's runner applies it too (since milestone 41a): a file with `env` builds the same delivery side the service builds, and is skipped under `CONTRACT_BASE_URL`, because a running service cannot be given settings. `providers/` holds fixtures that unit tests in both services read: `providers/sms-http.json` (HTTP body bytes, text folding, masking) and `providers/novu-trigger.json` (since milestone 41b: the Novu trigger request, one per recipient, the reply status to outcome table, multi-recipient and fallback rules). Go and Java both read `providers/sns-publish.json`, which holds the SNS request, the SigV4 signing, the status table, the settings and the `get-vanilla` vector. `providers/oidc-transaction.json` (milestone 47c) holds the single sign-on transaction cookie that both services make and open. The HTTP runners ignore that folder.
 - `sign: true` adds `X-Hub-Signature-256`, the HMAC-SHA256 of the exact body bytes with `contract-secret`.
 - `json` is a **subset** match: every key written must be present and equal; extra keys in the answer are fine. Arrays must have the same length, and each element is a subset match of the same position.
 - `bodyEmpty: true` requires an answer with no body at all (a JSON-RPC notification's 202).
+- `redirect` checks the `Location` header. `to` is the address without its query, and it must match exactly. Each entry of `query` is one parameter. The value `"*"` means that the parameter is present and not empty.
+- `{{fakeIssuer}}` in a file is the address of a fake identity provider that the runner starts. The provider answers discovery and refuses each code. The Go runner uses https and trusts its certificate. The Java runner uses http on the loopback address, which only tests can turn on.
 - `textJson` parses the MCP tool result text, `result.content[0].text`, as JSON and subset-matches it like `json` (the text holds timestamps, and Go escapes `< > &` in it, so it is not compared as a string).
 - `traceparent` checks the response's W3C header: `present` (false means no header at all), and when present a valid header with `traceId`, not `notTraceId`, a span other than `notSpanId`, and `sampled`.
 - `headers` checks response headers. Each value must match exactly. The value `"*"` means that the header is present with any value (Go runner only until milestone 45e). Header names can use any letter case.

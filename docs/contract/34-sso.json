@@ -1,0 +1,25 @@
+{
+  "name": "single sign-on: the status, the redirect to the provider and the refused callbacks (milestone 47c)",
+  "env": {
+    "OIDC_ISSUER": "{{fakeIssuer}}",
+    "OIDC_NAME": "Contract SSO",
+    "OIDC_CLIENT_ID": "contract-client",
+    "OIDC_CLIENT_SECRET": "contract-client-secret",
+    "OIDC_ALLOWED_DOMAINS": "contract.test",
+    "AUTH_SECRET": "contract-auth-secret",
+    "PUBLIC_URL": "https://api.contract.test",
+    "CONSOLE_URL": "https://console.contract.test/app"
+  },
+  "steps": [
+    {"name": "the status says single sign-on is on and where it starts", "request": {"method": "GET", "path": "/api/auth/status"}, "expect": {"status": 200, "json": {"sso": {"enabled": true, "name": "Contract SSO", "startPath": "/api/auth/oidc/start"}}}},
+    {"name": "start sends the browser to the provider with PKCE, a state and a nonce", "request": {"method": "GET", "path": "/api/auth/oidc/start"}, "expect": {"status": 302, "redirect": {"to": "{{fakeIssuer}}/authorize", "query": {"response_type": "code", "client_id": "contract-client", "redirect_uri": "https://api.contract.test/api/auth/oidc/callback", "scope": "openid email profile", "code_challenge_method": "S256", "code_challenge": "*", "state": "*", "nonce": "*"}}}},
+    {"name": "a refusal from the provider returns to the console as denied", "request": {"method": "GET", "path": "/api/auth/oidc/callback?error=access_denied"}, "expect": {"status": 302, "redirect": {"to": "https://console.contract.test/app", "query": {"signin": "denied"}}}},
+    {"name": "a callback without the transaction cookie fails", "request": {"method": "GET", "path": "/api/auth/oidc/callback?code=abc&state=contract-state"}, "expect": {"status": 302, "redirect": {"to": "https://console.contract.test/app", "query": {"signin": "failed"}}}},
+    {"name": "a state that is not the cookie's state fails", "request": {"method": "GET", "path": "/api/auth/oidc/callback?code=abc&state=forged", "headers": {"Cookie": "attn_oidc=eyJzIjoiY29udHJhY3Qtc3RhdGUiLCJuIjoiY29udHJhY3Qtbm9uY2UiLCJ2IjoiY29udHJhY3QtdmVyaWZpZXIiLCJlIjo0MTAyNDQ0ODAwfQ.8o4jnhuwV6NrwlxMBZv1Qu0tQLq9Qp-oQnVQrZ2jMV0"}}, "expect": {"status": 302, "redirect": {"to": "https://console.contract.test/app", "query": {"signin": "failed"}}}},
+    {"name": "a tampered cookie fails", "request": {"method": "GET", "path": "/api/auth/oidc/callback?code=abc&state=contract-state", "headers": {"Cookie": "attn_oidc=xeyJzIjoiY29udHJhY3Qtc3RhdGUiLCJuIjoiY29udHJhY3Qtbm9uY2UiLCJ2IjoiY29udHJhY3QtdmVyaWZpZXIiLCJlIjo0MTAyNDQ0ODAwfQ.8o4jnhuwV6NrwlxMBZv1Qu0tQLq9Qp-oQnVQrZ2jMV0"}}, "expect": {"status": 302, "redirect": {"to": "https://console.contract.test/app", "query": {"signin": "failed"}}}},
+    {"name": "an expired transaction fails", "request": {"method": "GET", "path": "/api/auth/oidc/callback?code=abc&state=contract-state", "headers": {"Cookie": "attn_oidc=eyJzIjoiY29udHJhY3Qtc3RhdGUiLCJuIjoiY29udHJhY3Qtbm9uY2UiLCJ2IjoiY29udHJhY3QtdmVyaWZpZXIiLCJlIjoxMDAwMDAwMDAwfQ.p3bKbNbrCX2naLo0rgXEYha7oZQXk0IM3RV0dlnG-cU"}}, "expect": {"status": 302, "redirect": {"to": "https://console.contract.test/app", "query": {"signin": "failed"}}}},
+    {"name": "a callback without a code fails", "request": {"method": "GET", "path": "/api/auth/oidc/callback?state=contract-state", "headers": {"Cookie": "attn_oidc=eyJzIjoiY29udHJhY3Qtc3RhdGUiLCJuIjoiY29udHJhY3Qtbm9uY2UiLCJ2IjoiY29udHJhY3QtdmVyaWZpZXIiLCJlIjo0MTAyNDQ0ODAwfQ.8o4jnhuwV6NrwlxMBZv1Qu0tQLq9Qp-oQnVQrZ2jMV0"}}, "expect": {"status": 302, "redirect": {"to": "https://console.contract.test/app", "query": {"signin": "failed"}}}},
+    {"name": "a code that the provider refuses fails", "request": {"method": "GET", "path": "/api/auth/oidc/callback?code=abc&state=contract-state", "headers": {"Cookie": "attn_oidc=eyJzIjoiY29udHJhY3Qtc3RhdGUiLCJuIjoiY29udHJhY3Qtbm9uY2UiLCJ2IjoiY29udHJhY3QtdmVyaWZpZXIiLCJlIjo0MTAyNDQ0ODAwfQ.8o4jnhuwV6NrwlxMBZv1Qu0tQLq9Qp-oQnVQrZ2jMV0"}}, "expect": {"status": 302, "redirect": {"to": "https://console.contract.test/app", "query": {"signin": "failed"}}}},
+    {"name": "no refusal makes a session or an account", "request": {"method": "GET", "path": "/api/users", "headers": {"X-API-Key": "contract-key"}}, "expect": {"status": 200, "json": {"users": [{"email": "admin@contract.test"}]}}}
+  ]
+}

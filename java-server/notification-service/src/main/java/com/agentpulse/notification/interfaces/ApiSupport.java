@@ -74,13 +74,18 @@ final class ApiSupport {
 
     /** The session cookie's value, or empty. */
     String sessionToken(HttpExchange x) {
+        return cookie(x, SESSION_COOKIE);
+    }
+
+    /** The value of the first cookie with this name, or empty. */
+    String cookie(HttpExchange x, String name) {
         java.util.List<String> headers = x.getRequestHeaders().get("Cookie");
         if (headers != null) {
             for (String header : headers) {
                 for (String part : header.split(";")) {
                     String p = part.trim();
-                    if (p.startsWith(SESSION_COOKIE + "=")) {
-                        return p.substring(SESSION_COOKIE.length() + 1);
+                    if (p.startsWith(name + "=")) {
+                        return p.substring(name.length() + 1);
                     }
                 }
             }

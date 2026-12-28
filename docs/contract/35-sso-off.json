@@ -1,0 +1,8 @@
+{
+  "name": "single sign-on that is not configured is reported and refused (milestone 47c)",
+  "steps": [
+    {"name": "the status says single sign-on is off", "request": {"method": "GET", "path": "/api/auth/status"}, "expect": {"status": 200, "json": {"sso": {"enabled": false}}}},
+    {"name": "start answers 404", "request": {"method": "GET", "path": "/api/auth/oidc/start"}, "expect": {"status": 404, "json": {"error": "single sign-on is not configured"}}},
+    {"name": "the callback answers 404", "request": {"method": "GET", "path": "/api/auth/oidc/callback?code=abc&state=x"}, "expect": {"status": 404, "json": {"error": "single sign-on is not configured"}}}
+  ]
+}
