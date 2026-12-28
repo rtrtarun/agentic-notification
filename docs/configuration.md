@@ -36,6 +36,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate |
 | `RULES_PATH` | built-in rules | YAML policy rules (attention classes are validated) |
+| `CONFIG_REFRESH_INTERVAL` | `10s` | How often a replica reloads the rules, the overrides and (Go only) the workspace preferences from the store. `0` turns the reload off; then a change on one replica reaches the others at their restart. Minimum `1s`. Both services |
 | `DISPATCHER_ENABLED` | `true` | Runs the delivery queue worker. Set `false` on one of two services sharing a database. Tenant email that is not critical needs it on at least one Go replica |
 
 ## Delivery

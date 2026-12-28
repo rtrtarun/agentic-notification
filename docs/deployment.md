@@ -290,6 +290,7 @@ The budget, the worker, agent traces and the Novu provider are implemented. Thei
 - `GET /metrics` needs the API key or a signed-in session. No setting is added. [metrics.md](metrics.md) describes each series and what it means.
 - Prometheus sends the key as a Bearer token. The token is read from a file: `authorization: {type: Bearer, credentials_file: ...}`. `deploy/prometheus/prometheus.yml` is a complete example. Keep the key file out of version control. The Java service serves the same names (milestone 42b).
 - `deploy/grafana/attention-overview.json` is a dashboard. Import it into Grafana and choose your Prometheus data source. No Prometheus or Grafana container ships with the project.
+- With several replicas, each replica reloads the rules, the overrides and the workspace preferences at each `CONFIG_REFRESH_INTERVAL` (default 10 seconds). Thus a new `critical` rule reaches the other replicas in one interval or less.
 - With several replicas, set `REDIS_URL`. Live updates then reach the consoles of every Go replica through the channel `stream:default`. A proxy must not buffer `GET /api/stream`.
 - With several replicas, sum the counters across them. Use `max` for `delivery_queue_jobs`, because every replica reads the same database.
 

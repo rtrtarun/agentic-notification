@@ -153,7 +153,12 @@ The Java service runs the same purge (milestone 43a). It is safe to run both pur
 Body over `MAX_BODY_BYTES` (default 1 MiB). GitHub payloads are capped at 25 MB by GitHub; raise the limit only if you receive such events.
 
 ### Rules edits do not seem to apply
-Rules are stored in the `policy_rules` table and edited in the console (Rules and Workflows). `RULES_PATH` or the built-in defaults only **seed an empty table**; after the first start the stored rules win, so editing `rules.yaml` alone changes nothing. The one exception: a `locked: true` rule in the file that is missing from the table is added back at start-up. To start over, `DELETE FROM policy_rules;` and restart.
+Rules are stored in the `policy_rules` table and edited in the console (Rules and Workflows). `RULES_PATH` or the built-in defaults only **seed an empty table**; after the first start the stored rules win, so editing `rules.yaml` alone changes nothing. The one exception: a `locked: true` rule in the file that is missing from the table is added back at start-up. To start over, `DELETE FROM policy_rules;` and restart. Restart **all** replicas of both services, and do not edit rules before the restart is complete.
+
+A change on one replica reaches the other replicas at their next reload (`CONFIG_REFRESH_INTERVAL`, default 10 seconds). If a change does not arrive, look for these log messages:
+
+- `reloading the rules failed; keeping the rules in force` (Java: `reloading failed; keeping the last good set`). The `error` field gives the cause. Make sure that the database answers.
+- `error` = `the stored rules lack a locked rule that is in force`. A person or a script changed `policy_rules` directly, or the replicas have different rules files. Restart the replica to accept the stored list. At start, the service adds back the locked rules of its file.
 
 ### Live updates show "Reconnecting"
 The console reads `GET /api/stream` (server-sent events) and falls back to polling every 15 seconds, so nothing is lost while it reconnects. Behind a reverse proxy the stream needs response buffering off and a read timeout above 60 seconds (the service already sends `X-Accel-Buffering: no` and a heartbeat every 25 seconds). A wrong API key or a `503` makes the console retry slowly on purpose. The broker is in process: with several replicas a console hears about events handled by the replica it is connected to, and polling covers the rest. At most 100 streams are accepted per replica (`503` with `Retry-After` beyond that).

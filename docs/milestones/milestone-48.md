@@ -4,7 +4,59 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 
 | Phase | Scope | Status |
 |---|---|---|
-| 48f | Live updates across replicas (Go) | built, awaiting review |
+| 48c | Configuration refresh across replicas (Go and Java) | built, awaiting review |
+| 48f | Live updates across replicas (Go) | merged |
+
+## Phase 48c: what was built
+
+**Behaviour.** A rule or an override that a person changes on one replica applies on each replica of both services. A change to the workspace preferences applies on each Go replica. No restart is necessary.
+
+- Each replica reads the store at each `CONFIG_REFRESH_INTERVAL` (default 10 seconds; `0` turns it off; minimum `1s`).
+- A replica swaps its cache only when the content changed.
+- The replica that makes a change applies it immediately, as before.
+- A reload and a local change do not run at the same time. Thus an old read never replaces a new change.
+
+**Critical events.**
+
+- A failed read keeps the last good set.
+- A replica ignores a stored rule list if a locked rule in force is missing, unlocked, disabled or changed. It writes a warning.
+- A reload puts the locked rules before all other rules.
+- A new `critical` rule reaches the other replicas in one interval or less (owner decision D2).
+
+**Code.** Go: `Refresh` and `KeepFresh` in `pkg/rules`, `pkg/overrides` and `pkg/preferences`; `pkg/server/config_refresh.go`; `pkg/config`. Java: `ConfigRefresh`, `RulesService.refresh`, `Overrides.Service.refresh`, `Config`, `Main`.
+
+**Database changes.** None. **API changes.** None. **New setting.** `CONFIG_REFRESH_INTERVAL`.
+
+**Differences from the plan.**
+
+- The plan says that a result without the seeded locked rules is suspect. A replica uses the locked rules in force, which include the seeded ones. It also refuses a locked rule that is changed or disabled.
+- Java has no workspace preferences. Thus Java reloads two caches.
+
+**Tests.**
+
+- Two services on one store: a change on the first applies on the second (Go and Java).
+- A store failure keeps the last good set (Go and Java).
+- A rule list without the locked rules is ignored. A `critical` event is then still `critical`, and the service sends it inline (Go and Java).
+- Integration (Go): two servers on one PostgreSQL database apply a rule, an override and a preference of each other.
+
+**Manual check.** A Go service and a Java service used one PostgreSQL database with an interval of 2 seconds.
+
+- A `critical` rule made on one service applied on the other service, in both directions.
+- A "never" override made on Go sent a standard event to the digest on Java.
+- A locked rule was deleted directly in the database. Both services wrote the warning, and they sent the `security_advisory` event as `critical`.
+
+**Not verified.**
+
+- The race detector did not run on the owner's machine (no cgo). CI runs it.
+- No automated test runs Go and Java together on one database. Phase 48g does that.
+- The load on the database is not measured. Phase 48a gives the tools.
+
+## Review checklist (48c)
+
+- [ ] A reload cannot remove or change a locked rule.
+- [ ] A failed reload keeps the last good set.
+- [ ] A local change still applies immediately.
+- [ ] The integration tests pass in CI.
 
 ## Phase 48f: what was built
 

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"sort"
 	"strings"
@@ -62,12 +63,14 @@ type Store interface {
 }
 
 // Service serves decisions from a cached copy, so deciding costs no query. The
-// cache is per process: with several replicas a change reaches the others on restart.
+// cache is per process: a change made by another replica arrives with KeepFresh.
 type Service struct {
-	store Store
-	mu    sync.RWMutex
-	list  []Override
-	now   func() time.Time
+	store   Store
+	writeMu sync.Mutex // serialises writes and reloads, so a reload never overwrites a newer write
+	mu      sync.RWMutex
+	list    []Override
+	now     func() time.Time
+	logger  *slog.Logger
 }
 
 // NewService loads the stored overrides.
@@ -76,7 +79,7 @@ func NewService(ctx context.Context, store Store) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load overrides: %w", err)
 	}
-	return &Service{store: store, list: list, now: time.Now}, nil
+	return &Service{store: store, list: list, now: time.Now, logger: slog.Default()}, nil
 }
 
 // List returns every override, newest first.
@@ -116,6 +119,8 @@ func (s *Service) Upsert(ctx context.Context, o Override) (Override, error) {
 		return Override{}, err
 	}
 	o.ID, o.CreatedAt = newID(), s.now().UTC()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	saved, err := s.store.Save(ctx, o)
 	if err != nil {
 		return Override{}, err
@@ -136,6 +141,8 @@ func (s *Service) Upsert(ctx context.Context, o Override) (Override, error) {
 
 // Delete removes an override.
 func (s *Service) Delete(ctx context.Context, id string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if err := s.store.Delete(ctx, id); err != nil {
 		return err
 	}

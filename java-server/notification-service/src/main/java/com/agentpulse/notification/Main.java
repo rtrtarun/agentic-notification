@@ -2,6 +2,7 @@ package com.agentpulse.notification;
 
 import com.agentpulse.notification.application.Accounts;
 import com.agentpulse.notification.application.Budgets;
+import com.agentpulse.notification.application.ConfigRefresh;
 import com.agentpulse.notification.application.Dedup;
 import com.agentpulse.notification.application.Digests;
 import com.agentpulse.notification.application.Feedback;
@@ -234,6 +235,9 @@ public final class Main {
         retention.start();
         digestScheduler.start();
         tuningBackground.start();
+        ConfigRefresh configRefresh = new ConfigRefresh(config.configRefreshInterval(),
+                Map.of("rules", rules::refresh, "overrides", overrides::refresh));
+        configRefresh.start();
         if (config.dispatcherEnabled()) {
             dispatcher.start();
         } else {
@@ -248,6 +252,7 @@ public final class Main {
             digestScheduler.stop();
             tuningBackground.stop();
             retention.stop();
+            configRefresh.stop();
             server.stop(SHUTDOWN_SECONDS);
             channels.close();
             if (spanExporter != null) {

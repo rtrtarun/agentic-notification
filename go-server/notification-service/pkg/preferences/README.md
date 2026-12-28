@@ -6,6 +6,7 @@ What a person asked for: quiet hours and muted sources and repositories. Determi
 - Muted source or repository: the event becomes `background` with status `digest` ("muted in your preferences").
 - Quiet hours (standard events only): status `delayed` with the time the window ends. Windows may cross midnight and use any IANA zone; `time/tzdata` is embedded so this works in minimal containers.
 - `Service` caches the current value for the pipeline and replaces it atomically on `Update`. `Normalise` validates zone, clock times, patterns and limits (50 entries, 100 characters).
+- `KeepFresh` calls `Refresh` at each `CONFIG_REFRESH_INTERVAL`. A change from a different replica thus applies here (milestone 48c). A failed read keeps the cached value.
 - Stores: `MemoryStore`, `PostgresStore` (single row in `preferences`).
 
 ## Tenant preferences (milestone 40a-4a)
