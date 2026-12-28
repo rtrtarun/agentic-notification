@@ -292,10 +292,12 @@ public final class Pipeline {
             throw e;
         }
         try {
-            // complete finishes a reservation that was written although reserve reported an error; save stores the
-            // event when none was. Each changes nothing in the other's case.
-            repository.complete(event);
+            // save stores the event if the store has no reservation. complete finishes a reservation that the store
+            // wrote, although reserve reported an error. save must run first. A late reservation then finds a stored
+            // event, or complete finds the reservation. In the other order, a late reservation can leave a sent alert
+            // with the status "sending".
             repository.save(event);
+            repository.complete(event);
         } catch (RuntimeException e) {
             forgetDedup(event);
             throw new PipelineException("persist event: " + e.getMessage(), e);
