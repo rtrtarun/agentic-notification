@@ -80,15 +80,15 @@ func (s *Server) integrationsHandler(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, http.MethodGet)
 		return
 	}
-	events, err := s.eventRepo.List(r.Context())
+	stored, err := s.eventRepo.SourceSummary(r.Context(), integrations.GitHubSource, integrations.MaxEventTypes)
 	if err != nil {
-		s.logFor(r.Context()).Error("list events for integrations failed", "error", err)
+		s.logFor(r.Context()).Error("summarise events for integrations failed", "error", err)
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 		return
 	}
 	github := integrations.GitHub(integrations.GitHubSettings{
 		SecretConfigured: s.cfg.GitHubWebhookSecret != "",
 		AllowUnsigned:    s.cfg.AllowUnsignedWebhooks,
-	}, events)
+	}, stored)
 	util.WriteJSON(w, http.StatusOK, map[string]any{"integrations": []integrations.Integration{github}})
 }

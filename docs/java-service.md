@@ -108,6 +108,6 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
   - The service now refuses a host that has a record in `fc00::/7`.
 - Rule patterns support `*` and `?` as `path.Match` does; character classes and escapes are rejected at load.
 - Both services edit `policy_rules`; only the service that changed a rule reloads immediately. The overrides cache is per process, so a change made elsewhere reaches this one on restart.
-- Traces, MCP reads and explanations look at the newest 1000 events, as in Go (finding F10, milestone 43).
+- Traces, digests, MCP reads and explanations look at the newest 1000 events (finding F10, milestone 43). The Go service reads events of any age for them (milestones 43b and 43c).
 - Java refuses invalid UTF-8 in a request body as invalid JSON, where Go accepts it and replaces the bad bytes.
 - The SMTP provider has only had its failure path tested; Slack is tested against a local fake.

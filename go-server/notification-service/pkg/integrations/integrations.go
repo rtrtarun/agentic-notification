@@ -4,7 +4,6 @@
 package integrations
 
 import (
-	"sort"
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/event"
@@ -49,10 +48,15 @@ type Integration struct {
 	Setup string `json:"setup"`
 }
 
-const maxEventTypes = 8
+const (
+	// MaxEventTypes is the number of event types an integration lists.
+	MaxEventTypes = 8
+	// GitHubSource is the event source of the GitHub webhook.
+	GitHubSource = "github"
+)
 
-// GitHub reports the GitHub integration from its settings and the stored events.
-func GitHub(s GitHubSettings, events []event.Event) Integration {
+// GitHub reports the GitHub integration from its settings and the summary of its stored events.
+func GitHub(s GitHubSettings, stored event.SourceSummary) Integration {
 	in := Integration{
 		ID: "github", Name: "GitHub", WebhookPath: "/webhooks/github",
 		SecretConfigured: s.SecretConfigured, EventTypes: []EventCount{},
@@ -67,29 +71,10 @@ func GitHub(s GitHubSettings, events []event.Event) Integration {
 		in.Status, in.Signing = StatusBlocked, "Rejected until GITHUB_WEBHOOK_SECRET is set"
 	}
 
-	counts := map[string]int{}
-	for _, e := range events {
-		if e.Source != "github" {
-			continue
-		}
-		in.EventsReceived++
-		counts[e.EventType]++
-		if in.LastEventAt == nil || e.CreatedAt.After(*in.LastEventAt) {
-			at := e.CreatedAt
-			in.LastEventAt, in.LastEventType = &at, e.EventType
-		}
-	}
-	for t, n := range counts {
-		in.EventTypes = append(in.EventTypes, EventCount{EventType: t, Count: n})
-	}
-	sort.Slice(in.EventTypes, func(i, j int) bool {
-		if in.EventTypes[i].Count != in.EventTypes[j].Count {
-			return in.EventTypes[i].Count > in.EventTypes[j].Count
-		}
-		return in.EventTypes[i].EventType < in.EventTypes[j].EventType
-	})
-	if len(in.EventTypes) > maxEventTypes {
-		in.EventTypes = in.EventTypes[:maxEventTypes]
+	in.EventsReceived = stored.Total
+	in.LastEventAt, in.LastEventType = stored.LastAt, stored.LastType
+	for _, c := range stored.Top {
+		in.EventTypes = append(in.EventTypes, EventCount{EventType: c.EventType, Count: c.Count})
 	}
 	return in
 }

@@ -11,8 +11,9 @@ Promises, enforced in code:
 ## Pieces
 - `Classifier`, `Summarizer`, `Explainer` — the interfaces. `Heuristic` implements all three. `ModelHeuristic` (`heuristic-v1`) is recorded on every decision it takes part in.
 - `Heuristic.Classify` — scores 0 to 100 from the event type, action, sender and a few payload fields, with a reason for every point. Below 35 is background.
-- `Generator` — writes a `Digest` of events whose outcome is `digest` or `delayed` since the previous digest (never critical, never merged repeats), grouped by repository and source, with up to three highlights. Stores it and hands it to a `Notifier` (the delivery outbox).
+- `Generator` — writes a `Digest` of events whose outcome is `digest`, `delayed` or `budget_exceeded` since the previous digest (never critical, never merged repeats), grouped by repository and source, with up to three highlights. Stores it and hands it to a `Notifier` (the delivery outbox).
 - `Scheduler` — runs the generator on an interval; a zero interval never runs.
+- `Events` is the read that the generator needs: `Held`. `event.Repository` supplies it. The generator removes `critical` and merged events again after the read.
 - `DigestRecorder` (set with `Generator.WithRecorder`) is told about each stored digest. It feeds `/metrics`.
 - `DigestStore` — `MemoryDigestStore` and `PostgresDigestStore` (table `digests`).
 

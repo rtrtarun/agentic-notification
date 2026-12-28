@@ -138,6 +138,16 @@ func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
 		if n := count(t, conn, `SELECT count(*) FROM events WHERE tenant_id = 'acme' AND attention_state = 'pending' AND attention_attempts = 0`); n != 1 {
 			t.Errorf("the worker touched a tenant event: %d untouched", n)
 		}
+		// Traces, digests and integrations (milestone 43c) read the console's events only.
+		only(t, "RecentTraceIDs", must[[]string](t)(repo.RecentTraceIDs(ctx, 10)), "shared-run")
+		only(t, "TraceSteps", ids(must[[]event.Event](t)(repo.TraceSteps(ctx, []string{"shared-run"})), id), "mine-pending")
+		only(t, "Held", ids(must[[]event.Event](t)(repo.Held(ctx, time.Time{}, now.Add(time.Hour), 10)), id), "mine-delayed")
+		if got := must[event.SourceSummary](t)(repo.SourceSummary(ctx, "taskify", 8)); got.Total != 0 || got.LastAt != nil {
+			t.Errorf("SourceSummary of a tenant's source = %+v", got)
+		}
+		if got := must[event.SourceSummary](t)(repo.SourceSummary(ctx, "github", 8)); got.Total != 2 {
+			t.Errorf("SourceSummary = %+v", got)
+		}
 		// Ids are unique across tenants, so the duplicate check is deliberately global.
 		if found := must[bool](t)(repo.Exists(ctx, "theirs-pending")); !found {
 			t.Error("Exists must see every tenant's ids")

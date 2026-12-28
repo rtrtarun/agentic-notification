@@ -42,6 +42,9 @@ type Repository interface {
 	// Page returns the console workspace's events newest first, ordered by creation time and
 	// then by the bytes of the id, and reports whether older events remain.
 	Page(ctx context.Context, q PageQuery) ([]Event, bool, error)
+
+	// ReportReader serves traces, digests and integrations (report.go).
+	ReportReader
 }
 
 // Purger deletes events older than a cutoff, enforcing the retention policy.

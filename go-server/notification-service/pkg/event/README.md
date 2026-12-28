@@ -23,6 +23,21 @@ These methods read events of any age. They read the default workspace only. They
 - PostgreSQL refuses U+0000 and invalid UTF-8. For such an id or trace id, the methods find nothing.
 - `queryContract` (`query_contract_test.go`) holds the rules and runs on both stores.
 
+## Traces, digests and integrations (milestone 43c)
+
+`ReportReader` is part of `Repository`. It reads the default workspace only, and events of any age.
+
+| Method | Result |
+|---|---|
+| `RecentTraceIDs(ctx, limit)` | Run ids, the newest step first. Equal times use the byte order of the run id. |
+| `TraceSteps(ctx, ids)` | Each event of the runs, oldest first, by `created_at` and then the bytes of the id. |
+| `Held(ctx, from, to, limit)` | Held events in `(from, to]`, oldest first. It never returns a `critical` event or a merged repeat. |
+| `SourceSummary(ctx, source, topN)` | The number of events, the last event and the most frequent event types. |
+
+- The indexes `events_trace_steps_idx`, `events_held_idx` and `events_source_idx` serve these reads.
+- `RecentTraceIDs` and `SourceSummary` count all matching rows. Their time grows with the table.
+- `reportContract` (`report_contract_test.go`) holds the rules and runs on both stores.
+
 `List` stays for the readers that milestone 43 moves later. Its order of equal times follows the database collation.
 
 **U+0000 (`strip_nul.go`).** PostgreSQL cannot store U+0000 in `TEXT` or `JSONB`. The service removes it before it stores text.
