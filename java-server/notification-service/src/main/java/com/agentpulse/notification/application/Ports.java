@@ -24,11 +24,56 @@ public final class Ports {
         }
     }
 
-    /** Persists events. {@code save} is idempotent on the event id. */
+    /** What is known about an event id before it is delivered. */
+    public enum ReservationState {
+        /** No event has the id. */
+        ABSENT,
+        /** The event was processed; a repeat is a duplicate. */
+        DONE,
+        /** The event is being sent and its lease holds. */
+        IN_FLIGHT,
+        /** A send never finished and its lease passed. */
+        STALE
+    }
+
+    /** How {@link EventRepository#reserve} ended. */
+    public enum ReserveResult {
+        RESERVED,
+        /** The event was already processed. */
+        DONE,
+        /** Another send of the event holds it. */
+        HELD
+    }
+
+    /**
+     * Persists events. {@code save} is idempotent on the event id, except that it replaces a reservation whose lease
+     * has passed.
+     *
+     * <p>{@code lookup}, {@code reserve}, {@code complete} and {@code release} make sure one critical event is sent
+     * by one request at a time: the event is stored as "sending" before delivery and completed or released after it.
+     * Like {@code exists}, {@code lookup} and {@code reserve} see every tenant, because an id is unique across the
+     * table; {@code complete} and {@code release} change only a console event.
+     */
     public interface EventRepository {
         void save(Event event);
 
         boolean exists(String id);
+
+        /** Says whether the id is unknown, done, being sent, or left by a send whose lease passed. */
+        ReservationState lookup(String id);
+
+        /**
+         * Atomically stores the event as "sending" for {@code lease}, taking over a reservation whose lease passed. Of
+         * any number of concurrent callers at most one gets {@link ReserveResult#RESERVED}. The event passed in is
+         * not changed.
+         */
+        ReserveResult reserve(Event event, Duration lease);
+
+        /** Stores the final decision of a reserved event. Changes nothing unless the event is still "sending". */
+        void complete(Event event);
+
+        /** Removes the reservation of an event that was not sent. Changes nothing unless it is still "sending". */
+        void release(Event event);
 
         /** The most recent events, newest first, at most {@code limit}. */
         List<Event> listRecent(int limit);

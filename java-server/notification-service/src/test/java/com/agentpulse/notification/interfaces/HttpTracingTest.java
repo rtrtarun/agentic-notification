@@ -1,5 +1,8 @@
 package com.agentpulse.notification.interfaces;
 
+import java.time.Duration;
+import com.agentpulse.notification.application.Ports.ReserveResult;
+import com.agentpulse.notification.application.Ports.ReservationState;
 import com.agentpulse.notification.application.Notify;
 import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.PolicyEngine;
@@ -136,6 +139,10 @@ class HttpTracingTest {
         EventRepository broken = new EventRepository() {
             @Override public void save(Event event) { throw new PortException("db down", null); }
             @Override public boolean exists(String id) { return false; }
+            @Override public ReservationState lookup(String id) { return ReservationState.ABSENT; }
+            @Override public ReserveResult reserve(Event event, Duration lease) { throw new PortException("db down", null); }
+            @Override public void complete(Event event) { throw new PortException("db down", null); }
+            @Override public void release(Event event) { throw new PortException("db down", null); }
             @Override public List<Event> listRecent(int limit) { throw new PortException("db down", null); }
         };
         String base = start(broken);

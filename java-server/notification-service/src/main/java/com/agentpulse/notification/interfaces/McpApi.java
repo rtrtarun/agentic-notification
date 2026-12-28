@@ -109,6 +109,8 @@ final class McpApi {
             Event result;
             try {
                 result = pipeline.handle(normalized, span);
+            } catch (Pipeline.DeliveryInProgressException e) {
+                throw new Mcp.ToolException(e.getMessage());
             } catch (Pipeline.DuplicateDeliveryException e) {
                 return Map.of("status", "duplicate", "eventId", normalized.getId());
             } catch (RuntimeException e) {

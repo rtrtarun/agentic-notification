@@ -64,9 +64,10 @@ public final class Database {
         SQLException last;
         while (true) {
             try (Connection c = source.getConnection(); Statement s = c.createStatement()) {
-                // tenant_id is not among the columns read, but every query filters on it, so an older schema must
-                // stop the start here rather than fail request by request.
-                s.execute("SELECT " + EVENT_COLUMNS + ", tenant_id FROM events LIMIT 0");
+                // tenant_id and reserved_until are not among the columns read, but every query filters on the first and
+                // every critical send needs the second, so an older schema must stop the start here rather than fail
+                // request by request.
+                s.execute("SELECT " + EVENT_COLUMNS + ", tenant_id, reserved_until FROM events LIMIT 0");
                 return;
             } catch (SQLException e) {
                 last = e;

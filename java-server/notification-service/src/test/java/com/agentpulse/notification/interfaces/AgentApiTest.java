@@ -1,5 +1,8 @@
 package com.agentpulse.notification.interfaces;
 
+import java.time.Duration;
+import com.agentpulse.notification.application.Ports.ReserveResult;
+import com.agentpulse.notification.application.Ports.ReservationState;
 import com.agentpulse.notification.application.AgentEvents;
 import com.agentpulse.notification.application.Notify;
 import com.agentpulse.notification.application.Pipeline;
@@ -150,11 +153,29 @@ class AgentApiTest {
     }
 
     @Test
+    void aStepThatIsBeingSentAnswers503WithRetryAfter() throws Exception {
+        InMemoryEventRepository repo = new InMemoryEventRepository(Clock.systemUTC());
+        Event other = AgentEvents.normalize(decode("{\"id\":\"s1\",\"eventType\":\"agent.plan\"}"));
+        repo.reserve(other, Duration.ofMinutes(2));
+        String base = start(repo);
+
+        HttpResponse<String> r = send("POST", base + "/api/events", "{\"id\":\"s1\",\"eventType\":\"agent.plan\"}", KEY);
+
+        assertEquals(503, r.statusCode());
+        assertEquals("5", r.headers().firstValue("Retry-After").orElse(""));
+        assertEquals("event is being delivered; retry shortly", JSON.readTree(r.body()).get("error").asText());
+    }
+
+    @Test
     void storageFailuresAreInternalErrors() throws Exception {
         List<String> saved = new ArrayList<>();
         EventRepository broken = new EventRepository() {
             @Override public void save(Event event) { saved.add(event.getId()); throw new PortException("db down", null); }
             @Override public boolean exists(String id) { return false; }
+            @Override public ReservationState lookup(String id) { return ReservationState.ABSENT; }
+            @Override public ReserveResult reserve(Event event, Duration lease) { throw new PortException("db down", null); }
+            @Override public void complete(Event event) { throw new PortException("db down", null); }
+            @Override public void release(Event event) { throw new PortException("db down", null); }
             @Override public List<Event> listRecent(int limit) { throw new PortException("db down", null); }
         };
         String base = start(broken);

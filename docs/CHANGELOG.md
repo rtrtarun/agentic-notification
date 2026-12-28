@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
+  - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
+  - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.
+  - A failed send releases the reservation. A repeat after the lease takes over a stale reservation. If the database refuses the reservation, the service sends the alert anyway.
+  - The Java service now needs the column `events.reserved_until`. Upgrade the Go service first. The Java service has no schema change of its own.
+  - No contract file changed: one file cannot send two requests at the same time. Java tests give the proof, also against rows that are written as Go writes them.
 - Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
   - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
   - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.

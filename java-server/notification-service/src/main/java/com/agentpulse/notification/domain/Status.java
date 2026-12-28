@@ -8,6 +8,8 @@ public final class Status {
     public static final String DIGEST = "digest";
     public static final String DELAYED = "delayed";
     public static final String BUDGET_EXCEEDED = "budget_exceeded";
+    /** A critical event that is reserved for one send and is not sent yet. */
+    public static final String SENDING = "sending";
 
     private Status() {}
 }

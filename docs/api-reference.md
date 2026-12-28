@@ -35,7 +35,7 @@ The request and response details of each route are in its milestone record and, 
 
 | Method and path | Auth | Purpose |
 |---|---|---|
-| `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event. 202 with the decision. 200 `duplicate` on redelivery. Another request sends the same critical event right now: 503 with `Retry-After: 5` and `{"error":"event is being delivered; retry shortly"}`. Nothing is sent or stored (milestone 45a, Go) |
+| `POST /webhooks/github` | HMAC `X-Hub-Signature-256` | Ingest a GitHub event. 202 with the decision. 200 `duplicate` on redelivery. Another request sends the same critical event right now: 503 with `Retry-After: 5` and `{"error":"event is being delivered; retry shortly"}`. Nothing is sent or stored (milestone 45a; Java 45b) |
 | `POST /api/events` | key | Ingest one agent step (trace, parent, agent, metadata). It uses the same pipeline as a webhook. Another request sends the same critical event right now: 503 with `Retry-After: 5` (milestone 45a, Go) |
 | `POST /notify` | key | Send a validated notification |
 | `POST /feedback` | key | Record opened, dismissed, undo, always, never or reply |
@@ -113,7 +113,7 @@ What the web console reads and changes.
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /api/traces`, `GET /api/traces/{id}` | key | Agent runs and their ordered steps with decisions |
-| `POST /api/mcp` | key | Model Context Protocol over HTTP, with one JSON-RPC message per request. `publish_event` returns a tool error with the text `event is being delivered; retry shortly` while the same critical event is being sent (milestone 45a) |
+| `POST /api/mcp` | key | Model Context Protocol over HTTP, with one JSON-RPC message per request. `publish_event` returns a tool error with the text `event is being delivered; retry shortly` while the same critical event is being sent (milestone 45a; Java 45b) |
 
 The stdio MCP server (`cmd/mcp-server`) offers the same tools as `POST /api/mcp`; setting it up is in [deployment](deployment.md#mcp-clients-built-in-milestone-31-checked-with-real-clients-in-slice-39d).
 
