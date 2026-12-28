@@ -576,3 +576,59 @@ func TestCriticalReserveFailureSaveFailsAnswersError(t *testing.T) {
 		}
 	}
 }
+
+// lateReservation returns an error from Reserve and writes the reservation later. This is the
+// behaviour of a commit that completes after its deadline.
+type lateReservation struct {
+	*event.InMemoryRepository
+	afterFirstWrite bool // land after the first finishing write; otherwise during the send
+	pending         *event.Event
+}
+
+func (l *lateReservation) Reserve(_ context.Context, evt event.Event, _ time.Duration) error {
+	l.pending = &evt
+	return errors.New("deadline exceeded")
+}
+
+func (l *lateReservation) Save(ctx context.Context, evt event.Event) error {
+	if !l.afterFirstWrite {
+		l.land(ctx)
+	}
+	defer l.land(ctx)
+	return l.InMemoryRepository.Save(ctx, evt)
+}
+
+func (l *lateReservation) Complete(ctx context.Context, evt event.Event) error {
+	if !l.afterFirstWrite {
+		l.land(ctx)
+	}
+	defer l.land(ctx)
+	return l.InMemoryRepository.Complete(ctx, evt)
+}
+
+func (l *lateReservation) land(ctx context.Context) {
+	if l.pending == nil {
+		return
+	}
+	// The store refuses the reservation if it already has the event.
+	_ = l.InMemoryRepository.Reserve(ctx, *l.pending, criticalLease)
+	l.pending = nil
+}
+
+func TestCriticalLateReservationCommitStillEndsSent(t *testing.T) {
+	for name, afterFirstWrite := range map[string]bool{
+		"lands before the finishing writes":  false,
+		"lands between the finishing writes": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &lateReservation{InMemoryRepository: event.NewInMemoryRepository(), afterFirstWrite: afterFirstWrite}
+			provider := &recordingProvider{}
+			p := newPipelineWith(repo, provider, []policy.Rule{criticalPRRule})
+
+			if _, err := p.Handle(context.Background(), prEvent("c1")); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			wantState(t, repo.InMemoryRepository, "c1", event.ReservationDone)
+		})
+	}
+}

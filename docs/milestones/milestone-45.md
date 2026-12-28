@@ -178,13 +178,38 @@ The `critical-invariant-guard` result is **holds**. One finding was that a hung 
 
 **Accepted exception.** A crash during a send delays the alert by up to the 2-minute lease. The alert then depends on a retry from the sender. GitHub does not send a failed webhook again automatically. The Python SDK never retries.
 
-**Known limit.** The `lookup` read before the reservation has no 5-second limit.
+**Known limit.** The `lookup` read before the reservation had no time limit. The [fix after 45b](#fix-after-45b-bounds-and-write-order) removes this limit.
 
 ### Review checklist
 - [ ] A critical event is sent once under concurrent redelivery.
 - [ ] A `503` never stores or sends anything.
 - [ ] Java obeys a reservation that Go holds, and it takes over a stale one.
 - [ ] Java has no DDL in `src/main`.
+
+## Fix after 45b: bounds and write order
+
+The owner approved this fix on 2026-12-28. It has one pull request for Go and Java.
+
+### Changes
+- **Java read limit.** `lookup` and `exists` in `PostgresEventRepository` now have the same limits as the reservation. The request waits 5 seconds. The statement limit is 5 seconds. The network limit is 10 seconds.
+- **Java `save` limit.** `save` has a statement limit of 5 seconds and a network limit of 10 seconds. It now runs first after a failed reservation, when the database can be unhealthy.
+- **Write order (Go and Java).** After a failed reservation, the service runs `save`, then `complete`. A late reservation commit then finds a stored event, or `complete` finishes the reservation.
+- **Go read limit.** No change. The request timeout already limits `Lookup`.
+
+### Behaviour
+- A read that gives no answer is an error. The service sends nothing and stores nothing. The sender retries. Go does the same.
+- If `save` succeeds and `complete` fails, the event stays stored as `sent`. The request answers with an error. A retry answers `200 duplicate`.
+
+### Tests
+- Go: `TestCriticalLateReservationCommitStillEndsSent`.
+- Java: `CriticalReservationTest.aLateReservationCommitStillEndsAsSent`.
+- Java: `PostgresReserveDeadlineTest.aPoolThatNeverAnswersStillSendsTheAlert`. The pool answers the duplicate read and then gives no answer.
+- Java: `PostgresReserveDeadlineTest.aLookupThatHangsAnswersAnErrorInTime`.
+- Java: `aReserveThatHangsStillSendsTheAlert` now also checks that the wait is 5 seconds or more.
+
+### Open questions
+- A database that gives no answer to the duplicate read still delays a critical alert until a retry. Should a critical event pass a failed read and rely on the reservation? This changes Go and Java.
+- The test `aFailedUnreservedSendDoesNotBlockTheRetry` needs an owner design decision. It is not built.
 
 ## Phase 45d: inbound rate limits (Go)
 

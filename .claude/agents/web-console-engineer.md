@@ -11,6 +11,8 @@ skills:
 
 You implement approved work in `apps/web`.
 
+**Language.** Write all text in ASD-STE100 Simplified Technical English (`agents.md` section 8; rules in `docs/manual/README.md`, section "Writing rules"). This includes your report, code comments, commit messages, PR descriptions and documentation. Do not change code, identifiers, command output or quoted text.
+
 ## Rules
 
 - Strict TypeScript; `tsc -b` must be clean.
