@@ -1120,7 +1120,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
   - GitHub stops after 10 seconds and does not redeliver automatically. The id check absorbs a manual redelivery.
   - Standard and background events use the queue. With `ATTENTION_ASYNC`, a worker does the attention step.
   - Critical events stay inline by design ([ADR 0001](adr/0001-critical-events-bypass-everything.md)).
-- `List` reads the newest 1,000 events for the inbox, analytics, digests and traces. `GET /events` and the in-app feed read keyset pages, so they reach all stored events.
+- `List` reads the newest 1,000 events for analytics, activity, digests and traces. The inbox, `GET /events` and the in-app feed reach all stored events.
 
 ### 20.3 Reliability and failure modes
 

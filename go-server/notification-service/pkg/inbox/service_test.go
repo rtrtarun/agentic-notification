@@ -30,7 +30,8 @@ func newService(t *testing.T, events ...event.Event) *Service {
 		}
 	}
 	clock := t0.Add(time.Hour)
-	return NewService(repo, NewMemoryRepository()).WithClock(func() time.Time { return clock })
+	state := NewMemoryRepository()
+	return NewService(repo, state, NewMemoryStore(repo, state)).WithClock(func() time.Time { return clock })
 }
 
 func ids(p Page) []string {

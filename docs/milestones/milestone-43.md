@@ -100,3 +100,53 @@ The lock comes from the `ALTER TABLE events` statements earlier in the same tran
 - [ ] Older events are reachable, and the contract files do not change.
 - [ ] The migration and the isolation cases pass in CI.
 - [ ] The change in learning and tuning for large data is acceptable.
+
+## Phase 43d: what was built
+
+**Behaviour.** `GET /api/notifications`, one notification, mark-all-read and bulk actions reach all retained events. Before, they reached the newest 1,000 events only.
+
+- Response shapes, status codes and error texts do not change. The console needs no change.
+- **Change for large data.** `total` and `counts` include all retained events.
+- A single action and a bulk action read only the events that the request names. Mark-all-read is one statement.
+- Without a database, the memory store also reaches all events.
+
+**Code.** `pkg/inbox` has a new `Store` interface with `MemoryStore` and `PostgresStore`. `MemoryStore` is the old algorithm. `Service` uses the `Store`. `pkg/event` adds `InMemoryRepository.ListAll` and exports `Storable`. The keyset bound moved to `pagination.Cursor.Bound`. `pkg/server/server.go` wires the store.
+
+**Tenant filter.** All new queries read tenant `default` only. They have no exception. The isolation test has a case for each method, and for actions on a tenant event id.
+
+**Database changes.** Three indexes in `pkg/db/migrate.go` (owner `pkg/inbox`). They are additive and idempotent. Java adds nothing.
+
+- `events_merged_into_idx ON events (merged_into) WHERE merged_into IS NOT NULL`
+- `events_repository_idx ON events (tenant_id, repository, created_at DESC)`
+- `event_trail_at_idx ON event_trail (at DESC)`
+
+**Tests.**
+- `storeContract` on the memory store and on PostgreSQL. It has 1,005 events, a tenant event, a deleted event and a critical event with a stored `low` override.
+- The critical event stays `critical`, sorts first and never shows with the `low` filter.
+- An equivalence test on PostgreSQL: 500 random events, 1,672 list queries and 500 details. The JSON answers of the two stores are equal.
+- All contract files pass without a change.
+
+**Latency.** Benchmarks on the owner's machine (Docker Desktop, `postgres:16-alpine`), 200 runs, p95:
+
+| Operation | 1,000 events | 10,000 events | 100,000 events | Limit at 100,000 |
+|---|---|---|---|---|
+| `Page` (first numbered page with its total) | 60 ms | 34 ms | 46 ms | 100 ms |
+| `Counts` | 7 ms | 25 ms | 99 ms | 300 ms |
+| `Get` | 13 ms | 81 ms | 26 ms | 100 ms |
+
+- All operations are within the limits when the machine has no other load.
+- With other containers in operation, the p95 at 100,000 events was 182 ms to 358 ms for `Page` and 197 ms to 599 ms for `Counts`. The exact total (owner decision 43d Q1) reads each event.
+- These runs are not the measurement on CI PostgreSQL 16 that the owner's limit names. Phase 43e has the benchmark acceptance.
+
+**Differences from the plan.**
+- `Store.Page` has no `now` argument, because the list does not use the time.
+- `Store` also has `Find`, which the actions use.
+- `Page` uses two statements, one for the total and one for the rows. A change between the two can make the total differ from the rows by that change.
+
+**Not done.** `-race` did not run, because the machine has no cgo. CI runs it.
+
+## Review checklist (43d)
+- [ ] The equivalence test and the isolation cases pass in CI.
+- [ ] Contract files do not change.
+- [ ] 43e measures the latency on CI PostgreSQL 16.
+

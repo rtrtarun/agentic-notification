@@ -102,14 +102,27 @@ func (r *InMemoryRepository) Exists(ctx context.Context, id string) (bool, error
 }
 
 func (r *InMemoryRepository) List(ctx context.Context) ([]Event, error) {
+	// The same order as the PostgreSQL repository (created_at, then id), so a run without a
+	// database orders events stored at the same instant exactly as one with it does.
+	out, err := r.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > DefaultListLimit {
+		out = out[len(out)-DefaultListLimit:]
+	}
+	return out, nil
+}
+
+// ListAll returns every event of the console workspace, however old, in List's order. Only the
+// memory store has it: the stores that answer queries over all events use it instead of SQL.
+func (r *InMemoryRepository) ListAll(ctx context.Context) ([]Event, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// The same order as the PostgreSQL repository (created_at, then id), so a run without a
-	// database orders events stored at the same instant exactly as one with it does.
-	// Tenant events are not part of the console's view, exactly as the PostgreSQL query filters them.
+	// Tenant events are not part of the console's view, exactly as the PostgreSQL queries filter them.
 	out := make([]Event, 0, len(r.events))
 	for _, e := range r.events {
 		if e.IsDefaultTenant() {
@@ -122,9 +135,6 @@ func (r *InMemoryRepository) List(ctx context.Context) ([]Event, error) {
 		}
 		return out[i].ID < out[j].ID
 	})
-	if len(out) > DefaultListLimit {
-		out = out[len(out)-DefaultListLimit:]
-	}
 	return out, nil
 }
 
@@ -196,9 +206,9 @@ func pageLimit(n int) int {
 	return max(0, min(n, DefaultListLimit))
 }
 
-// storable reports whether s can be the value of a stored id. PostgreSQL refuses U+0000 and
+// Storable reports whether s can be the value of a stored text. PostgreSQL refuses U+0000 and
 // invalid UTF-8 even in a comparison, so a lookup for such a value matches nothing instead.
-func storable(s string) bool {
+func Storable(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
@@ -207,7 +217,7 @@ func uniqueStorable(ids []string) []string {
 	out := slices.Clone(ids)
 	slices.Sort(out)
 	out = slices.Compact(out)
-	return slices.DeleteFunc(out, func(id string) bool { return !storable(id) })
+	return slices.DeleteFunc(out, func(id string) bool { return !Storable(id) })
 }
 
 // TenantDecision is the outcome stored for a tenant event: the two values POST /v1/notify

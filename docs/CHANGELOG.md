@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 43d: the Go inbox runs in SQL (`feature/m43d-inbox-sql`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43d-what-was-built)).
+  - The inbox list, tab counts, one notification, mark-all-read and bulk actions reach all retained events, not only the newest 1,000.
+  - Response shapes and status codes do not change. `total` and `counts` now include all retained events.
+  - Mark-all-read is one statement (finding F18). A single action reads only its event (part of finding F17).
+  - Database: three new indexes, `events_merged_into_idx`, `events_repository_idx` and `event_trail_at_idx`. See [the runbook](runbook.md#deploying).
+  - Analytics and activity do not change until 43e. Java does not change.
 - Milestone 45d: inbound rate limits, finding F1 (`feature/m45d-rate-limits`; record: [milestones/milestone-45.md](milestones/milestone-45.md)). Go only. Java is milestone 45e.
   - **The limit is on by default.** New setting `RATE_LIMIT_PER_MINUTE` (default `600`, `0` turns it off), for each caller and route group.
   - Route groups: `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `POST /v1/notify`, and the other `/v1/` writes.

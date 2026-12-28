@@ -54,3 +54,24 @@ func TestOrderingIsNewestFirstWithTheIDBreakingTies(t *testing.T) {
 		t.Fatal("Newer ordering is wrong")
 	}
 }
+
+// TestBoundSelectsWhatBeforeSelects checks the three forms of the keyset bound.
+func TestBoundSelectsWhatBeforeSelects(t *testing.T) {
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name   string
+		c      Cursor
+		at     time.Time
+		id, op string
+	}{
+		{"own cursor", Cursor{At: at, ID: "a"}, at, "a", "<"},
+		{"finer than a microsecond", Cursor{At: at.Add(time.Nanosecond), ID: "a"}, at.Add(time.Microsecond), "", "<"},
+		{"U+0000 in the id", Cursor{At: at, ID: "a\x00z"}, at, "a", "<="},
+	}
+	for _, tc := range cases {
+		gotAt, id, op := tc.c.Bound()
+		if !gotAt.Equal(tc.at) || id != tc.id || op != tc.op {
+			t.Errorf("%s: Bound() = %v %q %q", tc.name, gotAt, id, op)
+		}
+	}
+}

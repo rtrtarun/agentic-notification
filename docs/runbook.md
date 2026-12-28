@@ -244,6 +244,16 @@ To prevent the long wait, build the index before the upgrade. The old version co
 3. If the result is `f`, the build failed. Run `DROP INDEX CONCURRENTLY events_tenant_created_id_idx;` and do step 1 again. The migration does not repair an invalid index.
 4. Upgrade the service. The migration finds the index and does not build it again. The short lock of each migration stays.
 
+**Upgrade to milestone 43d.** The migration builds three smaller indexes in the same transaction. On a test machine with 100,000 events, the two indexes of `events` took 0.25 seconds. For a large database, build them before the upgrade. Run each statement outside a transaction:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS events_merged_into_idx ON events (merged_into) WHERE merged_into IS NOT NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS events_repository_idx ON events (tenant_id, repository, created_at DESC);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS event_trail_at_idx ON event_trail (at DESC);
+```
+
+Then make sure that each index is valid, as in step 2 above.
+
 ## Backup and recovery
 
 All durable state is in PostgreSQL: events, accounts, rules, queues, feedback and tenant data. Redis holds only the dedup window and the budget counters.
