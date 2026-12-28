@@ -1,5 +1,6 @@
 package com.agentpulse.notification.infrastructure;
 
+import com.agentpulse.notification.application.Ports;
 import com.agentpulse.notification.application.Dedup;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
@@ -116,6 +117,14 @@ class InfrastructureTest {
         assertEquals(Duration.ofMinutes(10), Config.parseGoDuration("10m"));
         assertEquals(Duration.ofHours(2), Config.parseGoDuration("2h"));
         assertEquals(Duration.ofMinutes(90), Config.parseGoDuration("1h30m"));
+    }
+
+    @Test
+    void aBareZeroTurnsRetentionOffAsInGo() {
+        assertEquals(Duration.ZERO, Config.load(Map.of("EVENT_RETENTION", "0")).eventRetention());
+        assertThrows(Config.InvalidConfigException.class, () -> Config.load(Map.of("EVENT_RETENTION", "-1h")));
+        assertFalse((Object) new InMemoryEventRepository(Clock.systemUTC()) instanceof Ports.EventPurger,
+                "the memory store has no retention, as in Go");
     }
 
     @Test
