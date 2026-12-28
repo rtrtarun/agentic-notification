@@ -2,18 +2,18 @@
 
 Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each phase is one PR. The PR targets `master`. Work stops after each phase for review.
 
-**State (2026-12-27): phase 47g is merged. Phase 47h is built and waits for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
+**State (2026-12-28): phases 47g and 47h are merged. Phase 47d is built and waits for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
 
 | Phase | Scope | Services | Status |
 |---|---|---|---|
 | 47a | Password reset and email verification | Go, console | not started |
 | 47b | The same in Java | Java | not started |
 | 47c | Single sign-on in Java | Java | not started |
-| 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | not started. Needs the Slack app scope (owner action D2) |
+| 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | built. Waits for review (branch `feature/m47d-address-resolution`). Needs the Slack app scope (owner action D2) |
 | 47e | Personal digests on each person's schedule | Go | not started |
 | 47f | App users' preferences and digests | Go | waits for Taskify (D6) |
 | 47g | Component test harness for the console | console | merged |
-| 47h | Rule predicates and per-rule channels on the Rules screen | console | built. Waits for review (branch `feature/m47h-rule-predicates-ui`) |
+| 47h | Rule predicates and per-rule channels on the Rules screen | console | merged |
 | 47i | My preferences, my digest, channels | console | not started |
 | 47j | Translations for the screens added since milestone 16 | console | not started |
 
@@ -107,6 +107,47 @@ Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each ph
 
 ---
 
+## Phase 47d: what was built
+
+### Goals
+- One resolver finds the address of a person at the time of sending. Nothing stores it.
+- A signed-in person can see where their personal messages go, and can send a test message.
+- No service sends a personal job to the workspace targets.
+
+### What was built
+- **`pkg/recipients`:** `Resolver` for console people and app users, and `Personal` for the two routes.
+- **Dispatcher:** each job with a recipient uses the resolver.
+- **Slack:** `SlackBotProvider.ByEmail` (`users.lookupByEmail`). The process keeps each answer for one hour.
+- **Setting:** `PERSONAL_DELIVERY=off|on`, default `off`.
+- **Routes:** `GET /api/me/delivery` and `POST /api/me/delivery/test`.
+- **Java:** the claim of the delivery queue skips a job with a `recipient_id`, in PostgreSQL and in memory.
+
+### Database changes
+None.
+
+### Decisions made while building
+- **A verified account.** Email verification (47a) does not exist yet. An active, approved account is verified (decision D1: verification is off by default).
+- **Java job record.** `Delivery.Job` has a new field `recipientId`, so that the memory store can obey the same rule.
+- **Test limit.** The limit of one test in 10 seconds is in the process.
+- **Error texts.** The plan text `person has no <channel> address` replaces the two older texts for app users.
+
+### Tests
+- Unit tests in `pkg/recipients`, `pkg/delivery`, `pkg/server` and `pkg/config`, and in Java `DeliveryTest`.
+- Java `PostgresRecipientJobsTest` against PostgreSQL 16.
+- `TestPersonalDeliveryTestReachesThePersonAndLeavesCriticalInline` shows that a critical event is delivered inline at the same time.
+- No contract file: the routes are Go only.
+
+### Not done in this phase
+- No Go integration test was added. The queue did not change.
+- No check against the real Slack API or a real mail server.
+
+### Review checklist
+- [ ] Add the scope `users:read.email` to the Slack app.
+- [ ] Set `PERSONAL_DELIVERY=on` on a test deployment. Send a test message.
+- [ ] Decide if self sign-up accounts can receive personal messages before 47a exists.
+
+---
+
 ## Milestone 47 phases not yet built
 
-47a to 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.
+47a to 47c, 47e, 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.

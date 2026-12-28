@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 47d, address resolution for console people, Go and Java (`feature/m47d-address-resolution`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - The new package `pkg/recipients` finds the address of a person at the time of sending. No job holds an address.
+  - New setting `PERSONAL_DELIVERY` (Go; default `off`).
+  - New routes `GET /api/me/delivery` and `POST /api/me/delivery/test` for signed-in people.
+  - A job that names a person never uses the workspace targets. Without an address, it becomes a dead letter.
+  - The error texts of the dispatcher changed to `person has no email address` and `person has no slack address`.
+  - The Java dispatcher does not claim a job with a recipient. Upgrade all services before you set the switch `on`.
+  - Slack for console people needs the bot scope `users:read.email` (owner step). No database change.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

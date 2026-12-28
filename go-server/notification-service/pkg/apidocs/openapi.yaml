@@ -954,6 +954,35 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Preferences'}}}}
       responses:
         '200': {description: The preferences are changed.}
+  /api/me/delivery:
+    get:
+      tags: [Console]
+      summary: Where the signed-in person's personal messages go
+      description: Addresses are masked. A service key is not a person and gets 400.
+      security: [{session: []}]
+      responses:
+        '200': {description: The switch and the reachability of email and Slack.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/me/delivery/test:
+    post:
+      tags: [Console]
+      summary: Send the signed-in person a test message
+      description: Needs PERSONAL_DELIVERY=on. One test for each person in 10 seconds. It writes no event.
+      security: [{session: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                channels: {type: array, items: {type: string, enum: [email, slack]}}
+      responses:
+        '202': {description: The queued and the unreachable channels.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: Personal delivery is off.}
+        '429': {description: A test was sent a moment ago. See Retry-After.}
   /api/overrides:
     get:
       tags: [Console]

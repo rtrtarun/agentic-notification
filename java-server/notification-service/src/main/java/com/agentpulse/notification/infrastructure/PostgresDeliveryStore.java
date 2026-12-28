@@ -86,12 +86,16 @@ public final class PostgresDeliveryStore implements DeliveryStore {
         }
     }
 
-    /** SKIP LOCKED lets several instances share the queue: each job is leased to exactly one of them. */
+    /**
+     * SKIP LOCKED lets several instances use one queue. Only one instance gets the lease for a job. This service
+     * does not claim a job with a recipient. It cannot find a person, so it would use the workspace targets.
+     */
     @Override
     public List<Delivery.Job> claim(Instant now, Duration lease, int limit) {
         String sql = "UPDATE delivery_jobs SET status = 'sending', attempts = attempts + 1, lease_until = ?, updated_at = ? "
-                + "WHERE id IN (SELECT id FROM delivery_jobs WHERE tenant_id = 'default' AND ((status = 'pending' AND next_attempt_at <= ?) "
-                + "OR (status = 'sending' AND lease_until <= ?)) ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED) "
+                + "WHERE id IN (SELECT id FROM delivery_jobs WHERE tenant_id = 'default' AND recipient_id IS NULL "
+                + "AND ((status = 'pending' AND next_attempt_at <= ?) OR (status = 'sending' AND lease_until <= ?)) "
+                + "ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED) "
                 + "RETURNING " + COLUMNS;
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setObject(1, ts(now.plus(lease)));

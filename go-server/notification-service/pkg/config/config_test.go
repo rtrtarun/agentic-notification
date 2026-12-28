@@ -437,3 +437,17 @@ func TestLoadConfigReadsTheConfigRefreshInterval(t *testing.T) {
 		})
 	}
 }
+
+func TestPersonalDeliveryIsOffUntilSetOn(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "off": false, " ON ": true} {
+		t.Setenv("PERSONAL_DELIVERY", value)
+		cfg, err := LoadConfig()
+		if err != nil || cfg.PersonalDelivery != want {
+			t.Fatalf("PERSONAL_DELIVERY=%q: %v, %v", value, cfg, err)
+		}
+	}
+	t.Setenv("PERSONAL_DELIVERY", "yes")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("an unknown value was accepted")
+	}
+}

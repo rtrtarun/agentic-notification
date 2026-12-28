@@ -29,6 +29,7 @@ func (s *Server) initAuth(ctx context.Context) error {
 	if s.sqlDB != nil {
 		store = auth.NewPostgresStore(s.sqlDB)
 	}
+	s.accounts = store
 	s.auth = auth.NewService(store, s.cfg.AuthSessionTTL).WithSignup(s.cfg.AuthSignup == "approval")
 
 	if s.cfg.AuthBootstrapEmail != "" {
