@@ -4,7 +4,7 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-27): 45a and 45f are merged. 45d is built and awaits review.** See the table for the other phases.
+**State (2026-12-28): 45a, 45d and 45f are merged. 45h is built and awaits review; the live move is an owner action.** See the table for the other phases.
 
 | Finding | Phase | Scope | Services | Status |
 |---|---|---|---|---|
@@ -15,7 +15,7 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 | F1 | 45e | Inbound rate limits | Java | not started |
 | F6 | 45f | Connect to the address that was checked | Java | merged |
 | L1 | 45g | Secret management | Both, compose, k8s, docs | not started |
-| F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | not started |
+| F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | built, awaiting review; not deployed |
 
 ## Phase 45a: reserve, then deliver, for critical events (Go)
 
@@ -227,3 +227,58 @@ Result: `mvn clean verify` passes with 508 tests and 5 skipped. Line coverage is
 ### Not verified
 - The PostgreSQL and Redis tests. This phase changes no store.
 - A post to a real Slack or Teams webhook. Do one channel test after the deployment.
+
+## Phase 45h: console and API on one site (F12)
+
+Branch `docs/m45h-one-site`. The repository part is built. The live move is an owner action, so F12 is "ready, not deployed".
+
+### What was built
+- **Pages workflow.** `.github/workflows/pages.yml` sets `VITE_BASE` from the new repository variable `CONSOLE_BASE_PATH`. Without the variable, the value is `/<repository>/console/`, as before. On a custom domain, set it to `/console/`. The job names `build` and `deploy` did not change.
+- **Start-up warning (Go).** `initAuth` in `pkg/server/auth_setup.go` logs one warning when `AUTH_COOKIE_SAMESITE=none`. The message is a constant. It has one attribute, `guide=docs/deployment.md#console-and-api-on-one-site`.
+- **Start-up warning (Java).** `Config.startupWarnings()` gives the same text, and `Main` logs it. Java has no CORS, so the console still uses Go. The plan asks for the warning in both services.
+- **Docs.** `deployment.md` has the new section "Console and API on one site" with the owner steps and the browser check. The secrets table, the deployment log and the Render example also changed. `runbook.md`, `frontend.md`, `configuration.md`, `manual/environment.md` and `implementation-sync.md` point to the new section.
+
+### Decisions made while building
+- **The documentation moves with the console.** A GitHub Pages custom domain applies to the full Pages site. So `console.<domain>` serves the documentation at `/` and the console at `/console/`. That is why `CONSOLE_BASE_PATH` is `/console/`, not `/`.
+- **The warning contains no value.** It names the setting and the fix. It does not contain an origin, a secret or a cookie.
+- **`site_url` in `mkdocs.yml` does not change yet.** It changes in the same commit that records the move (owner step 27).
+
+### Database changes and APIs
+None. No contract file changed. No service setting was added.
+
+### Tests
+- Go: `TestInitAuthWarnsWhenSameSiteIsNone` checks one `WARN` line with the guide. Then it signs in and sets the session cookie. It checks that the logs contain no API key, no `AUTH_SECRET`, no bootstrap password and no session token.
+- Go: `TestInitAuthDoesNotWarnForSameSiteSettings` checks that `lax` and `strict` give no warning.
+- Java: `AccountsTest.crossSiteCookieWarnsAtStartUpWithoutSecrets` checks the warning for `none`, no warning for empty, `lax` and `strict`, and no secret in the text.
+- Build: the console builds with `VITE_BASE=/console/` and with `VITE_BASE=/agentic-notification/console/`. The script paths in `dist/index.html` start with the base.
+- Critical path: not touched.
+
+### Owner actions
+The owner does these steps. They change DNS and live hosts. The full steps are in [deployment.md, "Console and API on one site"](../deployment.md#console-and-api-on-one-site).
+
+1. Get the domain, and add the `CNAME` records for `console.<domain>` and `api.<domain>`.
+2. Verify the domain for GitHub Pages, set the custom domain `console.<domain>`, and enforce HTTPS.
+3. Add the repository variable `CONSOLE_BASE_PATH=/console/`, and set `BACKEND_URL=https://api.<domain>`.
+4. Add the Render custom domain `api.<domain>`.
+5. Set `CORS_ALLOWED_ORIGINS`, `PUBLIC_URL` and `CONSOLE_URL` on Render.
+6. Run the Pages workflow.
+7. Set `AUTH_COOKIE_SAMESITE=lax` on Render, or remove it.
+8. Do the browser check in Chrome, Firefox and Safari, and write the results below.
+9. Close F12 in `implementation-sync.md`, and change `site_url` in `mkdocs.yml`.
+
+### Browser check
+Not done. Write one row for each browser after the move.
+
+| Browser | Version | Sign in | Reload stays signed in | Cookie is `SameSite=Lax; Secure` | Sign out | Date |
+|---|---|---|---|---|---|---|
+| Chrome | | | | | | |
+| Firefox | | | | | | |
+| Safari | | | | | | |
+
+### Review checklist
+- [ ] Without `CONSOLE_BASE_PATH`, the Pages build is the same as before.
+- [ ] The warning has no value, secret or cookie in it, in Go and in Java.
+- [ ] `lax` and `strict` give no warning.
+- [ ] The owner steps keep `AUTH_COOKIE_SAMESITE=none` until the new console is live (step 17), and say that the console does not work from step 6 until step 19.
+- [ ] With the console and the API on one site and `AUTH_COOKIE_SAMESITE=lax`, sign-in persists in Chrome, Firefox and Safari (owner, recorded above).
+- [ ] `AUTH_COOKIE_SAMESITE=none` is removed from Render (owner).
