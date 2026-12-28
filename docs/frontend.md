@@ -110,7 +110,7 @@ Fifteen screens, all in the navigation map (`src/lib/nav.ts`), all working in de
 | All notifications | `/all` | 16 | A sortable, filterable table with CSV export |
 | Activity | `/activity` | 17 | A feed of what the platform did |
 | Digests | `/digests` | 25 | What was held back, written by rules or a model (labelled) |
-| Traces | `/traces` | 31 | AI agent runs: timeline, retries, tokens, cost and decisions per step |
+| Traces | `/traces` | 31 | AI agent runs: timeline, retries, tokens, cost and decisions per step. The `Agents` tab lists the agents, and an admin registers them (milestone 50b) |
 | Rules | `/rules` | 18 | Create, order, dry-run rules; suggestions from feedback (28) |
 | Policies | `/policies` | 18 | What the rules enforce, including the locked critical rules |
 | Channels | `/channels` | 19, 22 | Where messages go, test sends, the delivery queue |

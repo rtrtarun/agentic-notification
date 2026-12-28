@@ -90,6 +90,9 @@ func (f failingRepo) GetMany(context.Context, []string) ([]event.Event, error) {
 func (f failingRepo) Page(context.Context, event.PageQuery) ([]event.Event, bool, error) {
 	return nil, false, f.err
 }
+func (f failingRepo) AgentActivity(context.Context, string, string, time.Time) ([]event.AgentActivity, error) {
+	return nil, f.err
+}
 func (f failingRepo) RecentTraceIDs(context.Context, int) ([]string, error) { return nil, f.err }
 func (f failingRepo) TraceSteps(context.Context, []string) ([]event.Event, error) {
 	return nil, f.err

@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 50b: agent registry, Go and console (`feature/m50b-agent-registry`; record: [milestones/milestone-50.md](milestones/milestone-50.md)).
+  - New routes `GET /api/agents` and `GET`, `PUT` and `DELETE /api/agents/{name}`. `PUT` and `DELETE` need an admin.
+  - The list has the registered agents and the agents that the events name. Each agent has its last time and the step count, failure count and worst class of the last 24 hours.
+  - The registry is only descriptive. It does not change how the service handles an event (owner decision D2). `critical` events do not change.
+  - New table `agents` and new index `events_agent_idx`. See [the runbook](runbook.md#deploying) before you upgrade a large database.
+  - The Traces screen has a new `Agents` tab. Demo mode shows sample agents.
+  - New contract file [contract/34-agents.json](contract/34-agents.json), for Go only. The Java service does not change.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

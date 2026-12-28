@@ -396,6 +396,25 @@ func Migrate(ctx context.Context, db Execer) error {
 		`CREATE INDEX IF NOT EXISTS events_trace_steps_idx ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS events_held_idx ON events (tenant_id, created_at) WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical'`,
 		`CREATE INDEX IF NOT EXISTS events_source_idx ON events (tenant_id, source, created_at DESC)`,
+
+		// Registered agents per tenant (milestone 50b), owned by pkg/agents. The list is only
+		// descriptive: ingestion does not read it. The Java service does not name this table.
+		`CREATE TABLE IF NOT EXISTS agents (
+			tenant_id    TEXT NOT NULL DEFAULT 'default',
+			name         TEXT NOT NULL,
+			display_name TEXT NOT NULL DEFAULT '',
+			owner        TEXT NOT NULL DEFAULT '',
+			team         TEXT NOT NULL DEFAULT '',
+			description  TEXT NOT NULL DEFAULT '',
+			status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+			created_by   TEXT NOT NULL DEFAULT '',
+			created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (tenant_id, name)
+		)`,
+		// The activity of the discovered agents, read by pkg/event. It is built inside the
+		// migration transaction: writes wait while it builds.
+		`CREATE INDEX IF NOT EXISTS events_agent_idx ON events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

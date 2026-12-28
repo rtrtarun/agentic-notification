@@ -80,6 +80,7 @@ These rules apply to all code:
 | `auth` | Domain | Accounts, passwords, sessions, roles, lock-out, audit, OpenID Connect. |
 | `contacts`, `feed`, `tenant` | Domain | Tenant contacts, the in-app feed, and id validation. |
 | `agentevents`, `traces` | Domain | Agent steps and runs. |
+| `agents` | Domain | The agent registry. It only describes agents. |
 | `channels`, `integrations` | Domain | Channel status and tests, integration status. |
 | `delivery` | Infrastructure | Providers, the queue, the dispatcher, the outbox. |
 | `sms`, `mail`, `claude`, `ollama` | Infrastructure | Clients for outside systems. No vendor SDK. |

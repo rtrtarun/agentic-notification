@@ -300,6 +300,24 @@ To prevent the long wait, build the indexes before the upgrade.
 3. If a result is `f`, run `DROP INDEX CONCURRENTLY` for that index. Then do step 1 again.
 4. Upgrade the service.
 
+**Upgrade to milestone 50b.** The migration builds the index `events_agent_idx`. Writes wait while it builds. To prevent the long wait, build the index before the upgrade.
+
+1. Run this statement outside a transaction. Do not change the definition:
+
+   ```sql
+   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_agent_idx
+     ON events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL;
+   ```
+
+2. Make sure that the index is valid. The result must be `t`:
+
+   ```sql
+   SELECT indisvalid FROM pg_index WHERE indexrelid = 'events_agent_idx'::regclass;
+   ```
+
+3. If the result is `f`, run `DROP INDEX CONCURRENTLY events_agent_idx`. Then do step 1 again.
+4. Upgrade the service.
+
 ## Backup and recovery
 
 All durable state is in PostgreSQL: events, accounts, rules, queues, feedback and tenant data. Redis holds only the dedup window and the budget counters.

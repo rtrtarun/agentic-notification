@@ -703,6 +703,50 @@ paths:
         '200': {description: The run.}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/RateLimited'}
+  /api/agents:
+    get:
+      tags: [Agents]
+      summary: The registered and the discovered agents
+      description: Each agent has its last time and the step count, failure count and worst class of the last 24 hours. The registry is only descriptive. Go only.
+      responses:
+        '200': {description: 'The agents, in the order of their names.'}
+  /api/agents/{name}:
+    parameters: [{name: name, in: path, required: true, description: 'The exact agent name. Percent-encode it.', schema: {type: string}}]
+    get:
+      tags: [Agents]
+      summary: One agent, with its description
+      responses:
+        '200': {description: The agent.}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Agents]
+      summary: Register or change an agent (admin)
+      description: A field that is not in the body keeps its value. A registration does not change how the service handles events.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                displayName: {type: string, maxLength: 100}
+                owner: {type: string, maxLength: 100}
+                team: {type: string, maxLength: 100}
+                description: {type: string, maxLength: 500}
+                status: {type: string, enum: [active, retired]}
+      responses:
+        '200': {description: The registration changed.}
+        '201': {description: The agent is registered.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    delete:
+      tags: [Agents]
+      summary: Remove a registration (admin)
+      description: The events stay, so the agent stays in the list as a discovered agent.
+      responses:
+        '204': {description: The registration is removed.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/mcp:
     post:
       tags: [Agents]

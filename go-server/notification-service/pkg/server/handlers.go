@@ -53,6 +53,8 @@ func (s *Server) Handler() http.Handler {
 	traces := s.rateLimited(groupTraces, s.tracesHandler)
 	mux.Handle(tracesPrefix, protected(traces))
 	mux.Handle(tracesPrefix+"/", protected(traces))
+	mux.Handle(agentsPrefix, protected(s.agentsHandler))
+	mux.Handle(agentsPrefix+"/", protected(s.agentsHandler))
 	mux.Handle(learningPrefix, protected(s.learningHandler))
 	mux.Handle(learningPrefix+"/", protected(s.learningHandler))
 	mux.Handle(adjustmentsPrefix, protected(s.adjustmentsHandler))
