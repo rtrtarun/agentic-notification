@@ -1106,7 +1106,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | SSRF | https only, host allow-list, private/loopback/link-local blocked for the address that is dialled (Go: at dial time; Java: the checked address is pinned), redirects not followed |
 | Injection | Parameterised SQL only; mail headers flattened; recipients parsed |
 | Browser | CORS closed unless origins are listed |
-| Resource abuse | Body limit on every route, server and per-request timeouts, pool limits |
+| Resource abuse | Body limit on every route, server and per-request timeouts, pool limits. Go: a rate limit for each caller and route group (`pkg/ratelimit`, in process) after authentication and before the body is decoded |
 | Secrets | Environment or Kubernetes Secret; never logged; `secret.example.yaml` shows the keys |
 | Supply chain | `govulncheck` in CI; pinned toolchain; pinned linter |
 | Data | Retention deletes events after 90 days by default. Payloads can contain names and emails, so keep TLS on the database link |

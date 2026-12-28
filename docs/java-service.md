@@ -55,6 +55,7 @@ Analytics and activity, the interactive API reference (`/docs`, `/openapi.json`)
 
 ## Open items
 
+- **No inbound rate limit (milestone 45e).** The Go service answers `429` over `RATE_LIMIT_PER_MINUTE`. The Java service does not read this setting. Contract file 33 is Go only until then.
 - **A Redis that hangs delays `critical` events (found 2026-12-27).** Java runs the dedup check before the inline send (`Pipeline.java`). The Redis timeout is 2 seconds (`JedisKeyStore.java`). Thus a Redis that does not answer can delay a `critical` event by 2 seconds or more. Go has a limit of 250 ms. The Java fix needs its own change.
 
 ## Architecture

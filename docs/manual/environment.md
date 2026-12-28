@@ -35,6 +35,7 @@ All other variables have a safe default.
 | `NOTIFY_ALLOWED_WEBHOOK_HOSTS` | Slack and Teams hosts | The hosts that a caller can name in `/notify`. `*.example.com` is permitted. | Change it only to add a trusted host. | An empty value refuses all caller webhooks. A wide value can send data to the wrong host. |
 | `NOTIFY_ALLOWED_EMAIL_DOMAINS` | empty (all) | The domains that `/notify` can send email to. | Set it to stop email to outside domains. | |
 | `MAX_BODY_BYTES` | `1048576` | The maximum request body on each route. | Increase it only for large agent payloads. | A large value uses more memory for each request. |
+| `RATE_LIMIT_PER_MINUTE` | `600` | Go only. The maximum requests in one minute for one caller and one route group. Over the limit, the answer is `429` with `Retry-After`. `0` turns the limit off. | Increase it for a busy sender. | With several replicas, each replica has its own count. |
 | `REQUEST_TIMEOUT` | `25s` | The deadline of each request, with queries and `/notify` sends. | Decrease it if callers have a short timeout. | It does not stop a critical send. That send has its own 60-second deadline. |
 | `OVERRIDES_ADMIN_ONLY` | `false` | Only admins can make "always" and "never" overrides. | In a team, to stop a person muting events for all. | |
 | `API_DOCS_ENABLED` | `false` | Serves the interactive API reference at `/docs` and the description at `/openapi.json`, with no key. | In development and test environments. | The reference shows all routes. It shows no data. |

@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45d: inbound rate limits, finding F1 (`feature/m45d-rate-limits`; record: [milestones/milestone-45.md](milestones/milestone-45.md)). Go only. Java is milestone 45e.
+  - **The limit is on by default.** New setting `RATE_LIMIT_PER_MINUTE` (default `600`, `0` turns it off), for each caller and route group.
+  - Route groups: `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `POST /v1/notify`, and the other `/v1/` writes.
+  - Over the limit, the answer is `429` with `Retry-After` and `{"error":"rate limit exceeded"}`. The service does not read, store or send the refused request.
+  - The limit runs after authentication and before the body is decoded. `/health`, `/healthz`, `/metrics` and the sign-in routes are not limited.
+  - A critical event from a caller within its limit is sent inline, as before. A caller over its limit gets `429` for a critical event too.
+  - New metric `http_rate_limited_total{route}` and new package `pkg/ratelimit`. New contract file 33 (Go only).
+  - New tests prove the inline send of a critical event when the limiter fails, and when the event uses the last token.
+  - No database change.
 - Milestone 43a: event retention in Java (`feature/m43a-java-retention`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43a-what-was-built)).
   - The Java service now deletes events older than `EVENT_RETENTION` (default 90 days). It does this at the start, then each hour. `0` turns it off.
   - **Upgrade note.** The Java service starts to delete data. On a shared database, set the same `EVENT_RETENTION` on Go and Java first.
