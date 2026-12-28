@@ -7,7 +7,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -164,8 +163,7 @@ final class TuningApi {
 
     private void audit(HttpExchange x, ApiSupport.Principal who, String action, String target, String detail) {
         if (accounts != null) {
-            InetSocketAddress a = x.getRemoteAddress();
-            String ip = a == null || a.getAddress() == null ? "unknown" : a.getAddress().getHostAddress();
+            String ip = api.clientAddress(x);
             accounts.auditEvent(who.actor(), action, target, ip, detail);
         }
     }

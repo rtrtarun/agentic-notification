@@ -115,6 +115,38 @@ class AuthApiTest {
         assertEquals(201, call("POST", "/api/users", "{\"email\":\"" + email + "\",\"role\":\"member\",\"password\":\"" + PASSWORD + "\"}", KEY).statusCode());
     }
 
+    private int signInFrom(String client, String email, String password) throws Exception {
+        return call("POST", "/api/auth/login", "{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}",
+                Map.of("X-Forwarded-For", client)).statusCode();
+    }
+
+    /** Fills the limit for one address. It uses a different account for each attempt. */
+    private void failSignIns(java.util.function.IntFunction<String> client) throws Exception {
+        for (int i = 0; i < 25; i++) {
+            assertEquals(401, signInFrom(client.apply(i), "nobody" + i + "@corp.com", "wrong password"), "attempt " + i);
+        }
+    }
+
+    @Test
+    void aSpoofedHeaderDoesNotChangeTheSignInLockKey() throws Exception {
+        for (String trusted : List.of("", "10.0.0.0/8")) {
+            start(false, Map.of("TRUSTED_PROXY", trusted));
+            failSignIns(i -> "203.0.113." + (i % 2 + 1));
+            assertEquals(429, signInFrom("203.0.113.99", "admin@corp.com", PASSWORD), "trusted=" + trusted);
+            stop();
+        }
+    }
+
+    @Test
+    void clientsBehindATrustedProxyLockIndependently() throws Exception {
+        // The test client connects from a loopback address. It is IPv4 or IPv6.
+        start(false, Map.of("TRUSTED_PROXY", "127.0.0.0/8,::1"));
+        failSignIns(i -> "203.0.113.1");
+        assertEquals(429, signInFrom("203.0.113.1", "admin@corp.com", PASSWORD));
+        assertEquals(200, signInFrom("203.0.113.2", "admin@corp.com", PASSWORD));
+        assertTrue(accounts.audit(100).stream().anyMatch(a -> a.ip().equals("203.0.113.2")));
+    }
+
     @Test
     void statusIsPublicAndSaysWhetherSignUpIsOn() throws Exception {
         start(false, Map.of());

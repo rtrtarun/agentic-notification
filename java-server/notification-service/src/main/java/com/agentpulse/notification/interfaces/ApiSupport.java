@@ -12,6 +12,7 @@ import com.sun.net.httpserver.HttpExchange;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -70,6 +71,38 @@ final class ApiSupport {
             case "false" -> false;
             default -> "https".equalsIgnoreCase(x.getRequestHeaders().getFirst("X-Forwarded-Proto"));
         };
+    }
+
+    /**
+     * Gives the address of the person or program that sent the request. Usually, this is the address of the
+     * connection. If that address is in TRUSTED_PROXY, X-Forwarded-For can name a different address. Without a
+     * trusted proxy, all people behind a proxy have the address of the proxy.
+     */
+    String clientAddress(HttpExchange x) {
+        InetSocketAddress a = x.getRemoteAddress();
+        if (a == null || a.getAddress() == null) {
+            return "unknown";
+        }
+        return resolve(x, a.getAddress().getHostAddress()).address();
+    }
+
+    /**
+     * Gives the address for a log line. This is the address of the connection, or the client address from a trusted
+     * proxy.
+     */
+    String remoteForLog(HttpExchange x) {
+        InetSocketAddress a = x.getRemoteAddress();
+        if (a != null && a.getAddress() != null) {
+            ClientAddress.Resolved client = resolve(x, a.getAddress().getHostAddress());
+            if (client.forwarded()) {
+                return client.address();
+            }
+        }
+        return String.valueOf(a);
+    }
+
+    private ClientAddress.Resolved resolve(HttpExchange x, String peer) {
+        return ClientAddress.resolve(peer, x.getRequestHeaders().get("X-Forwarded-For"), config.trustedProxies());
     }
 
     /** The session cookie's value, or empty. */

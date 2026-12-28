@@ -175,7 +175,7 @@ func appAuditActor(r *http.Request) string { return appAuditPrefix + actorOf(r) 
 
 func (s *Server) auditAs(r *http.Request, actor, action, target, detail string) {
 	if s.auth != nil {
-		s.auth.AuditEvent(r.Context(), actor, action, target, clientIP(r), detail)
+		s.auth.AuditEvent(r.Context(), actor, action, target, s.clientAddress(r), detail)
 	}
 }
 

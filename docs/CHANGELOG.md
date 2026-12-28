@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45c: trusted proxy, finding F11, Go and Java (`feature/m45c-trusted-proxy`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
+  - New setting `TRUSTED_PROXY`: IP addresses or CIDR ranges of your proxy. The default is empty. A bad entry stops the start and names its position.
+  - Behind a trusted proxy, the sign-in limit, the sign-up limit, the audit trail and the log line for a rejected webhook use the client address from `X-Forwarded-For`. The service ignores the header from all other addresses.
+  - With `TRUSTED_PROXY` unset, the behaviour does not change.
+  - The rate limits count callers, not addresses. Thus they do not change. `X-Forwarded-Proto` does not change.
+  - New shared fixture `docs/contract/fixtures/client-address.json`. No contract file changed.
 - Writing rule (`chore/ste100-everywhere`): the ASD-STE100 rule now applies to all text, not only to the documentation.
   - The rule covers agent responses, plans, reports, commit messages, PR descriptions, review comments and code comments.
   - `agents.md` section 8, the writing rules in `docs/manual/README.md`, every subagent in `.claude/agents/` and the `milestone` skill state the rule.

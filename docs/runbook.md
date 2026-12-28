@@ -55,7 +55,7 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
   - The fix is one site: for example `console.<domain>` and `api.<domain>`, with `AUTH_COOKIE_SAMESITE=lax`. Follow [Console and API on one site](deployment.md#console-and-api-on-one-site).
   - As a temporary step, set `AUTH_COOKIE_SAMESITE=none` (it forces `Secure`). Some browsers still block the cookie.
   - On one site, make sure that `CORS_ALLOWED_ORIGINS` is the exact console origin, for example `https://console.<domain>`.
-- **Sign-up answers 404:** `AUTH_SIGNUP` is unset (off). Set `AUTH_SIGNUP=approval`. **429:** too many sign-up requests from one address in an hour; behind a proxy everyone shares one address (finding F11).
+- **Sign-up answers 404:** `AUTH_SIGNUP` is unset (off). Set `AUTH_SIGNUP=approval`. **429:** too many sign-up requests from one address in an hour. Behind a proxy, set `TRUSTED_PROXY`, or all people share one address ([trusted proxy](deployment.md#trusted-proxy)).
 - **Locked out of every admin:** the bootstrap admin is only created when there are no accounts. Use the API key to `PATCH /api/users/{id}` (a new password, or re-enable the account).
 
 ### No spans reach the collector
