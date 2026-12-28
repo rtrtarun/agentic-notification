@@ -353,19 +353,10 @@ export const en = {
   'trail.unarchive': 'You moved it back to the inbox',
   'trail.delete': 'You deleted it',
   'trail.priority': 'You changed the priority',
-  // Dashboard layout
-  'hero.subtitle': 'Stay informed about important events, alerts and updates.',
-  'hero.upToDate': 'You’re up to date!',
-  'hero.upToDateBody': 'No new notifications at the moment.',
-  'hero.unread': '{n} unread',
-  'hero.critical': 'including {n} critical',
-  'stat.filter': 'Filter the list by {level}',
-  'quick.title': 'Quick stats',
-  'quick.total': 'Total {n} notifications',
-  'quick.totalLabel': 'Total',
-  'recent.title': 'Recent activity',
-  'recent.viewAll': 'View all',
-  'recent.empty': 'Nothing has happened yet.',
+  // Inbox header
+  'inboxHead.upToDate': 'You’re up to date',
+  'inboxHead.unread': '{n} unread',
+  'inboxHead.critical': 'including {n} critical',
   'theme.toLight': 'Switch to the light theme',
   'theme.toDark': 'Switch to the dark theme',
   // All Notifications (milestone 16)

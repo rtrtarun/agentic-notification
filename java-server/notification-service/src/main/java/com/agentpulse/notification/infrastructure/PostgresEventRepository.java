@@ -1,5 +1,6 @@
 package com.agentpulse.notification.infrastructure;
 
+import com.agentpulse.notification.application.Ports.EventPurger;
 import com.agentpulse.notification.application.Ports.EventRepository;
 import com.agentpulse.notification.application.Ports.PortException;
 import com.agentpulse.notification.application.Ports.ReservationState;
@@ -16,15 +17,17 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 /** Stores events in the {@code events} table the Go service migrates. All SQL for events lives here. */
-public final class PostgresEventRepository implements EventRepository {
+public final class PostgresEventRepository implements EventRepository, EventPurger {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {};
 
@@ -61,6 +64,8 @@ public final class PostgresEventRepository implements EventRepository {
     private static final int RESERVE_TIMEOUT_SECONDS = 5;
     /** Bounds the writes that finish a reservation; the same limit as Go. */
     private static final int FINISH_TIMEOUT_SECONDS = 2;
+    /** Bounds a hung purge. It is the purge interval, far more than a healthy purge needs. */
+    private static final int PURGE_TIMEOUT_SECONDS = 3600;
 
     private final DataSource dataSource;
 
@@ -208,6 +213,20 @@ public final class PostgresEventRepository implements EventRepository {
             }
         } catch (SQLException e) {
             throw new PortException("check event exists", e);
+        }
+    }
+
+    @Override
+    public long deleteOlderThan(Instant cutoff) {
+        // No tenant filter, deliberately (agents.md section 4). This is the Go service's statement; the database
+        // cascades to notification_state and event_trail.
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("DELETE FROM events WHERE created_at < ?")) {
+            ps.setQueryTimeout(PURGE_TIMEOUT_SECONDS);
+            ps.setTimestamp(1, Timestamp.from(cutoff));
+            return ps.executeLargeUpdate();
+        } catch (SQLException e) {
+            throw new PortException("purge expired events", e);
         }
     }
 

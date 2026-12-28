@@ -79,6 +79,17 @@ public final class Ports {
         List<Event> listRecent(int limit);
     }
 
+    /**
+     * Deletes old events for the retention policy. Only the PostgreSQL store has it, as in Go.
+     */
+    public interface EventPurger {
+        /**
+         * Deletes the events created before {@code cutoff} and returns how many. It covers every tenant,
+         * deliberately: retention applies to the whole deployment.
+         */
+        long deleteOlderThan(Instant cutoff);
+    }
+
     /** What a provider is asked to deliver, and to whom. */
     public record Notification(String title, String message, String agentName, String agentOwner, String agentGroup,
                                Targets targets) {}

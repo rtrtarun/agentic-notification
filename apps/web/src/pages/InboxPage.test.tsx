@@ -24,3 +24,16 @@ describe('demo banner', () => {
     expect(screen.queryByText(BANNER)).toBeNull()
   })
 })
+
+describe('inbox layout', () => {
+  it('opens on the list, with no hero, metric cards, donut or side rail repeating its counts', async () => {
+    const { container } = renderWithProviders(<InboxPage />)
+
+    screen.getByRole('heading', { level: 1, name: 'Notifications' })
+    await screen.findByRole('list', { name: /^Notifications, page 1/ })
+    expect(container.querySelector('.hero, .stat-cards, .donut, .inbox-rail')).toBeNull()
+    expect(screen.queryByRole('heading', { name: /Quick stats|Recent activity/ })).toBeNull()
+    // The priority tabs carry the per-level counts and filters the metric cards used to repeat.
+    screen.getByRole('group', { name: /./ })
+  })
+})

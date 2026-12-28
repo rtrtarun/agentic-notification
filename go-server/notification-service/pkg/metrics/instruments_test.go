@@ -187,7 +187,10 @@ func documented(t *testing.T) map[string]string {
 
 func TestEveryRenderedMetricIsDocumented(t *testing.T) {
 	rendered := map[string]string{}
-	for _, m := range regexp.MustCompile(`(?m)^# TYPE (\S+) (\S+)$`).FindAllStringSubmatch(render(fixedRegistry()), -1) {
+	// The rate-limit counter is Go only until milestone 45e, so it is not in the shared fixture.
+	r := fixedRegistry()
+	r.RateLimited("/notify")
+	for _, m := range regexp.MustCompile(`(?m)^# TYPE (\S+) (\S+)$`).FindAllStringSubmatch(render(r), -1) {
 		rendered[m[1]] = m[2]
 	}
 	doc := documented(t)
@@ -257,4 +260,22 @@ func TestDashboardQueriesUseOnlyDocumentedMetrics(t *testing.T) {
 	if queries == 0 {
 		t.Fatal("the dashboard has no queries")
 	}
+}
+
+func TestRateLimitedCountsByRouteAndShowsNothingBeforeTheFirst(t *testing.T) {
+	r := NewRegistry()
+	if strings.Contains(render(r), "http_rate_limited_total") {
+		t.Fatal("no series before the first refusal")
+	}
+	r.RateLimited("/notify")
+	r.RateLimited("/api/events")
+	r.RateLimited("/notify")
+	want := "# TYPE http_rate_limited_total counter\n" +
+		`http_rate_limited_total{route="/api/events"} 1` + "\n" +
+		`http_rate_limited_total{route="/notify"} 2` + "\n"
+	if out := render(r); !strings.Contains(out, want) {
+		t.Fatalf("missing %q in\n%s", want, out)
+	}
+	var none *Registry
+	none.RateLimited("/notify")
 }

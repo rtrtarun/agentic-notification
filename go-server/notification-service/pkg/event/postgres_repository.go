@@ -5,10 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
-	"github.com/agentpulse/notification-service/pkg/pagination"
 	"github.com/lib/pq"
 )
 
@@ -155,7 +153,7 @@ func (r *PostgresRepository) List(ctx context.Context) ([]Event, error) {
 
 // Get implements Repository.
 func (r *PostgresRepository) Get(ctx context.Context, id string) (Event, error) {
-	if !storable(id) {
+	if !Storable(id) {
 		return Event{}, ErrNotFound
 	}
 	rows, err := r.queryer.QueryContext(ctx, `SELECT `+eventColumns+` FROM events WHERE tenant_id = 'default' AND id = $1`, id)
@@ -197,7 +195,7 @@ func (r *PostgresRepository) GetMany(ctx context.Context, ids []string) ([]Event
 // events_tenant_created_id_idx; ids compare byte-wise, whatever the database's collation.
 func (r *PostgresRepository) Page(ctx context.Context, q PageQuery) ([]Event, bool, error) {
 	limit := pageLimit(q.Limit)
-	if limit == 0 || !storable(q.TraceID) {
+	if limit == 0 || !Storable(q.TraceID) {
 		return nil, false, nil
 	}
 	query, args := pageStatement(q, limit)
@@ -225,29 +223,13 @@ func pageStatement(q PageQuery, limit int) (string, []any) {
 		query += fmt.Sprintf(` AND trace_id = $%d`, len(args))
 	}
 	if q.Before != nil {
-		at, id, op := keyset(*q.Before)
+		at, id, op := q.Before.Bound()
 		args = append(args, at, id)
 		query += fmt.Sprintf(` AND (created_at, id COLLATE "C") %s ($%d::timestamptz, $%d::text)`, op, len(args)-1, len(args))
 	}
 	args = append(args, int64(limit)+1)
 	query += fmt.Sprintf(` ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT $%d`, len(args))
 	return query, args
-}
-
-// keyset turns a cursor into the bound of the page query, selecting the same rows as
-// pagination.Cursor.Before does on stored events. A cursor this service made is used as it is.
-// A hand-made one can carry what PostgreSQL would round (a fraction of a microsecond) or refuse
-// (U+0000), so both are rewritten into an equal bound.
-func keyset(c pagination.Cursor) (at time.Time, id, op string) {
-	if whole := c.At.Truncate(time.Microsecond); !whole.Equal(c.At) {
-		// Every event stored at whole is older than the cursor, and no id is below "".
-		return whole.Add(time.Microsecond), "", "<"
-	}
-	if prefix, _, cut := strings.Cut(c.ID, "\x00"); cut {
-		// No stored id has U+0000, so those below the cursor id are those up to its prefix.
-		return c.At, prefix, "<="
-	}
-	return c.At, c.ID, "<"
 }
 
 // scanEvents reads every row and closes them.

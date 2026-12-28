@@ -18,3 +18,6 @@ data:
   # "0s" means off. The Java service needs a unit: a bare "0" stops it at start-up.
   ATTENTION_DIGEST_EVERY: "0s"
   LEARNING_TRAIN_EVERY: "0s"
+  # The Java service deletes old events too (milestone 43a). Use the same value as the Go service.
+  # The shorter value of the two services wins on a shared database.
+  EVENT_RETENTION: "2160h"

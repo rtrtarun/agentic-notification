@@ -2,7 +2,7 @@
 
 > **Status after milestone 40a-4a** (merged to `master` 2026-12-06; released as `0.40.0`; whether the live service has picked them up is in "Where we have deployed" and the log below).
 >
-> Two services exist: the Go service (the one the console talks to) and the Java service (milestones 34 to 39b; see "The Java service" at the end). Both have accounts and sign-up with admin approval, the delivery retry queue, feedback, heuristic Attention Intelligence, learning, agent traces and an MCP server; only the Go service has single sign-on, SMS, Novu, optional Ollama or Claude, analytics, the inbox and retention. The environment variables for all of it are in "Production reference" at the end of this document, and each milestone document lists its own settings.
+> Two services exist: the Go service (the one the console talks to) and the Java service (milestones 34 to 39b; see "The Java service" at the end). Both have accounts and sign-up with admin approval, the delivery retry queue, feedback, heuristic Attention Intelligence, learning, agent traces and an MCP server; only the Go service has single sign-on, SMS, Novu, optional Ollama or Claude, analytics and the inbox. The environment variables for all of it are in "Production reference" at the end of this document, and each milestone document lists its own settings.
 
 The platform has two deployable parts. They are hosted differently.
 
@@ -246,6 +246,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `GITHUB_WEBHOOK_SECRET` | Random secret, identical to the one in the GitHub webhook |
 | | `CORS_ALLOWED_ORIGINS` | `https://rtrtarun.github.io` (origin only, no path, no trailing slash) |
 | | `ALLOW_UNAUTHENTICATED_API`, `ALLOW_UNSIGNED_WEBHOOKS` | Leave unset |
+| | `RATE_LIMIT_PER_MINUTE` | Go only. Keep the default `600`. After an upgrade, the limit is on. A sender that needs more gets `429` |
 | Data | `DATABASE_URL` | `postgres://user:pass@host:5432/db?sslmode=require` |
 | | `REDIS_URL` | `rediss://default:pass@host:6379`; shared deduplication across replicas |
 | | `EVENT_RETENTION` | For example `2160h` (90 days) |
@@ -386,16 +387,17 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 
 **Neon note (found deploying 2026-11-07).** With a `-pooler` host the service logged `bind message has 15 result formats but query has 18 columns` (the delivery dispatcher) and `bind message supplies 1 parameters, but prepared statement "" requires 3` (the retention purge) every few seconds. Neon's pooler is PgBouncer in transaction mode: the Go driver's two-step queries from two background workers (the dispatcher's 15-column job query and the attention worker's 18-column event query) landed on one backend connection and clashed. The fix that worked: the direct host and `binary_parameters=yes` on `DATABASE_URL`; after the redeploy the start-up log was clean. Not tested: the direct host alone, or `binary_parameters=yes` alone. The service also takes a lock while migrating, which a pooler can break.
 
-If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). The ingestion endpoints have no rate limiting yet (finding F1 in [implementation-sync.md](implementation-sync.md)), so keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
+If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). The Go service limits inbound requests with `RATE_LIMIT_PER_MINUTE` (default 600 for each caller and route group). The Java service has no limit yet (milestone 45e). Keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
 
 ## The Java service
 Image: `ghcr.io/rtrtarun/agentic-notification/notification-service-java` (published with every release, tagged like the Go image), or built from `java-server/notification-service/Dockerfile`; Compose service `java-notification-service` on port 8081.
 
 - **Run:** `docker compose up --build postgres redis go-notification-service java-notification-service`, then `curl localhost:8081/health`. The Go service must start first because it creates the schema (Java never migrates; it waits up to 60 seconds for the `events` table, since milestone 40a-3 for its `tenant_id` column, and since milestone 45b for its `reserved_until` column. So upgrade the Go service before the Java one). `go run ./cmd/migrate` in the Go module can create the schema on its own.
 - **Settings:** the Go service's names: `PORT`, `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `REDIS_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `SMTP_*`, `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID`, `SMS_*` (41a), `AWS_*` (41c), `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `NOTIFY_*`, `EVENT_RETENTION`, `LOG_LEVEL`. **Email (41b):** with `NOVU_API_KEY` set, Java sends email through Novu, and SMTP (when configured) is the fallback. Exactly one provider sends each email; with neither set, email is off. With `REDIS_URL` set it refuses to start if Redis is unreachable.
+- **Retention (milestone 43a):** the Java service deletes events older than `EVENT_RETENTION`, as the Go service does. On a shared database, set the same value on both services. If the values differ, the shorter period wins.
 - **Rules:** it refuses rules that use `payloadMatch` or per-rule `channels` (Go only). Do not share a `rules.yaml` that uses them.
 - **Do not run both services against one database with different delivery settings.** Both run a dispatcher on `delivery_jobs`; a queued job goes to whichever claims it first and can be dead-lettered by a service that lacks the channel. Run one implementation per database, or configure both alike.
 - **Critical events on one database (milestones 45a and 45b).** Both services store a critical event as `sending` before they send it. Each service obeys the reservation of the other one. Do not run a Java release from before milestone 45b with the Go service on one database. That release treats a `sending` event as a duplicate. So it can lose an alert.
 - **Accounts (milestone 36):** the same sign-in, sign-up with admin approval and sessions as Go, shared database tables, settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`. No CORS and no single sign-on, so the console uses the Go service.
-- **Not in Java:** single sign-on, a language model for Attention Intelligence, analytics, retention (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
+- **Not in Java:** single sign-on, a language model for Attention Intelligence, analytics (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
 - **Smoke checks:** same as the Go service for `/health`, `/events`, `/webhooks/github` and `/notify`; the shared contract in [contract/](contract/README.md) is the reference for behaviour.

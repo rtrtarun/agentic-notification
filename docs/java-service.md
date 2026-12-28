@@ -45,13 +45,23 @@ Each item works as in Go; the milestone and contract file that prove it are in b
   - A queue that cannot be read in 2 seconds leaves out only the gauge.
   - `Authorization: Bearer <key>` works on each protected route, as in Go. `X-API-Key` wins when a request has both.
   - The counters only observe. They do not change a decision.
+- **Event retention** (43a):
+  - The service deletes events older than `EVENT_RETENTION` (default 90 days). It does this at the start, then each hour.
+  - `0` turns retention off. Without `DATABASE_URL` the service deletes nothing, as in Go.
+  - The statement is the Go statement. It covers all tenants, and it includes `critical` events.
+  - The database also deletes the `notification_state` and `event_trail` rows of each deleted event.
+  - Feedback, digests and delivery jobs stay.
+  - The purge has its own thread. It does not run on a request, so it does not delay a `critical` event.
+  - If a redelivery arrives after the purge, the service processes it as a new event, as in Go.
+  - Difference from Go: the statement stops after one hour. The Go service sets no time limit.
 - **Other API:** `GET /health` and `GET /healthz` (open; returns `version`), `GET /events` (cursor-compatible with Go), the rules API (`/api/rules`, `/reorder`, `/test`), `GET /api/policies`, `GET /api/deliveries`, `POST /api/deliveries/{id}/retry`.
 
 ## What it does not do yet (Go only)
-Analytics and activity, the interactive API reference (`/docs`, `/openapi.json`), the inbox, event retention (shown by `/api/policies`, not enforced), single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
+Analytics and activity, the interactive API reference (`/docs`, `/openapi.json`), the inbox, single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
 ## Open items
 
+- **No inbound rate limit (milestone 45e).** The Go service answers `429` over `RATE_LIMIT_PER_MINUTE`. The Java service does not read this setting. Contract file 33 is Go only until then.
 - **A Redis that hangs delays `critical` events (found 2026-12-27).** Java runs the dedup check before the inline send (`Pipeline.java`). The Redis timeout is 2 seconds (`JedisKeyStore.java`). Thus a Redis that does not answer can delay a `critical` event by 2 seconds or more. Go has a limit of 250 ms. The Java fix needs its own change.
 
 ## Architecture
@@ -61,7 +71,7 @@ com.agentpulse.notification
   application/      Pipeline, PolicyEngine, Predicates, RulesLoader, RulesService, GitHubNormalizer, Dedup,
                     Notify, Delivery, QueueOutbox, Dispatcher, Targets, Accounts, Overrides, Feedback,
                     Heuristic, GuardedClassifier, Digests, Budgets, Learning, Tuning, AgentEvents, Traces,
-                    Mcp, RawJson, Telemetry, Channels, and the Ports (interfaces)
+                    Mcp, RawJson, Telemetry, Channels, Retention, and the Ports (interfaces)
   infrastructure/   Config, Database, the PostgreSQL stores (events, rules, deliveries, accounts, feedback,
                     digests, learning, tuning), RedisDeduper, JedisKeyStore, the memory stores, Providers
                     (SMTP, Novu, Slack, Teams), SmsGateways (mock, HTTP, SNS), OtlpExporter, Metrics
@@ -84,7 +94,9 @@ Same names as Go: `PORT`, `API_KEY`, `ALLOW_UNAUTHENTICATED_API`, `GITHUB_WEBHOO
 
 No `API_KEY` means the API refuses requests. No `GITHUB_WEBHOOK_SECRET` means the webhook refuses, unless the matching `ALLOW_*` flag is set. No `DATABASE_URL` keeps everything in memory.
 
-**Two services on one database:** run one queue dispatcher, one digest schedule and one learning schedule. On the other service, set `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. The Java service refuses a bare `0` for a duration. Write `0s` instead. Go accepts both forms. The optional Kubernetes manifests in [`k8s/java/`](../k8s/README.md) use these settings.
+**Two services on one database:** set the same `EVENT_RETENTION` on both. Each service deletes events, so the shorter period wins. If one service has `0` and the other does not, the other one deletes. Two purges at the same time are safe.
+
+Also run one queue dispatcher, one digest schedule and one learning schedule. On the other service, set `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. The Java service refuses a bare `0` for a duration. Write `0s` instead. Go accepts both forms. The optional Kubernetes manifests in [`k8s/java/`](../k8s/README.md) use these settings.
 
 ## Run and test
 ```bash
@@ -98,12 +110,14 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 `mvn verify` passes with no database: the PostgreSQL classes and the Redis adapter are outside the 80 percent gate and their tests skip. Set `TEST_DATABASE_URL` (a database migrated by the Go `cmd/migrate`) and `TEST_REDIS_URL` to run them; CI always does.
 
 ## Tests
-- Milestone 45b, offline: **559 tests, 15 skipped** (the PostgreSQL and Redis ones), 91.9 percent of lines.
-- Milestone 45b, with PostgreSQL 16 and Redis 7: **596 tests, none skipped**.
+- Milestone 45b, offline: **556 tests, 5 skipped** (the PostgreSQL and Redis ones), 92.0 percent of lines.
+- Milestone 45b, with PostgreSQL 16 and Redis 7: **604 tests, none skipped**.
+- Offline (milestone 43a): **538 tests, 5 skipped, 91.8 percent of lines**.
+- With PostgreSQL 16 and Redis 7 (milestone 43a): **578 tests, none skipped, 95.4 percent of lines**.
 - Offline (milestone 45f): **508 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.5 percent of lines.
 - Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
-- `SacredInvariantTest` (17 cases): a collector that never answers does not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
+- `SacredInvariantTest` (31 cases): a purge that never ends and a collector that never answers do not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
 - `ContractTest` replays the shared contract files, as `TestContract` does in Go: 20 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog). A step with `"goOnly": true` is also reported as skipped. One step has it: the console preferences step in file 13.
 - CI: the `java-service` job is green on PR #20 (39a) and PR #21 (39b).
 

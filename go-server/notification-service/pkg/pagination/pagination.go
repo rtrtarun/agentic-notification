@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -57,6 +58,23 @@ func (c Cursor) Before(at time.Time, id string) bool {
 		return at.Before(c.At)
 	}
 	return id < c.ID
+}
+
+// Bound turns a cursor into the bound of a PostgreSQL keyset query over
+// (created_at, id COLLATE "C"): the rows wanted are those that compare op (at, id). It selects
+// the same rows as Before does on stored items. A cursor this service made is used as it is.
+// A hand-made one can carry what PostgreSQL would round (a fraction of a microsecond) or refuse
+// (U+0000), so both are rewritten into an equal bound.
+func (c Cursor) Bound() (at time.Time, id, op string) {
+	if whole := c.At.Truncate(time.Microsecond); !whole.Equal(c.At) {
+		// Every item stored at whole is older than the cursor, and no id is below "".
+		return whole.Add(time.Microsecond), "", "<"
+	}
+	if prefix, _, cut := strings.Cut(c.ID, "\x00"); cut {
+		// No stored id has U+0000, so those below the cursor id are those up to its prefix.
+		return c.At, prefix, "<="
+	}
+	return c.At, c.ID, "<"
 }
 
 // Newer reports whether a is listed before b in newest-first order.

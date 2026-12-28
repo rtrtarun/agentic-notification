@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -61,6 +62,33 @@ class SacredInvariantTest {
                 .withPreferences(preferences)
                 .withBudget(budget)
                 .withOutbox(outbox);
+    }
+
+    /** Milestone 43a: retention has its own thread; a purge that never ends delays no critical event. */
+    @Test
+    void aPurgeThatBlocksDoesNotDelayACriticalEvent() throws InterruptedException {
+        CountDownLatch purging = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Retention retention = new Retention(cutoff -> {
+            purging.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return 0;
+        }, Duration.ofDays(90), Clock.systemUTC());
+        retention.start();
+        try {
+            assertTrue(purging.await(5, TimeUnit.SECONDS), "the purge is running");
+            Event event = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                    () -> armed().handle(Fakes.event("p1", "security_advisory")));
+            assertEquals(Status.SENT, event.getDecisionState().getStatus());
+            assertEquals(1, provider.sent.size(), "delivered inline while the purge still runs");
+        } finally {
+            release.countDown();
+            retention.stop();
+        }
     }
 
     /** Milestone 42b: counters count, they never decide. */
