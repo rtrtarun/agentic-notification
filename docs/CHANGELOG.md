@@ -9,6 +9,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - A failed send releases the reservation. A repeat after the lease takes over a stale reservation. If the database refuses the reservation, the service sends the alert anyway.
   - The Java service now needs the column `events.reserved_until`. Upgrade the Go service first. The Java service has no schema change of its own.
   - No contract file changed: one file cannot send two requests at the same time. Java tests give the proof, also against rows that are written as Go writes them.
+  - The reservation has a limit of 5 seconds in Java. A write that hangs does not hold back the alert.
 - Milestone 43d: the Go inbox runs in SQL (`feature/m43d-inbox-sql`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43d-what-was-built)).
   - The inbox list, tab counts, one notification, mark-all-read and bulk actions reach all retained events, not only the newest 1,000.
   - Response shapes and status codes do not change. `total` and `counts` now include all retained events.

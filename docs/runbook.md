@@ -130,10 +130,12 @@ The request names a host or domain outside `NOTIFY_ALLOWED_WEBHOOK_HOSTS` / `NOT
 - Meaning: another request is sending the same critical event right now. The event has the same webhook delivery id, agent event id or `/v1/notify` key. The answer has `Retry-After: 5`. This request did not send or store anything.
 - Expected: a sender that retries gets `200 duplicate` after the first send finishes. If the first send failed, the retry sends the event. A short run of these answers is normal when a channel is slow.
 - Stuck: an event shows `Sending now` in the console and does not change. A crashed send keeps its reservation for 2 minutes after the reservation was made (`events.reserved_until`). The first retry after that takes over the reservation and sends the alert. The service writes a warn log `took over a reservation whose send never finished`. If no retry arrives, nothing sends the alert. Resend the event from its source. For example, redeliver the GitHub webhook.
+- A crash during a send delays the alert by up to 2 minutes. The alert then needs a retry from the sender. GitHub does not send a failed webhook again automatically. The Python SDK never retries. After a crash, look for `Sending now` events and resend them.
 - Do not delete a `sending` row by hand while its send can still run. Deleting it allows a second send.
 
 ### Warn log `critical reservation failed; sending without the duplicate guard` (milestones 45a and 45b)
 - Meaning: the database refused the write that reserves a critical event. Causes: read-only after a failover, disk full, statement timeout, or a payload that PostgreSQL rejects. The service still sends the alert. The log line carries only `event_id`.
+- Java stops waiting for the reservation after 5 seconds. Thus a write that hangs also gives this log.
 - Effect: the service then tries to store the outcome. If that fails too, the request answers `500`. On `/v1/notify` it answers `503`. On MCP it returns a tool error. Every retry of the sender sends the alert again, until a write succeeds.
   - One exception exists. The reservation may have been written, although it returned an error. If storing the outcome then fails, the `sending` row stays. Retries get `503` for 2 minutes. After that, one retry sends again. The alert is not lost. If no retry comes, the event keeps the status "Sending now".
 - Action: check that the database accepts writes. If one event repeats while other events are stored, check its payload. For example, PostgreSQL refuses a NUL character (`\u0000`) in a payload.

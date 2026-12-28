@@ -20,11 +20,15 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZoneId;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -69,12 +73,21 @@ class CriticalReservationTest {
 
     /** The memory repository with the failures and the race a test asks for. */
     private static final class Faulty implements EventRepository {
-        final InMemoryEventRepository inner = new InMemoryEventRepository(Clock.systemUTC());
+        final InMemoryEventRepository inner;
         CyclicBarrier afterLookup;
         boolean staleLookup;
         boolean failReserve;
         boolean failComplete;
         boolean failRelease;
+        boolean failLookupOnce;
+
+        Faulty() {
+            this(Clock.systemUTC());
+        }
+
+        Faulty(Clock clock) {
+            inner = new InMemoryEventRepository(clock);
+        }
 
         @Override public void save(Event event) { inner.save(event); }
         @Override public boolean exists(String id) { return inner.exists(id); }
@@ -82,6 +95,10 @@ class CriticalReservationTest {
 
         @Override
         public ReservationState lookup(String id) {
+            if (failLookupOnce) {
+                failLookupOnce = false;
+                throw new PortException("database down", null);
+            }
             ReservationState state = staleLookup ? ReservationState.ABSENT : inner.lookup(id);
             if (afterLookup != null) {
                 try {
@@ -367,5 +384,80 @@ class CriticalReservationTest {
         assertEquals(1, jobs.list(100).size());
         assertEquals(0, provider.sends.get(), "nothing standard is sent inline");
         onlyStored();
+    }
+
+    /**
+     * The one case where two sends run at once: the first outlives its lease. Its failure releases the row the second
+     * send holds, so the second stores nothing. The alert still went out, and a retry sends it again.
+     */
+    @Test
+    void aSendThatOutlivesItsLeaseNeverLosesTheAlert() throws Exception {
+        Instant[] now = {Instant.parse("2026-01-02T03:00:00Z")};
+        Clock clock = new Clock() {
+            @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() { return now[0]; }
+        };
+        Faulty store = new Faulty(clock);
+        AtomicInteger sends = new AtomicInteger();
+        AtomicInteger delivered = new AtomicInteger();
+        CountDownLatch[] started = {new CountDownLatch(1), new CountDownLatch(1)};
+        CountDownLatch[] finish = {new CountDownLatch(1), new CountDownLatch(1)};
+        NotificationProvider slow = new NotificationProvider() {
+            @Override public void send(Notification n) {
+                int call = sends.getAndIncrement();
+                if (call < 2) {
+                    started[call].countDown();
+                    try {
+                        finish[call].await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        throw new PortException("interrupted", e);
+                    }
+                }
+                if (call == 0) {
+                    throw new PortException("channel down", null);
+                }
+                delivered.incrementAndGet();
+            }
+            @Override public String name() { return "slow"; }
+        };
+        Pipeline pipeline = new Pipeline(Fakes.engine(), slow, store);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Event> first = pool.submit(() -> pipeline.handle(critical("c1")));
+            assertTrue(started[0].await(10, TimeUnit.SECONDS));
+            now[0] = now[0].plus(Pipeline.CRITICAL_LEASE).plusSeconds(1);
+            Future<Event> second = pool.submit(() -> pipeline.handle(critical("c1")));
+            assertTrue(started[1].await(10, TimeUnit.SECONDS), "the stale reservation is taken over");
+
+            finish[0].countDown();
+            ExecutionException failed = assertThrows(ExecutionException.class, () -> first.get(10, TimeUnit.SECONDS));
+            assertTrue(failed.getCause() instanceof Pipeline.PipelineException);
+            finish[1].countDown();
+            assertEquals(Status.SENT, second.get(10, TimeUnit.SECONDS).getDecisionState().getStatus());
+        } finally {
+            finish[0].countDown();
+            finish[1].countDown();
+            pool.shutdownNow();
+        }
+        assertEquals(1, delivered.get());
+        if (store.listRecent(10).isEmpty()) {
+            pipeline.handle(critical("c1"));
+            assertEquals(2, delivered.get(), "nothing was stored, so the retry sends");
+        }
+        assertEquals(Status.SENT, store.listRecent(10).get(0).getDecisionState().getStatus());
+    }
+
+    @Test
+    void aFailedLookupAnswersAnErrorAndTheRetrySends() {
+        repository.failLookupOnce = true;
+        Pipeline pipeline = pipeline();
+
+        assertThrows(PortException.class, () -> pipeline.handle(critical("c1")), "an error, never \"duplicate\"");
+        assertEquals(0, provider.sends.get());
+
+        pipeline.handle(critical("c1"));
+        assertEquals(1, provider.sends.get());
+        assertEquals(Status.SENT, onlyStored().getDecisionState().getStatus());
     }
 }

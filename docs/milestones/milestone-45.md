@@ -138,7 +138,10 @@ Results recorded for this phase:
 - **Save.** `save` replaces a stale reservation. It leaves a live reservation alone.
 - **Entry points.** `POST /webhooks/github`, `POST /api/events` and MCP `publish_event` give the answers of the Go service. `/notify` does not use the pipeline.
 - **Start.** The service waits for `events.reserved_until`. It refuses to start on a schema from before 45a.
-- **Time limits.** `reserve` has a limit of 5 seconds. `complete` and `release` have a limit of 2 seconds.
+- **Time limits.** The whole reservation has a limit of 5 seconds. `complete` and `release` have a query limit of 2 seconds.
+  - The reservation runs on a separate thread, and the request stops waiting after 5 seconds. This covers the pool, the socket write and the answer.
+  - The reservation connection has a network timeout of 10 seconds. It frees a connection that was given up on.
+  - A write that was given up on can still commit later. The `complete` and `save` steps after the send cover this.
 - **Tenants.** `complete` and `release` change only rows of tenant `default`. `lookup` and `reserve` see every tenant, because an id is unique.
 
 ### Differences from the Go service
@@ -154,15 +157,28 @@ No contract file changed. The in-flight state needs two requests at the same tim
 - `ReservationContract`: the store rules. `InMemoryReservationTest` runs it on the memory store. `PostgresReservationTest` runs it on PostgreSQL.
 - `PostgresReservationTest`: a race with one winner, the database clock, rows written as Go writes them, another tenant's row and the old schema.
 - `HttpApiTest`, `AgentApiTest` and `McpApiTest`: the `503` or the tool error on each entry point.
+- Added after the guard review:
+  - `CriticalReservationTest.aSendThatOutlivesItsLeaseNeverLosesTheAlert`
+  - `CriticalReservationTest.aFailedLookupAnswersAnErrorAndTheRetrySends`
+  - `PostgresReserveDeadlineTest.aReserveThatHangsStillSendsTheAlert` (needs no database)
+  - `PostgresReservationTest.concurrentPipelinesOnOneDatabaseSendOnce`
+  - `PostgresReservationTest.aReadOnlyDatabaseStillSendsTheAlert`
 
 Results:
-- `mvn -B clean verify` with no database: 556 tests, 0 failures, 5 skipped, 92.0 percent of lines.
-- With PostgreSQL 16 and Redis 7 (schema from the Go `cmd/migrate`): 604 tests, 0 failures, 0 skipped. The coverage gate passes.
+- `mvn -B clean verify` with no database: 559 tests, 0 failures, 5 skipped, 92.0 percent of lines.
+- With PostgreSQL 16 and Redis 7 (schema from the Go `cmd/migrate`): 609 tests, 0 failures, 0 skipped. The coverage gate passes.
 - A manual run of both services on one database, with a slow test SMTP server (before the merge of 43a):
   - The requests used 7 event ids, and both services received repeats at the same time.
   - The SMTP server got 7 messages. Each repeat during a send got `503`. Each later repeat got `200 duplicate`.
 
 Not verified: a send through a real email, Slack or SMS provider.
+
+### Guard review
+The `critical-invariant-guard` result is **holds**. One finding was that a hung database could block the reservation longer than 5 seconds. The time limit above fixes it.
+
+**Accepted exception.** A crash during a send delays the alert by up to the 2-minute lease. The alert then depends on a retry from the sender. GitHub does not send a failed webhook again automatically. The Python SDK never retries.
+
+**Known limit.** The `lookup` read before the reservation has no 5-second limit.
 
 ### Review checklist
 - [ ] A critical event is sent once under concurrent redelivery.

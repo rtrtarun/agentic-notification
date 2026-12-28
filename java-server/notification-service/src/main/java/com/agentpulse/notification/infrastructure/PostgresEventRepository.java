@@ -25,6 +25,12 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Stores events in the {@code events} table the Go service migrates. All SQL for events lives here. */
 public final class PostgresEventRepository implements EventRepository, EventPurger {
@@ -60,8 +66,19 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
             + "WHERE events.decision_status = 'sending' "
             + "AND (events.reserved_until IS NULL OR events.reserved_until < NOW())";
 
-    /** Bounds the reserving write, which runs before a critical send; the same limit as Go. */
+    /**
+     * Bounds the whole reservation, which runs before a critical send; the same limit as Go. It covers the wait for a
+     * pooled connection, the write and the read of the answer, so a hung database cannot hold the alert back.
+     */
     private static final int RESERVE_TIMEOUT_SECONDS = 5;
+    /** Frees the connection of a reservation that was given up on; the caller does not wait for this. */
+    private static final int RESERVE_NETWORK_TIMEOUT_MILLIS = 10_000;
+    /** Runs reservations, so the caller can stop waiting: a socket write or connect has no other deadline. */
+    private static final ExecutorService RESERVATIONS = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "event-reserve");
+        t.setDaemon(true);
+        return t;
+    });
     /** Bounds the writes that finish a reservation; the same limit as Go. */
     private static final int FINISH_TIMEOUT_SECONDS = 2;
     /** Bounds a hung purge. It is the purge interval, far more than a healthy purge needs. */
@@ -87,9 +104,17 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
 
     @Override
     public ReservationState lookup(String id) {
+        try (Connection c = dataSource.getConnection()) {
+            return lookup(c, id);
+        } catch (SQLException e) {
+            throw new PortException("look up event reservation", e);
+        }
+    }
+
+    private static ReservationState lookup(Connection c, String id) throws SQLException {
         String sql = "SELECT COALESCE(decision_status, '') = 'sending', COALESCE(reserved_until < NOW(), TRUE) "
                 + "FROM events WHERE id = ?";
-        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
@@ -100,31 +125,50 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
                 }
                 return rs.getBoolean(2) ? ReservationState.STALE : ReservationState.IN_FLIGHT;
             }
-        } catch (SQLException e) {
-            throw new PortException("look up event reservation", e);
         }
     }
 
-    /** One statement, so of any number of concurrent callers, in either service, at most one succeeds. */
+    /**
+     * One statement, so of any number of concurrent callers, in either service, at most one succeeds. It answers within
+     * {@link #RESERVE_TIMEOUT_SECONDS} or throws, and the pipeline then sends without the duplicate guard. A write
+     * that was given up on can still commit later; the pipeline's complete-then-save covers that.
+     */
     @Override
     public ReserveResult reserve(Event event, Duration lease) {
+        String payload = payload(event);
+        Event copy = event.copy(); // the send changes the event while an abandoned write may still read it
+        Future<ReserveResult> write = RESERVATIONS.submit(() -> write(copy, lease, payload));
+        try {
+            return write.get(RESERVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            write.cancel(true);
+            throw new PortException("reserve event: no answer in " + RESERVE_TIMEOUT_SECONDS + " seconds", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new PortException("reserve event: interrupted", e);
+        } catch (ExecutionException e) {
+            throw new PortException("reserve event", e.getCause());
+        }
+    }
+
+    private ReserveResult write(Event event, Duration lease, String payload) throws SQLException {
         String sql = "INSERT INTO events (" + INSERT_COLUMNS + ", reserved_until) VALUES (" + INSERT_VALUES
                 + ", NOW() + ? * INTERVAL '1 microsecond')" + TAKE_OVER_STALE + " RETURNING id";
-        String payload = payload(event);
-        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setQueryTimeout(RESERVE_TIMEOUT_SECONDS);
-            bind(ps, event, Status.SENDING, payload);
-            ps.setLong(18, lease.dividedBy(ChronoUnit.MICROS.getDuration()));
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    return ReserveResult.RESERVED;
+        try (Connection c = dataSource.getConnection()) {
+            c.setNetworkTimeout(Runnable::run, RESERVE_NETWORK_TIMEOUT_MILLIS); // the pool restores it on return
+            try (PreparedStatement ps = c.prepareStatement(sql)) {
+                ps.setQueryTimeout(RESERVE_TIMEOUT_SECONDS);
+                bind(ps, event, Status.SENDING, payload);
+                ps.setLong(18, lease.dividedBy(ChronoUnit.MICROS.getDuration()));
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        return ReserveResult.RESERVED;
+                    }
                 }
             }
-        } catch (SQLException e) {
-            throw new PortException("reserve event", e);
+            // Held, or changed between the two statements: either way the sender retries.
+            return lookup(c, event.getId()) == ReservationState.DONE ? ReserveResult.DONE : ReserveResult.HELD;
         }
-        // Held, or changed between the two statements: either way the sender retries.
-        return lookup(event.getId()) == ReservationState.DONE ? ReserveResult.DONE : ReserveResult.HELD;
     }
 
     @Override

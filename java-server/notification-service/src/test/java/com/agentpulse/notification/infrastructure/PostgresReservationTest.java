@@ -24,11 +24,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -65,7 +67,11 @@ class PostgresReservationTest {
     }
 
     private Pipeline pipeline() {
-        NotificationProvider provider = new NotificationProvider() {
+        return pipeline(recording(), repo);
+    }
+
+    private NotificationProvider recording() {
+        return new NotificationProvider() {
             @Override public void send(Notification n) {
                 synchronized (sent) {
                     sent.add(n);
@@ -73,10 +79,13 @@ class PostgresReservationTest {
             }
             @Override public String name() { return "recording"; }
         };
+    }
+
+    private static Pipeline pipeline(NotificationProvider provider, PostgresEventRepository store) {
         PolicyEngine engine = new PolicyEngine(List.of(new Rule("1", "advisory", "",
                 new Rule.Condition("github", "security_advisory", ""),
                 new Rule.Outcome("critical", "security vulnerability detected", true), false, true)));
-        return new Pipeline(engine, provider, repo);
+        return new Pipeline(engine, provider, store);
     }
 
     /** The insert of Go's Reserve, with the database clock and a lease of {@code seconds} from now. */
@@ -212,6 +221,77 @@ class PostgresReservationTest {
 
         assertEquals(ReservationState.IN_FLIGHT, repo.lookup(id));
         assertEquals("sending", column(id, "decision_status"));
+    }
+
+    /** Two replicas: each has its own pool, and only the database stands between them. */
+    @Test
+    void concurrentPipelinesOnOneDatabaseSendOnce() throws Exception {
+        String id = run + "replicas";
+        int callers = 8;
+        CountDownLatch refused = new CountDownLatch(callers - 1);
+        CountDownLatch gate = new CountDownLatch(1);
+        AtomicInteger sends = new AtomicInteger();
+        NotificationProvider held = new NotificationProvider() {
+            @Override public void send(Notification n) {
+                sends.incrementAndGet();
+                try {
+                    gate.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new PortException("interrupted", e);
+                }
+            }
+            @Override public String name() { return "held"; }
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(callers);
+        try (HikariDataSource other = Database.connect(System.getenv("TEST_DATABASE_URL"))) {
+            List<Pipeline> replicas = List.of(pipeline(held, repo), pipeline(held, new PostgresEventRepository(other)));
+            CyclicBarrier start = new CyclicBarrier(callers);
+            List<Future<Boolean>> calls = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                Pipeline replica = replicas.get(i % 2);
+                calls.add(pool.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    try {
+                        replica.handle(critical(id));
+                        return true;
+                    } catch (Pipeline.DeliveryInProgressException | Pipeline.DuplicateDeliveryException e) {
+                        refused.countDown();
+                        return false;
+                    }
+                }));
+            }
+            assertTrue(refused.await(20, TimeUnit.SECONDS), "the others are refused while the send runs");
+            gate.countDown();
+            int delivered = 0;
+            for (Future<Boolean> call : calls) {
+                delivered += call.get(20, TimeUnit.SECONDS) ? 1 : 0;
+            }
+            assertEquals(1, delivered);
+        } finally {
+            gate.countDown();
+            pool.shutdownNow();
+        }
+        assertEquals(1, sends.get());
+        assertEquals("sent", column(id, "decision_status"));
+    }
+
+    /** A real read-only session, as after a failover: the lookup reads, every write is refused. */
+    @Test
+    void aReadOnlyDatabaseStillSendsTheAlert() {
+        String url = System.getenv("TEST_DATABASE_URL");
+        String readOnly = url + (url.contains("?") ? "&" : "?") + "options=-c%20default_transaction_read_only%3Don";
+        String id = run + "read-only";
+        try (HikariDataSource replica = Database.connect(readOnly)) {
+            PostgresEventRepository store = new PostgresEventRepository(replica);
+            assertEquals(ReservationState.ABSENT, store.lookup(id));
+            assertThrows(PortException.class, () -> store.reserve(ReservationContract.reserved(id), ReservationContract.LIVE));
+
+            // The outcome cannot be stored either, so the sender is told to retry after the alert went out.
+            assertThrows(Pipeline.PipelineException.class, () -> pipeline(recording(), store).handle(critical(id)));
+
+            assertEquals(1, sent.size());
+        }
+        assertEquals(ReservationState.ABSENT, repo.lookup(id));
     }
 
     /** A temporary table hides the real one on this one connection, so the shared schema is not touched. */
