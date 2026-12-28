@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45, fix after 45a and 45b, Go and Java (`fix/critical-reserve-bounds`; record: [milestones/milestone-45.md](milestones/milestone-45.md#fix-after-45b-bounds-and-write-order)).
+  - In Java, the duplicate read before the reservation now has a limit of 5 seconds. Before, a hung database could stop all request threads. A read that gives no answer is an error, as in Go. The service sends nothing, and the sender retries.
+  - In Java, `save` now has a statement limit of 5 seconds.
+  - In Go and Java, when the reservation fails, the service now runs `save` before `complete` after the send. Before, a late reservation commit could leave a sent alert with the status `sending`.
+  - No API, database or contract change.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.
