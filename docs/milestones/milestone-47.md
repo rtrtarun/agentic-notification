@@ -133,7 +133,10 @@ None.
 
 ### Tests
 - Unit tests in `pkg/recipients`, `pkg/delivery`, `pkg/server` and `pkg/config`, and in Java `DeliveryTest`.
-- Java `PostgresRecipientJobsTest` against PostgreSQL 16.
+- Java `PostgresRecipientJobsTest` against PostgreSQL 16. It fails without the filter.
+- Results before the merge of `master`: all Go packages pass, total coverage 83.0%. `golangci-lint` reports 0 issues. The strict documentation build passes.
+- Java: 644 tests, 0 failures, 5 skipped. The coverage checks pass.
+- Not run: `-race` (this machine has no C compiler).
 - `TestPersonalDeliveryTestReachesThePersonAndLeavesCriticalInline` shows that a critical event is delivered inline at the same time.
 - No contract file: the routes are Go only.
 
