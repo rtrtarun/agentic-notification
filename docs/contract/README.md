@@ -26,7 +26,9 @@ Files 28 to 31 (milestones 41 and 42) run on both services:
 
 `33-rate-limits.json` (milestone 45d) is **Go only** until milestone 45e. It sets `RATE_LIMIT_PER_MINUTE=2`. It checks `429` with `Retry-After` on each limited route group, `401` before `429`, no limit on `/health`, and a critical webhook that is `sent` while `/api/events` is over its limit.
 
-Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. A new contract file takes the next number, 34.
+Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. Files `34-password-reset.json` and `35-password-reset-off.json` (milestone 47a) are **Go only** until phase 47b. They check the refusals, the same `202` answer for each email, the `503` answers and the new `status` fields. Each service tests the successful path with a false mailer.
+
+A new contract file takes the next number, 36.
 
 ## Environment both services run with
 

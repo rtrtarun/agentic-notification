@@ -448,6 +448,26 @@ With `MIGRATE_ON_START=true` (the default) and the runtime role, the service doe
 - The workflow `zap-baseline.yml` runs an OWASP ZAP baseline scan of the Compose stack each night and on demand. It is report only.
 - The findings and their states are in the [security review](security/review.md).
 
+### Password reset and email verification (milestone 47a)
+
+1. Set `CONSOLE_URL` to the console address.
+2. Set an email provider: `SMTP_HOST` and `SMTP_SENDER`, or `NOVU_API_KEY`.
+3. To verify new sign-ups, set `AUTH_EMAIL_VERIFICATION=required`.
+
+With Novu, the Novu workflow gets the link in the message. Thus Novu can read the link.
+
+A Java service on the same database does not verify its sign-ups (phase 47b). Set `AUTH_SIGNUP=off` on Java before you set `required` on Go.
+
+The limit for each client address uses the connecting address. Behind a proxy, all people share the limit of the proxy.
+
+To test the mail on your computer, start Mailpit:
+
+```bash
+SMTP_HOST=mailpit SMTP_PORT=1025 CONSOLE_URL=http://localhost:5173 docker compose --profile mail up -d --build
+```
+
+Read the mail at http://localhost:8025.
+
 ## Worked example: Render and Neon
 One concrete path through "Order of work". Dashboard labels change; match by meaning. Not tested on these providers.
 

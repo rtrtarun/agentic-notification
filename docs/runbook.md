@@ -191,6 +191,17 @@ Check `NOTIFY_STANDARD_CHANNELS` (empty means standard events are only recorded)
 ### Signing in and accounts
 Set `AUTH_BOOTSTRAP_EMAIL` and `AUTH_BOOTSTRAP_PASSWORD` once to create the first admin (nothing happens if an account already exists). People then sign in at the console; admins add others under Users & Access. A person who is locked out waits fifteen minutes; an admin can reset their password. If the only admin is lost, add a new database row or start a fresh service with the bootstrap settings and an empty `users` table. List the console's origin in `CORS_ALLOWED_ORIGINS`. Put the console and the service on one site, so the default `AUTH_COOKIE_SAMESITE=lax` works ([one site](deployment.md#console-and-api-on-one-site)). `none` is only for two sites; it forces `Secure` and the service logs a warning at start-up.
 
+### Reset or verification emails do not arrive (milestone 47a)
+1. Read `GET /api/auth/status`. If `passwordReset` is `false`, set `CONSOLE_URL` and an email provider.
+2. Search the logs for `account mail failed`. The line shows the `stage` and, for SMTP, the `smtp_code`.
+3. Search the logs for `account mail dropped`. It shows that too many mails wait.
+4. Examine the SMTP or Novu settings. Send a test on the Channels screen.
+5. Tell the person to wait one hour. An account gets a maximum of three account mails in one hour.
+
+The service sends no mail to a disabled or rejected account. It sends no reset mail to a pending account or to a single sign-on account. The request answers `202` in all these cases.
+
+With `AUTH_EMAIL_VERIFICATION=required`, a person without the mail stays `unverified`. Set the value to `off` to let approved people sign in.
+
 ### Single sign-on (Microsoft Entra ID)
 Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the service log, never in the address.
 

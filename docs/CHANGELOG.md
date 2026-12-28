@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 47a, Go and console (`feature/m47a-password-reset`; record: [milestones/milestone-47.md](milestones/milestone-47.md#phase-47a-what-was-built)): password reset and email verification.
+  - A person can ask for a reset link by email and set a new password. The reset ends all sessions of that person.
+  - New setting `AUTH_EMAIL_VERIFICATION` (`off` by default). With `required`, a self sign-up must verify its address before sign-in.
+  - Both features need `CONSOLE_URL` and an email provider. Without them, they are off.
+  - Four new public routes: `/api/auth/password-reset`, `/api/auth/password-reset/confirm`, `/api/auth/verify-email` and `/api/auth/verify-email/resend`.
+  - New column `users.email_verified` and new table `auth_tokens`. The table holds only the SHA-256 of each token.
+  - Account mail has no agent footer. Docker Compose has an optional `mail` profile with Mailpit.
+  - The Java service does not have these features yet (phase 47b). On a shared database with `required`, turn off Java sign-up.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

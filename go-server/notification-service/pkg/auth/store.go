@@ -42,6 +42,9 @@ type User struct {
 	Disabled     bool      `json:"disabled"`
 	Status       string    `json:"status"`
 	CreatedAt    time.Time `json:"createdAt"`
+	// EmailVerified is false only for a self sign-up that did not use its verification link.
+	// UpdateUser does not change it. Only SetEmailVerified changes it.
+	EmailVerified bool `json:"emailVerified"`
 }
 
 // Active reports whether the account may sign in: it is not disabled and has
@@ -78,6 +81,7 @@ type Store interface {
 	UserByIdentity(ctx context.Context, issuer, subject string) (User, error)
 	LinkIdentity(ctx context.Context, userID, issuer, subject string) error
 	ListUsers(ctx context.Context) ([]User, error)
+	// UpdateUser stores name, role, password hash, disabled and status.
 	UpdateUser(ctx context.Context, u User) error
 	CountUsers(ctx context.Context) (int, error)
 	// CountActiveAdmins counts enabled admins, so the last one can never be removed.
@@ -88,6 +92,20 @@ type Store interface {
 	DeleteSession(ctx context.Context, hash string) error
 	DeleteUserSessions(ctx context.Context, userID string) error
 	DeleteExpiredSessions(ctx context.Context, now time.Time) error
+
+	// SetPassword stores a new password hash and changes nothing else.
+	SetPassword(ctx context.Context, userID, hash string) error
+	// SetEmailVerified marks the email address of an account as verified.
+	SetEmailVerified(ctx context.Context, userID string) error
+
+	// IssueToken saves a token in one step, if the account is below its limit.
+	// At the limit, it saves nothing and returns false.
+	IssueToken(ctx context.Context, issue TokenIssue) (bool, error)
+	// ConsumeToken uses a token of that purpose one time and returns its user id.
+	// It returns ErrNotFound for a used, expired or unknown token.
+	ConsumeToken(ctx context.Context, hash, purpose string, now time.Time) (string, error)
+	// DeleteStaleTokens deletes each token that was used or expired before the given time.
+	DeleteStaleTokens(ctx context.Context, before time.Time) error
 
 	AddAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
@@ -103,11 +121,17 @@ type MemoryStore struct {
 	identities map[string]string // issuer + "\x00" + subject -> user id
 	sessions   map[string]Session
 	audit      []AuditEntry
+	tokens     map[string]memoryToken // by hash
+}
+
+type memoryToken struct {
+	Token
+	usedAt time.Time // zero until use
 }
 
 // NewMemoryStore returns an empty store.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{users: map[string]User{}, identities: map[string]string{}, sessions: map[string]Session{}}
+	return &MemoryStore{users: map[string]User{}, identities: map[string]string{}, sessions: map[string]Session{}, tokens: map[string]memoryToken{}}
 }
 
 // CreateUser implements Store.
@@ -182,9 +206,11 @@ func (m *MemoryStore) ListUsers(_ context.Context) ([]User, error) {
 func (m *MemoryStore) UpdateUser(_ context.Context, u User) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.users[u.ID]; !ok {
+	old, ok := m.users[u.ID]
+	if !ok {
 		return ErrNotFound
 	}
+	u.EmailVerified = old.EmailVerified
 	m.users[u.ID] = u
 	return nil
 }
@@ -285,4 +311,80 @@ func (m *MemoryStore) ListAudit(_ context.Context, limit int) ([]AuditEntry, err
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// SetPassword implements Store.
+func (m *MemoryStore) SetPassword(_ context.Context, userID, hash string) error {
+	return m.change(userID, func(u *User) { u.PasswordHash = hash })
+}
+
+// SetEmailVerified implements Store.
+func (m *MemoryStore) SetEmailVerified(_ context.Context, userID string) error {
+	return m.change(userID, func(u *User) { u.EmailVerified = true })
+}
+
+func (m *MemoryStore) change(userID string, edit func(*User)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[userID]
+	if !ok {
+		return ErrNotFound
+	}
+	edit(&u)
+	m.users[userID] = u
+	return nil
+}
+
+// IssueToken implements Store.
+func (m *MemoryStore) IssueToken(_ context.Context, issue TokenIssue) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := issue.Token
+	if _, ok := m.users[t.UserID]; !ok {
+		return false, ErrNotFound
+	}
+	n := 0
+	for _, other := range m.tokens {
+		if other.UserID == t.UserID && other.CreatedAt.After(issue.Since) {
+			n++
+		}
+	}
+	if n >= issue.Max {
+		return false, nil
+	}
+	if issue.VoidEarlier {
+		for h, other := range m.tokens {
+			if other.UserID == t.UserID && other.Purpose == t.Purpose && other.usedAt.IsZero() {
+				other.usedAt = t.CreatedAt
+				m.tokens[h] = other
+			}
+		}
+	}
+	m.tokens[t.Hash] = memoryToken{Token: t}
+	return true, nil
+}
+
+// ConsumeToken implements Store.
+func (m *MemoryStore) ConsumeToken(_ context.Context, hash, purpose string, now time.Time) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tokens[hash]
+	if !ok || t.Purpose != purpose || !t.usedAt.IsZero() || !t.ExpiresAt.After(now) {
+		return "", ErrNotFound
+	}
+	t.usedAt = now
+	m.tokens[hash] = t
+	return t.UserID, nil
+}
+
+// DeleteStaleTokens implements Store.
+func (m *MemoryStore) DeleteStaleTokens(_ context.Context, before time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for h, t := range m.tokens {
+		if t.ExpiresAt.Before(before) || (!t.usedAt.IsZero() && t.usedAt.Before(before)) {
+			delete(m.tokens, h)
+		}
+	}
+	return nil
 }
