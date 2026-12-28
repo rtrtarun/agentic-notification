@@ -90,6 +90,16 @@ func (f failingRepo) GetMany(context.Context, []string) ([]event.Event, error) {
 func (f failingRepo) Page(context.Context, event.PageQuery) ([]event.Event, bool, error) {
 	return nil, false, f.err
 }
+func (f failingRepo) RecentTraceIDs(context.Context, int) ([]string, error) { return nil, f.err }
+func (f failingRepo) TraceSteps(context.Context, []string) ([]event.Event, error) {
+	return nil, f.err
+}
+func (f failingRepo) Held(context.Context, time.Time, time.Time, int) ([]event.Event, error) {
+	return nil, f.err
+}
+func (f failingRepo) SourceSummary(context.Context, string, int) (event.SourceSummary, error) {
+	return event.SourceSummary{}, f.err
+}
 func (f failingRepo) Lookup(context.Context, string) (event.ReservationState, error) {
 	return event.ReservationAbsent, nil
 }

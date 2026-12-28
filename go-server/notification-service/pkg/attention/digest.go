@@ -75,7 +75,8 @@ type DigestStore interface {
 
 // Events is the part of the event store a digest reads. event.Repository satisfies it.
 type Events interface {
-	List(ctx context.Context) ([]event.Event, error)
+	// Held returns the console workspace's held events created in (from, to], oldest first.
+	Held(ctx context.Context, from, to time.Time, limit int) ([]event.Event, error)
 }
 
 // Notifier hands a finished digest to delivery. It may be nil.
@@ -160,33 +161,15 @@ func (g *Generator) generate(ctx context.Context, actor, userID string, exclude 
 	if len(latest) > 0 {
 		from = latest[0].To
 	}
-	to := g.now().UTC()
+	// Stored times have microseconds, so the end of the window does too.
+	to := g.now().UTC().Truncate(time.Microsecond)
 
-	all, err := g.events.List(ctx)
+	held, to, err := g.held(ctx, from, to, exclude)
 	if err != nil {
 		return Digest{}, false, fmt.Errorf("read events: %w", err)
 	}
-	var held []event.Event
-	for _, e := range all {
-		if e.AttentionClass == event.AttentionCritical || e.MergedInto != "" || e.DecisionState == nil || (exclude != nil && exclude(e)) {
-			continue
-		}
-		if s := e.DecisionState.Status; s != event.DecisionDigest && s != event.DecisionDelayed && s != event.DecisionBudgetExceeded {
-			continue
-		}
-		if !e.CreatedAt.After(from) || e.CreatedAt.After(to) {
-			continue
-		}
-		held = append(held, e)
-	}
 	if len(held) == 0 {
 		return Digest{}, false, nil
-	}
-	sort.Slice(held, func(a, b int) bool { return held[a].CreatedAt.Before(held[b].CreatedAt) })
-	if len(held) > maxDigestEvents {
-		// Keep the oldest and move the window up to the last one kept, so the rest go in the next digest.
-		held = held[:maxDigestEvents]
-		to = held[len(held)-1].CreatedAt
 	}
 
 	sum, err := g.summarizer.Summarize(ctx, held)
@@ -216,6 +199,39 @@ func (g *Generator) generate(ctx context.Context, actor, userID string, exclude 
 		}
 	}
 	return d, true, nil
+}
+
+// held returns the events of the next digest and the end of the window they cover. It reads at
+// most maxDigestEvents at a time. When exclude removes all of a full read, it reads on, so a
+// person's choices cannot stop their digests at the same events each time.
+func (g *Generator) held(ctx context.Context, from, to time.Time, exclude func(event.Event) bool) ([]event.Event, time.Time, error) {
+	for {
+		batch, err := g.events.Held(ctx, from, to, maxDigestEvents+1)
+		if err != nil {
+			return nil, to, err
+		}
+		more := len(batch) > maxDigestEvents
+		if more {
+			batch = batch[:maxDigestEvents]
+		}
+		var held []event.Event
+		for _, e := range batch {
+			// The store leaves critical and merged events out. They are refused here again.
+			if e.AttentionClass == event.AttentionCritical || e.MergedInto != "" || (exclude != nil && exclude(e)) {
+				continue
+			}
+			held = append(held, e)
+		}
+		if !more {
+			return held, to, nil
+		}
+		// Keep the oldest and move the window up to the last one read, so the rest go in the next digest.
+		last := batch[len(batch)-1].CreatedAt
+		if len(held) > 0 {
+			return held, last, nil
+		}
+		from = last
+	}
 }
 
 // highlights picks the held events the classifier scores highest, so the digest

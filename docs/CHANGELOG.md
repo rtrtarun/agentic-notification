@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 43c (Go, finding F10, part 2): traces, digests and integrations read from SQL (`feature/m43c-traces-digests-sql`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43c-what-was-built)).
+  - `GET /api/traces` and `GET /api/traces/{id}` show full runs, with steps older than the newest 1,000 events. There is no limit on the steps of a run (owner decision 43c Q1).
+  - A digest includes each held event since the last digest. It does not include `critical` events or merged repeats. SQL and code both remove them.
+  - A personal digest reads on when the person excludes a full set of 500 events.
+  - The end time of a new digest window now has microsecond precision, as the stored times have.
+  - `GET /api/integrations` counts each retained GitHub event.
+  - The migration adds three indexes: `events_trace_steps_idx`, `events_held_idx` and `events_source_idx`. See [the runbook](runbook.md#deploying) before you upgrade a large database.
+  - Response shapes, status codes and contract files do not change. The Java service does not change.
+  - The inbox, analytics and activity still read the newest 1,000 events (phases 43d and 43e).
 - Milestone 45h: console and API on one site (finding F12, `docs/m45h-one-site`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45h-console-and-api-on-one-site-f12)).
   - New guide [Console and API on one site](deployment.md#console-and-api-on-one-site). It gives the owner steps to move to `console.<domain>` and `api.<domain>`, and a browser check.
   - The Pages workflow reads the new repository variable `CONSOLE_BASE_PATH` for `VITE_BASE`. Without it, the build is the same as before.
