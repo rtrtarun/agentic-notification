@@ -136,7 +136,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 ## Known behaviours
 - **The schema (milestone 45b).** The service needs `events.reserved_until`. It refuses to start on an older schema. Upgrade the Go service first.
 - **A hung database (milestone 45b).** The reservation has a limit of 5 seconds. Then the service sends the alert without the duplicate guard.
-  - The read before the reservation (`lookup`) has no such limit. A connection that hangs at that read still delays the alert. Go limits it with the request timeout.
+  - The read before the reservation (`lookup`) also has a limit of 5 seconds. If the read gives no answer, the request fails and the service sends nothing. The sender must retry. Go does the same with its request timeout.
 - **No overall limit for a critical send (milestone 45b).** Go stops a send after 60 seconds. Java has only the time limit of each channel. If a send took more than 2 minutes, a repeat could send the event again. The alert would not be lost.
 - **App tenants (milestone 40a-3).** The Go service can store data for an app integration's tenants in the shared tables. This service reads, claims, retries and deletes only the console workspace's rows (`tenant_id = 'default'`); the tenant API itself is Go only and its contract files are skipped here. It needs a schema with `events.tenant_id`, so upgrade the Go service first.
 - **Webhook posts (milestone 45f).** The service finds the host address one time. It refuses the host if one address is not public. It connects to the first address. TLS checks the certificate against the host name. The service follows no redirect and uses no proxy.

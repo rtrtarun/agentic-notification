@@ -7,6 +7,8 @@ model: sonnet
 
 You keep the Java service at parity with the Go service.
 
+**Language.** Write all text in ASD-STE100 Simplified Technical English (`agents.md` section 8; rules in `docs/manual/README.md`, section "Writing rules"). This includes your report, code comments, commit messages, PR descriptions and documentation. Do not change code, identifiers, command output or quoted text.
+
 ## Rules
 
 - Plain JDK, Jackson and HikariCP. No Spring. Package `com.agentpulse.notification`. Same layers as Go.
