@@ -338,19 +338,10 @@ export const hi: Partial<Messages> = {
   'trail.unarchive': 'आपने इनबॉक्स में वापस रखा',
   'trail.delete': 'आपने हटाया',
   'trail.priority': 'आपने प्राथमिकता बदली',
-  // Dashboard layout
-  'hero.subtitle': 'महत्वपूर्ण इवेंट, अलर्ट और अपडेट से अवगत रहें।',
-  'hero.upToDate': 'आप पूरी तरह अपडेट हैं!',
-  'hero.upToDateBody': 'फ़िलहाल कोई नई सूचना नहीं।',
-  'hero.unread': '{n} अपठित',
-  'hero.critical': 'जिनमें {n} गंभीर',
-  'stat.filter': 'सूची को {level} से फ़िल्टर करें',
-  'quick.title': 'त्वरित आँकड़े',
-  'quick.total': 'कुल {n} सूचनाएँ',
-  'quick.totalLabel': 'कुल',
-  'recent.title': 'हाल की गतिविधि',
-  'recent.viewAll': 'सभी देखें',
-  'recent.empty': 'अभी तक कुछ नहीं हुआ।',
+  // Inbox header
+  'inboxHead.upToDate': 'आप पूरी तरह अपडेट हैं',
+  'inboxHead.unread': '{n} अपठित',
+  'inboxHead.critical': 'जिनमें {n} गंभीर',
   'theme.toLight': 'हल्की थीम पर जाएँ',
   'theme.toDark': 'गहरी थीम पर जाएँ',
 }

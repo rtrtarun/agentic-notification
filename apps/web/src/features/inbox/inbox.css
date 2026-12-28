@@ -82,22 +82,12 @@
   gap: 0.25rem 0.75rem;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--border-color);
-  border-inline-start: 4px solid var(--fog);
   border-radius: var(--radius);
   background: var(--surface);
 }
 
 .nrow[data-priority='critical'] {
-  border-inline-start-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 8%, var(--surface));
-}
-
-.nrow[data-priority='high'] {
-  border-inline-start-color: var(--warning);
-}
-
-.nrow[data-priority='normal'] {
-  border-inline-start-color: var(--info);
 }
 
 .nrow[data-active='true'] {
@@ -191,7 +181,7 @@
   width: 2.25rem;
   height: 2.25rem;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
   font-size: 1.25rem;
   line-height: 1;
 }
@@ -205,7 +195,7 @@
   align-items: center;
   padding: 0.1rem 0.55rem;
   border: 1px solid currentcolor;
-  border-radius: 999px;
+  border-radius: 0.375rem;
   font-size: 0.75rem;
   font-weight: 700;
   white-space: nowrap;
@@ -266,7 +256,7 @@
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   background: var(--elevated);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  box-shadow: var(--shadow-overlay);
 }
 
 .bulk-count {
@@ -297,7 +287,7 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius);
   background: var(--elevated);
-  box-shadow: 0 24px 64px rgb(0 0 0 / 0.5);
+  box-shadow: var(--shadow-overlay);
 }
 
 .dialog-title {
@@ -335,9 +325,8 @@
 .skeleton {
   display: block;
   border-radius: 0.4rem;
-  background: linear-gradient(90deg, var(--border-color), color-mix(in srgb, var(--border-color) 40%, transparent), var(--border-color));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
+  background: var(--border-color);
+  animation: pulse 1.6s ease-in-out infinite;
 }
 
 .skeleton-dot {
@@ -360,9 +349,10 @@
   width: 35%;
 }
 
-@keyframes shimmer {
-  to {
-    background-position: -200% 0;
+/* Loading is shown by a slow fade of the placeholder, not a moving sheen. */
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
   }
 }
 
@@ -452,7 +442,7 @@
 .timeline-tag {
   padding: 0 0.4rem;
   border: 1px solid var(--border-color);
-  border-radius: 999px;
+  border-radius: 0.25rem;
   color: var(--text-muted);
   font-size: 0.7rem;
   font-weight: 600;
