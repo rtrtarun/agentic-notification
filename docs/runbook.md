@@ -300,6 +300,79 @@ To prevent the long wait, build the indexes before the upgrade.
 3. If a result is `f`, run `DROP INDEX CONCURRENTLY` for that index. Then do step 1 again.
 4. Upgrade the service.
 
+## Check the delivery providers with real accounts
+
+Milestone 49c. These checks send **real** email and text messages, and they can cost money. Only the owner runs them.
+
+**Rules for each run**
+
+- Use one test mailbox and one test number that you own.
+- Set the credentials in your shell only. Do not put them in a file in the repository, a log or a record.
+- Keep Amazon SNS in the SMS sandbox. Verify the destination number there first.
+- Record the service, the version, the date and the result only. Do not record an address or a number.
+
+**Prepare**
+
+1. Publish the SPF and DKIM records of the sender domain.
+2. Create a Novu workflow with the identifier `attention-orchestration` and one email step. The step uses `title`, `message`, `agent` and `group` from the payload.
+3. Verify the destination number in the SNS sandbox of one region.
+
+**Variables of the live tests**
+
+| Variable | Needed for | Value |
+|---|---|---|
+| `LIVE_SMTP_HOST`, `LIVE_SMTP_PORT`, `LIVE_SMTP_USERNAME`, `LIVE_SMTP_PASSWORD`, `LIVE_SMTP_SENDER` | SMTP | The mail server. The port is `587` if you do not set it. The tests require STARTTLS |
+| `LIVE_EMAIL_TO` | SMTP, Novu | The test mailbox |
+| `LIVE_NOVU_API_KEY`, `LIVE_NOVU_WORKFLOW_ID`, `LIVE_NOVU_API_URL` | Novu | The last two are optional |
+| `LIVE_AWS_REGION`, `LIVE_AWS_ACCESS_KEY_ID`, `LIVE_AWS_SECRET_ACCESS_KEY`, `LIVE_AWS_SESSION_TOKEN` | SNS | The session token is only for temporary keys |
+| `LIVE_SMS_TO` | SNS | The verified number, for example `+91...` |
+
+A test is skipped when one of its variables is not set.
+
+**Run the adapter checks**
+
+For the Go service, from `go-server/notification-service`:
+
+```bash
+go test -tags live -count=1 -run Live -v ./pkg/delivery/ ./pkg/sms/
+```
+
+With all variables set, this command sends 6 emails and 3 text messages.
+
+For the Java service, from the repository root in Git Bash:
+
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v m2cache:/root/.m2 \
+  $(env | grep -o '^LIVE_[A-Z_]*' | sed 's/^/-e /') \
+  -w /app/java-server/notification-service maven:3.9-eclipse-temurin-17 mvn -Plive test
+```
+
+With all variables set, this command sends 5 emails and 2 text messages. The profile `live` runs the live tests only.
+
+**Run the end-to-end check**
+
+1. Start the service with its usual settings (`SMTP_*`, `NOVU_*`, `SMS_*`, `AWS_*`). Set `SMTP_REQUIRE_STARTTLS=true` and `SMS_DAILY_LIMIT=5`. The Compose file holds placeholder SMTP values, so run the binary or add a local override file.
+2. Write the service log to a file.
+3. Set `LIVE_EMAIL_TO`, `LIVE_SMS_TO` and the secrets to the values that the service uses.
+4. Run the script:
+
+```bash
+python scripts/verify_delivery.py --go http://localhost:8080 --expect email,sms --send --log-file go.log
+```
+
+Without `--send`, the script sends nothing. It reads `/health` and the channel list. Add `--java <url>` for the Java service.
+
+**Check by hand**
+
+1. Open the test mailbox. Check that each message is in the inbox, not in spam. Check the SPF and DKIM results in the message headers.
+2. Open the Novu dashboard. Check that there is one subscriber for each recipient and no failed step.
+3. Daily cap: set `NOTIFY_STANDARD_CHANNELS=sms` and `SMS_DAILY_LIMIT=5`. Send 6 standard events. Five arrive. Channels > Deliveries shows the sixth as *Gave up*, with `daily limit of 5 sms messages reached`.
+4. Send one more critical event. It must arrive, because the cap does not apply to it.
+5. SNS errors: set `LIVE_SMS_TO` to a number that is not verified. Run `TestLiveSNS`. Record the status that SNS gives.
+6. Search the service log for the number. The mock gateway masks it, and no other line may hold it.
+
+Record each result in [milestone 49](milestones/milestone-49.md#phase-49c-delivery-providers).
+
 ## Backup and recovery
 
 All durable state is in PostgreSQL: events, accounts, rules, queues, feedback and tenant data. Redis holds only the dedup window and the budget counters.

@@ -469,11 +469,11 @@ sequenceDiagram
             P->>DD: Check(event)
             alt class is critical
                 P->>D: Send to email, Slack, Teams concurrently
-                alt every channel failed
+                alt one or more channels failed
                     P->>DD: Forget(key)
                     P-->>H: error
                     H-->>GH: 500 generic (GitHub will redeliver)
-                else at least one channel succeeded
+                else every channel succeeded
                     P->>P: status = sent
                 end
             else standard or background

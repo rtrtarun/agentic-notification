@@ -425,6 +425,15 @@ Claude Desktop, Cursor and other clients take the usual JSON:
 - `GET https://<service>/api/attention/status` with the API key shows the provider and a closed breaker.
 - `GET https://<service>/metrics` with the API key answers 200. The answer holds `# TYPE delivery_queue_jobs gauge`. If the `delivery_queue_jobs` line is missing, the queue read failed. See the runbook.
 
+### Delivery provider checks (milestone 49c)
+Before you rely on email, Novu or SNS, check them with real accounts. The checks send real messages and can cost money.
+
+- Adapter checks: Go tests with the build tag `live`, and the Java Maven profile `live`.
+- End-to-end check: `scripts/verify_delivery.py`.
+- The steps and the variables are in the runbook: [Check the delivery providers with real accounts](runbook.md#check-the-delivery-providers-with-real-accounts).
+
+A critical event is delivered inline on every configured channel. If one channel fails, the delivery fails in both services, and the sender sends the event again. A channel that accepted the first send then gets the message again.
+
 ### Backups (milestone 49g)
 - **Self-hosted:** schedule `scripts/backup_postgres.sh` nightly. Keep the backups 14 days, on encrypted storage, with a copy away from the database host (owner decision D9).
 - **Managed PostgreSQL (Neon, RDS):** turn on point-in-time recovery. The target RPO is 5 minutes.

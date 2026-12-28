@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49c, delivery providers, repository part (`feature/m49c-delivery-providers`; record: [milestones/milestone-49.md](milestones/milestone-49.md)). The delivery code did not change.
+  - Live checks for SMTP, Novu and Amazon SNS: Go tests with the build tag `live`, and Java tests in the Maven profile `live`. They include failure paths and a critical event. A test is skipped unless its `LIVE_*` variables are set.
+  - `scripts/verify_delivery.py` checks running services end to end. It sends real messages only with `--send`.
+  - The owner has not run the checks with real accounts yet. Finding F9 stays open.
+  - Fixed in [architecture.md](architecture.md) and [the flows](manual/flows.md): a critical delivery fails when one channel fails. The old text said that one successful channel was enough.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

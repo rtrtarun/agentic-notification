@@ -110,7 +110,7 @@ Both paths use one dispatcher, so the tools are the same.
 flowchart LR
     A["Rule: critical"] --> B["Dedup: tag a thread,<br/>never merge"]
     B --> C["Send now on every<br/>configured channel"]
-    C --> D{"one or more sent?"}
+    C --> D{"all sent?"}
     D -- yes --> E["status sent, save"]
     D -- no --> F["release dedup key,<br/>error to the caller"]
 ```
@@ -119,7 +119,7 @@ flowchart LR
 2. Dedup gives a key and a thread. The pipeline does not merge the event.
 3. The pipeline skips overrides, preferences, quiet hours, the budget and the worker.
 4. `deliverCritical` sends through all configured channels at the same time.
-5. If one channel or more accepts the message, the status is `sent`.
+5. If each channel accepts the message, the status is `sent`. If one channel fails, the delivery fails and the caller gets an error. The sender then sends the event again.
 6. The service writes a direct row to the delivery log. It never queues a critical event.
 
 **Tenant critical event.** The service reads the person's email and sends to that one address. A Slack direct message follows in the background. See [flow 18](#18-app-notification-post-v1notify).

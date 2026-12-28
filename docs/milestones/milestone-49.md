@@ -10,7 +10,7 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 |---|---|---|
 | 49a | Managed PostgreSQL and Redis; migration lock time | not started |
 | 49b | Language models: Ollama and Claude | not started |
-| 49c | Delivery providers: SMTP, Novu, SNS | not started |
+| 49c | Delivery providers: SMTP, Novu, SNS | repository part built, awaiting review; real checks not run |
 | 49d | OpenID providers: Keycloak and one hosted provider | not started |
 | 49e | SLOs, alert rules and dashboard | not started |
 | 49f | Load tests against the SLOs | not started |
@@ -177,3 +177,68 @@ The local commands: gitleaks with `GOTOOLCHAIN=go1.26.12 go run github.com/zrice
 - [ ] `MIGRATE_ON_START` defaults to `true`; nothing changes for current deployments.
 - [ ] `runtime-role.sql` gives row rights only, and contains no secret.
 - [ ] Decide when production moves to the runtime role (D5: AWS in 49j).
+
+## Phase 49c: delivery providers
+
+This pull request has the repository part only. No real provider was called.
+
+### What was built
+- **Go live tests** (build tag `live`): `pkg/delivery/live_test.go` and `pkg/sms/live_test.go`.
+  - SMTP: a send with STARTTLS required, a critical event and a wrong password.
+  - Novu: a trigger, a critical event, a wrong API key, an unknown workflow and the fallback to SMTP.
+  - SNS: an accepted signature, a wrong secret and a critical event.
+  - A critical event with real email and real SMS together.
+- **Java live tests** (tag `live`, Maven profile `live`): `application/LiveDeliveryTest.java`, with the same checks. The default build does not run them.
+- **`scripts/verify_delivery.py`:** the channel list, one channel test for each channel, a critical event that is `sent` inline, the delivery log, and a search of the service log for contact values and secrets.
+- Docs: `runbook.md` (the steps), `deployment.md`, `configuration.md`, the package READMEs and `java-service.md`.
+
+### Decisions made while building
+- **No delivery code changed.** The plan asks for error mapping for each real error. No real error is seen yet.
+- **No new contract file.** The behaviour of the services did not change.
+- **The live tests use `LIVE_*` variables, not the service settings.** A shell with service settings cannot start a real send by accident.
+- **The script sends only with `--send`.**
+- **No Mailpit profile.** Decision D2 allows it, but the plan of 49c does not name it. A local mail catcher does not prove a real provider.
+
+### Difference from the plan
+The plan says that Go counts a critical event as sent when one channel succeeds. The code does not do that. Since milestone 35, both services fail the delivery when one channel fails. The live tests and the docs follow the code. `architecture.md` and `manual/flows.md` are corrected.
+
+### Database changes
+None.
+
+### APIs
+None.
+
+### Owner actions
+1. Set up a real mailbox for the sender, with STARTTLS on port 587.
+2. Publish the SPF and DKIM records of the sender domain.
+3. Make a Novu cloud account (free tier), an API key and the workflow `attention-orchestration` with one email step.
+4. Make an AWS account or user that can publish to SNS. Keep the SMS sandbox. Choose a region.
+5. Check the rules of India for the origin of text messages (decision Q10). Verify a `+91` test number.
+6. Run the Go live tests: [runbook](../runbook.md#check-the-delivery-providers-with-real-accounts).
+7. Run the Java live tests.
+8. Run `scripts/verify_delivery.py --send` against each service, with `SMS_DAILY_LIMIT=5`.
+9. Do the manual checks of the runbook: inbox or spam, Novu subscribers, the daily cap, an unverified number and the service log.
+10. Write the results in the table below. Give each failure an ID in [implementation-sync.md](../implementation-sync.md) and a `fix/` pull request.
+
+### Results
+
+| Provider | Service | Version | Date | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|---|
+| SMTP | Go | not run | | | | |
+| SMTP | Java | not run | | | | |
+| Novu | Go | not run | | | | |
+| Novu | Java | not run | | | | |
+| SNS | Go | not run | | | | |
+| SNS | Java | not run | | | | |
+
+Finding F9 stays open for these providers until the table is complete.
+
+### To check in the real run
+- **Novu can answer 2xx and then not run the workflow** (for example, an unknown or inactive workflow). Both services read the status code only. The unknown-workflow test fails if Novu does this. Then SMTP is not used as the fallback, and the email is lost without an error. This is not confirmed.
+- **SNS has no permanent status.** Both services try again after each status that is not 2xx, for example for a number that is not verified.
+
+### Tests
+- **Unit:** no new test. No delivery code changed.
+- **Live:** skipped, because no real account is set. The script and the Go Novu test ran against local fakes on 2026-12-28.
+- **Critical path:** each live test group sends a critical event through the pipeline. The existing tests of the inline path still pass.
+- **Contract:** unchanged.

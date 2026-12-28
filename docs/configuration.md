@@ -153,3 +153,9 @@ The stdio MCP server is a separate binary that calls the service over HTTP.
 |---|---|
 | `TEST_DATABASE_URL` | PostgreSQL for `go test -tags integration`; integration tests skip without it |
 | `TEST_REDIS_URL` | Redis for the integration tests that need it |
+| `LIVE_SMTP_HOST`, `LIVE_SMTP_PORT`, `LIVE_SMTP_USERNAME`, `LIVE_SMTP_PASSWORD`, `LIVE_SMTP_SENDER`, `LIVE_EMAIL_TO` | The real mail server and test mailbox of the live checks (milestone 49c). The services do not read these variables |
+| `LIVE_NOVU_API_KEY`, `LIVE_NOVU_WORKFLOW_ID`, `LIVE_NOVU_API_URL` | The real Novu account of the live checks |
+| `LIVE_AWS_REGION`, `LIVE_AWS_ACCESS_KEY_ID`, `LIVE_AWS_SECRET_ACCESS_KEY`, `LIVE_AWS_SESSION_TOKEN`, `LIVE_SMS_TO` | The real Amazon SNS account and verified number of the live checks |
+| `VERIFY_API_KEY`, `VERIFY_WEBHOOK_SECRET` | `scripts/verify_delivery.py` only; default: the local Compose values |
+
+The live checks send real messages. The [runbook](runbook.md#check-the-delivery-providers-with-real-accounts) gives the steps.

@@ -141,4 +141,4 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Both services edit `policy_rules` and `overrides`. The service that makes a change applies it immediately. Each other replica, of both services, applies it at its next reload (`CONFIG_REFRESH_INTERVAL`, milestone 48c).
 - Traces, digests, MCP reads and explanations look at the newest 1000 events (finding F10, milestone 43). The Go service reads events of any age for them (milestones 43b and 43c).
 - Java refuses invalid UTF-8 in a request body as invalid JSON, where Go accepts it and replaces the bad bytes.
-- The SMTP provider has only had its failure path tested; Slack is tested against a local fake.
+- The SMTP, Novu and SNS providers have live checks (`mvn -Plive test`, milestone 49c). The owner has not run them yet. Slack is tested against a local fake.

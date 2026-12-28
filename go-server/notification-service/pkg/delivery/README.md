@@ -10,6 +10,9 @@ Layer 3: sends notifications. Nothing here decides *whether* to interrupt someon
 - `MultiProvider` — runs providers concurrently and joins their errors, so one failing channel never blocks a critical alert on another. Used for critical events, inline.
 - `Service` — thin wrapper used by the pipeline.
 
+## Live checks (milestone 49c)
+`live_test.go` has the build tag `live`. It sends real messages through SMTP, Novu and Amazon SNS, including a critical event through the pipeline. Each test is skipped unless its `LIVE_*` variables are set. See the runbook, "Check the delivery providers with real accounts".
+
 ## Queue (standard and background events)
 - `Outbox` — turns a processed event into one `Job` per routed, configured channel. Routes are plain configuration. Critical events are never queued; `RecordDirect` only logs them. Idempotent per event and channel.
 - `Store` — the queue. `MemoryStore` and `PostgresStore` (table `delivery_jobs`) share one contract test. Jobs are leased, so several instances can share a queue and a crashed worker's job is picked up again.
