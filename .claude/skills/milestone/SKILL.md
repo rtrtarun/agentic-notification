@@ -8,6 +8,8 @@ argument-hint: "[milestone or phase, e.g. 40a-4]"
 
 Work on: $ARGUMENTS
 
+Write every plan, report, commit message, PR description, code comment and document in ASD-STE100 Simplified Technical English (`agents.md` section 8). Tell each subagent to do the same.
+
 ## 1. Plan (no code yet)
 
 Use the `milestone-planner` subagent, or write the plan yourself, with the eight sections from `agents.md`: goals, architecture decisions, database changes, APIs, folder changes, risks, tests, acceptance criteria.

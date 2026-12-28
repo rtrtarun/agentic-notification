@@ -25,6 +25,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -67,15 +68,16 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
             + "AND (events.reserved_until IS NULL OR events.reserved_until < NOW())";
 
     /**
-     * Bounds the whole reservation, which runs before a critical send; the same limit as Go. It covers the wait for a
-     * pooled connection, the write and the read of the answer, so a hung database cannot hold the alert back.
+     * The time limit of each call before a critical send: the reads and the reservation. Go uses the same limit for the
+     * reservation. It includes the wait for a connection, the statement and the answer. A database that stops
+     * answering thus cannot hold a request thread. {@link #save} uses it as its statement limit.
      */
-    private static final int RESERVE_TIMEOUT_SECONDS = 5;
-    /** Frees the connection of a reservation that was given up on; the caller does not wait for this. */
-    private static final int RESERVE_NETWORK_TIMEOUT_MILLIS = 10_000;
-    /** Runs reservations, so the caller can stop waiting: a socket write or connect has no other deadline. */
-    private static final ExecutorService RESERVATIONS = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "event-reserve");
+    private static final int STORE_TIMEOUT_SECONDS = 5;
+    /** Releases the connection of an abandoned call. The caller does not wait for this limit. */
+    private static final int STORE_NETWORK_TIMEOUT_MILLIS = 10_000;
+    /** Runs the calls with a time limit, so the caller can stop its wait. A socket write has no other limit. */
+    private static final ExecutorService BOUNDED = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "event-store");
         t.setDaemon(true);
         return t;
     });
@@ -94,7 +96,8 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
     public void save(Event event) {
         String sql = "INSERT INTO events (" + INSERT_COLUMNS + ") VALUES (" + INSERT_VALUES + ")" + TAKE_OVER_STALE;
         String payload = payload(event);
-        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = boundedConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setQueryTimeout(STORE_TIMEOUT_SECONDS);
             bind(ps, event, status(event), payload);
             ps.executeUpdate();
         } catch (SQLException e) {
@@ -104,17 +107,18 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
 
     @Override
     public ReservationState lookup(String id) {
-        try (Connection c = dataSource.getConnection()) {
-            return lookup(c, id);
-        } catch (SQLException e) {
-            throw new PortException("look up event reservation", e);
-        }
+        return bounded("look up event reservation", () -> {
+            try (Connection c = boundedConnection()) {
+                return lookup(c, id);
+            }
+        });
     }
 
     private static ReservationState lookup(Connection c, String id) throws SQLException {
         String sql = "SELECT COALESCE(decision_status, '') = 'sending', COALESCE(reserved_until < NOW(), TRUE) "
                 + "FROM events WHERE id = ?";
         try (PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setQueryTimeout(STORE_TIMEOUT_SECONDS);
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
@@ -129,35 +133,51 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
     }
 
     /**
-     * One statement, so of any number of concurrent callers, in either service, at most one succeeds. It answers within
-     * {@link #RESERVE_TIMEOUT_SECONDS} or throws, and the pipeline then sends without the duplicate guard. A write
-     * that was given up on can still commit later; the pipeline's complete-then-save covers that.
+     * Uses one statement. Thus only one of many concurrent callers, in Go or Java, gets the reservation. It answers or
+     * throws in {@link #STORE_TIMEOUT_SECONDS} seconds. After an error, the pipeline sends without the duplicate
+     * guard. An abandoned write can commit later. The pipeline runs save and then complete for this case.
      */
     @Override
     public ReserveResult reserve(Event event, Duration lease) {
         String payload = payload(event);
         Event copy = event.copy(); // the send changes the event while an abandoned write may still read it
-        Future<ReserveResult> write = RESERVATIONS.submit(() -> write(copy, lease, payload));
+        return bounded("reserve event", () -> write(copy, lease, payload));
+    }
+
+    /** Runs a store call. Waits for it a maximum of {@link #STORE_TIMEOUT_SECONDS} seconds. */
+    private static <T> T bounded(String what, Callable<T> call) {
+        Future<T> answer = BOUNDED.submit(call);
         try {
-            return write.get(RESERVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            return answer.get(STORE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            write.cancel(true);
-            throw new PortException("reserve event: no answer in " + RESERVE_TIMEOUT_SECONDS + " seconds", e);
+            answer.cancel(true);
+            throw new PortException(what + ": no answer in " + STORE_TIMEOUT_SECONDS + " seconds", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new PortException("reserve event: interrupted", e);
+            throw new PortException(what + ": interrupted", e);
         } catch (ExecutionException e) {
-            throw new PortException("reserve event", e.getCause());
+            throw new PortException(what, e.getCause());
         }
+    }
+
+    /** Gets a connection with a network timeout, for calls that must have a time limit. */
+    private Connection boundedConnection() throws SQLException {
+        Connection c = dataSource.getConnection();
+        try {
+            c.setNetworkTimeout(Runnable::run, STORE_NETWORK_TIMEOUT_MILLIS); // the pool restores it on return
+        } catch (SQLException e) {
+            c.close();
+            throw e;
+        }
+        return c;
     }
 
     private ReserveResult write(Event event, Duration lease, String payload) throws SQLException {
         String sql = "INSERT INTO events (" + INSERT_COLUMNS + ", reserved_until) VALUES (" + INSERT_VALUES
                 + ", NOW() + ? * INTERVAL '1 microsecond')" + TAKE_OVER_STALE + " RETURNING id";
-        try (Connection c = dataSource.getConnection()) {
-            c.setNetworkTimeout(Runnable::run, RESERVE_NETWORK_TIMEOUT_MILLIS); // the pool restores it on return
+        try (Connection c = boundedConnection()) {
             try (PreparedStatement ps = c.prepareStatement(sql)) {
-                ps.setQueryTimeout(RESERVE_TIMEOUT_SECONDS);
+                ps.setQueryTimeout(STORE_TIMEOUT_SECONDS);
                 bind(ps, event, Status.SENDING, payload);
                 ps.setLong(18, lease.dividedBy(ChronoUnit.MICROS.getDuration()));
                 try (ResultSet rs = ps.executeQuery()) {
@@ -249,15 +269,16 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
 
     @Override
     public boolean exists(String id) {
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement("SELECT 1 FROM events WHERE id = ?")) {
-            ps.setString(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next();
+        return bounded("check event exists", () -> {
+            try (Connection c = boundedConnection();
+                 PreparedStatement ps = c.prepareStatement("SELECT 1 FROM events WHERE id = ?")) {
+                ps.setQueryTimeout(STORE_TIMEOUT_SECONDS);
+                ps.setString(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next();
+                }
             }
-        } catch (SQLException e) {
-            throw new PortException("check event exists", e);
-        }
+        });
     }
 
     @Override
