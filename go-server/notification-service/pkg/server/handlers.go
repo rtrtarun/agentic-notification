@@ -130,6 +130,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	var background sync.WaitGroup
+	s.keepConfigFresh(ctx, &background)
 	if s.purger != nil && s.cfg.EventRetention > 0 {
 		background.Add(1)
 		go func() {

@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -56,13 +57,15 @@ type Service struct {
 	store   Store
 	applier Applier
 	newID   func() string
-	mu      sync.Mutex // serialises read-modify-write cycles
+	mu      sync.Mutex    // serialises read-modify-write cycles and reloads
+	applied []policy.Rule // the list the applier holds; guarded by mu
+	logger  *slog.Logger
 }
 
 // NewService loads the stored rules, seeds them from seed when the store is
 // empty, adds any locked seed rule that is missing, and hands the result to the engine.
 func NewService(ctx context.Context, store Store, applier Applier, seed []policy.Rule) (*Service, error) {
-	s := &Service{store: store, applier: applier, newID: randomID}
+	s := &Service{store: store, applier: applier, newID: randomID, logger: slog.Default()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -76,7 +79,7 @@ func NewService(ctx context.Context, store Store, applier Applier, seed []policy
 			return nil, fmt.Errorf("seed rules: %w", err)
 		}
 	}
-	applier.SetRules(merged)
+	s.apply(merged)
 	return s, nil
 }
 
@@ -258,7 +261,7 @@ func (s *Service) save(ctx context.Context, list []policy.Rule) error {
 	if err := s.store.Replace(ctx, list); err != nil {
 		return err
 	}
-	s.applier.SetRules(list)
+	s.apply(list)
 	return nil
 }
 

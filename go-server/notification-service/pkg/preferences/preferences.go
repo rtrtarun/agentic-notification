@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"strings"
 	"sync"
@@ -216,13 +217,15 @@ type Service struct {
 	store    Store
 	personal PersonalStore
 	now      func() time.Time
+	writeMu  sync.Mutex // serialises writes and reloads, so a reload never overwrites a newer write
 	mu       sync.RWMutex
 	cur      Preferences
+	logger   *slog.Logger
 }
 
 // NewService loads the stored preferences, or the defaults when there are none.
 func NewService(ctx context.Context, store Store) (*Service, error) {
-	s := &Service{store: store, now: func() time.Time { return time.Now().UTC() }}
+	s := &Service{store: store, now: func() time.Time { return time.Now().UTC() }, logger: slog.Default()}
 	cur, ok, err := store.Load(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load preferences: %w", err)
@@ -254,6 +257,8 @@ func (s *Service) Update(ctx context.Context, in Preferences) (Preferences, erro
 		return Preferences{}, err
 	}
 	next.UpdatedAt = s.now()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if err := s.store.Save(ctx, next); err != nil {
 		return Preferences{}, err
 	}

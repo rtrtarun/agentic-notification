@@ -407,3 +407,33 @@ func TestActionsCallbackSettings(t *testing.T) {
 		t.Fatal("a bad ACTIONS_CALLBACK_ALLOW_INSECURE must be refused")
 	}
 }
+
+func TestLoadConfigReadsTheConfigRefreshInterval(t *testing.T) {
+	tests := []struct {
+		value string
+		want  time.Duration
+		bad   bool
+	}{
+		{value: "", want: 10 * time.Second},
+		{value: "0", want: 0},
+		{value: "1s", want: time.Second},
+		{value: "500ms", bad: true},
+		{value: "-1s", bad: true},
+		{value: "soon", bad: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Setenv("CONFIG_REFRESH_INTERVAL", tt.value)
+			cfg, err := LoadConfig()
+			if tt.bad {
+				if err == nil {
+					t.Fatal("want an error")
+				}
+				return
+			}
+			if err != nil || cfg.ConfigRefreshInterval != tt.want {
+				t.Fatalf("want %v, got err %v", tt.want, err)
+			}
+		})
+	}
+}

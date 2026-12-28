@@ -2,12 +2,13 @@
 
 Plan: [milestone-43-plan.md](milestone-43-plan.md) (approved 2026-12-05). Phases 43a to 43h, one PR each.
 
-This record describes phases 43a and 43b. It does not record the status of the other phases.
+This record describes phases 43a, 43b, 43c and 43d. It does not record the status of the other phases.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 43a | Java event retention | merged (PR #84) |
-| 43b | Go, finding F10, part 1: event by id, by ids and keyset page | built, awaiting review |
+| 43b | Go, finding F10, part 1: event by id, by ids and keyset page | merged (PR #75) |
+| 43c | Go, finding F10, part 2: traces, digests, integrations | merged (PR #91) |
 
 ## Phase 43a: what was built
 
@@ -100,6 +101,69 @@ The lock comes from the `ALTER TABLE events` statements earlier in the same tran
 - [ ] Older events are reachable, and the contract files do not change.
 - [ ] The migration and the isolation cases pass in CI.
 - [ ] The change in learning and tuning for large data is acceptable.
+
+## Phase 43c: what was built
+
+**Behaviour.** These readers no longer read the newest 1,000 events. They reach events of any age.
+
+| Reader | Read |
+|---|---|
+| `GET /api/traces` | `RecentTraceIDs`, then `TraceSteps` |
+| `GET /api/traces/{id}` | `TraceSteps` |
+| The digest generator | `Held` |
+| `GET /api/integrations` | `SourceSummary` |
+
+- Response shapes and status codes do not change.
+- A run has no step limit and no `truncated` flag (owner decision 43c Q1).
+- `Held` returns events with status `digest`, `delayed` or `budget_exceeded`, created in `(from, to]`. It never returns a `critical` event or a merged repeat. The generator removes them again.
+- A digest holds a maximum of 500 events. The next digest holds the rest.
+- A personal digest applies the choices of the person after the read. Thus it can hold fewer than 500 events. If the choices remove a full set of 500, the generator reads the next set.
+- The end time of a digest window now has microsecond precision.
+
+**Code.** `pkg/event` (`ReportReader` in `report.go` and `postgres_report.go`). `Repository` includes `ReportReader`. `pkg/attention` (`digest.go`). `pkg/integrations` (`GitHub` takes an `event.SourceSummary`). `pkg/server` (`agent_handlers.go`, `channels_handlers.go`). `traces.Group` and `traces.Find` do not change.
+
+**Tenant filter.** The four methods read tenant `default` only. They have no exception. The isolation test has a case for each method.
+
+**Database changes.** Three statements at the end of `pkg/db/migrate.go` (owner `pkg/event`). They are additive and idempotent.
+
+- `CREATE INDEX IF NOT EXISTS events_trace_steps_idx ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL`
+- `CREATE INDEX IF NOT EXISTS events_held_idx ON events (tenant_id, created_at) WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical'`
+- `CREATE INDEX IF NOT EXISTS events_source_idx ON events (tenant_id, source, created_at DESC)`
+
+The migration builds them in its transaction. On a test machine, the three builds took about 1.8 seconds for 100,000 events. [The runbook](../runbook.md#deploying) tells you how to build them before the upgrade. Java adds nothing.
+
+**Tests.**
+
+- `reportContract` on the memory store and on PostgreSQL.
+- An equivalence test for 300 events on both stores. It compares the new reads with the old algorithm.
+- A PostgreSQL test with more than 1,500 events. A run with an old first step shows in full. A digest includes an old held event. Integrations count all events. A `critical` row with status `digest` does not show in the digest.
+- A test that a `critical` event is sent and is not in the next digest.
+- Digest tests for a store that returns `critical` events, and for a person who excludes a full set.
+- A test of the query plans of `TraceSteps`, `Held` and the last event of a source.
+- All contract files pass without a change.
+
+**Benchmark.** `BenchmarkReports`, mean time of one read on the owner's machine:
+
+| Events | Traces list (30 runs and their steps) | Held (501 events maximum) | Source summary |
+|---|---|---|---|
+| 1,000 | 13 ms | 4 ms | 5 ms |
+| 10,000 | 22 ms | 7 ms | 21 ms |
+| 100,000 | 76 ms | 10 ms | 72 ms |
+
+**Difference from the plan.** The plan expects flat benchmarks. The traces list and the source summary are not flat. The traces list reads each event that has a run id to find the newest runs. The source summary counts each event of the source. Both times grow with the table.
+
+**Known limits.**
+
+- The traces list loads all steps of the listed runs (a maximum of 100 runs). Very long runs use much memory.
+- When more than 500 events are held, a digest ends at the time of event 500. Other held events with exactly that time do not go into a digest. This behaviour is older than this phase.
+
+**Not done.** `-race` did not run, because the machine has no cgo. CI runs it.
+
+## Review checklist (43c)
+- [ ] No reader in this phase uses `List`.
+- [ ] A digest does not include a `critical` event.
+- [ ] The migration and the isolation cases pass in CI.
+- [ ] The growth of the traces list and the source summary times is acceptable.
 
 ## Phase 43d: what was built
 

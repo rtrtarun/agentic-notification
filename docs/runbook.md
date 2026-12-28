@@ -50,7 +50,11 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 ### People cannot sign in
 - **Wrong password:** the answer is the same for every cause (`incorrect email or password`). After five failures an account is locked for fifteen minutes (`429`); the sign-in log shows `login.locked`.
 - **"Waiting for approval" / "not approved":** a sign-up is pending until an admin approves it on the Users screen (or `PATCH /api/users/{id}` with `{"status":"active"}`). Only the right password shows this message.
-- **Signs in and returns to the sign-in page:** the browser did not keep the session cookie. The console says so. With the console and the service on different sites, set `AUTH_COOKIE_SAMESITE=none` on the service (it forces `Secure`) or host both on one site. Safari and some privacy settings block third-party cookies even then.
+- **Signs in and returns to the sign-in page (people can't stay signed in):** the browser did not keep the session cookie. The console says so.
+  - Look for a start-up warning that starts with `AUTH_COOKIE_SAMESITE=none:`. It shows that the console and the service are on different sites. Safari and strict privacy settings block that cookie.
+  - The fix is one site: for example `console.<domain>` and `api.<domain>`, with `AUTH_COOKIE_SAMESITE=lax`. Follow [Console and API on one site](deployment.md#console-and-api-on-one-site).
+  - As a temporary step, set `AUTH_COOKIE_SAMESITE=none` (it forces `Secure`). Some browsers still block the cookie.
+  - On one site, make sure that `CORS_ALLOWED_ORIGINS` is the exact console origin, for example `https://console.<domain>`.
 - **Sign-up answers 404:** `AUTH_SIGNUP` is unset (off). Set `AUTH_SIGNUP=approval`. **429:** too many sign-up requests from one address in an hour; behind a proxy everyone shares one address (finding F11).
 - **Locked out of every admin:** the bootstrap admin is only created when there are no accounts. Use the API key to `PATCH /api/users/{id}` (a new password, or re-enable the account).
 
@@ -156,7 +160,18 @@ The Java service runs the same purge (milestone 43a). It is safe to run both pur
 Body over `MAX_BODY_BYTES` (default 1 MiB). GitHub payloads are capped at 25 MB by GitHub; raise the limit only if you receive such events.
 
 ### Rules edits do not seem to apply
-Rules are stored in the `policy_rules` table and edited in the console (Rules and Workflows). `RULES_PATH` or the built-in defaults only **seed an empty table**; after the first start the stored rules win, so editing `rules.yaml` alone changes nothing. The one exception: a `locked: true` rule in the file that is missing from the table is added back at start-up. To start over, `DELETE FROM policy_rules;` and restart.
+Rules are stored in the `policy_rules` table and edited in the console (Rules and Workflows). `RULES_PATH` or the built-in defaults only **seed an empty table**; after the first start the stored rules win, so editing `rules.yaml` alone changes nothing. The one exception: a `locked: true` rule in the file that is missing from the table is added back at start-up. To start over, `DELETE FROM policy_rules;` and restart. Restart **all** replicas of both services, and do not edit rules before the restart is complete.
+
+A change on one replica reaches the other replicas at their next reload (`CONFIG_REFRESH_INTERVAL`, default 10 seconds). If a change does not arrive, look for these log messages:
+
+- `reloading the rules failed; keeping the rules in force` (Java: `reloading failed; keeping the last good set`). The `error` field gives the cause. Make sure that the database answers.
+- `error` = `the stored rules lack a locked rule that is in force`. A person or a script changed `policy_rules` directly, or the replicas have different rules files. The replica that writes this warning still uses the protected rules. Do these steps:
+    1. Do not restart a replica. Do not edit rules in the console.
+    2. Compare `policy_rules` with the rules file.
+    3. Repair `policy_rules`. Make each locked rule locked, enabled and equal to the rule in the file.
+    4. Make sure that the warning stops.
+    5. Restart a replica only after the repair, if a restart is still necessary.
+- A restart does not repair the table. At start, the service adds only a locked rule whose name is missing. It accepts a rule that is unlocked, disabled or changed.
 
 ### Live updates show "Reconnecting"
 The console reads `GET /api/stream` (server-sent events) and falls back to polling every 15 seconds, so nothing is lost while it reconnects. Behind a reverse proxy the stream needs response buffering off and a read timeout above 60 seconds (the service already sends `X-Accel-Buffering: no` and a heartbeat every 25 seconds). A wrong API key or a `503` makes the console retry slowly on purpose. The broker is in process: with several replicas a console hears about events handled by the replica it is connected to, and polling covers the rest. At most 100 streams are accepted per replica (`503` with `Retry-After` beyond that).
@@ -174,7 +189,7 @@ Check `NOTIFY_STANDARD_CHANNELS` (empty means standard events are only recorded)
 `SMS_GATEWAY=mock` only logs (the Channels screen shows "Mock"). For production set `SMS_GATEWAY=sns` with `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (SNS must be out of the SMS sandbox for the account), or `http` with `SMS_HTTP_URL`, `SMS_HTTP_HEADERS` and `SMS_HTTP_BODY`. Numbers are E.164 and come only from `SMS_RECIPIENTS`. `SMS_DAILY_LIMIT` (default 50) caps queued texts per UTC day; critical events are never capped.
 
 ### Signing in and accounts
-Set `AUTH_BOOTSTRAP_EMAIL` and `AUTH_BOOTSTRAP_PASSWORD` once to create the first admin (nothing happens if an account already exists). People then sign in at the console; admins add others under Users & Access. A person who is locked out waits fifteen minutes; an admin can reset their password. If the only admin is lost, add a new database row or start a fresh service with the bootstrap settings and an empty `users` table. For a browser on another site than the service set `AUTH_COOKIE_SAMESITE=none` (this forces `Secure`, so HTTPS is required) and list the console's origin in `CORS_ALLOWED_ORIGINS`.
+Set `AUTH_BOOTSTRAP_EMAIL` and `AUTH_BOOTSTRAP_PASSWORD` once to create the first admin (nothing happens if an account already exists). People then sign in at the console; admins add others under Users & Access. A person who is locked out waits fifteen minutes; an admin can reset their password. If the only admin is lost, add a new database row or start a fresh service with the bootstrap settings and an empty `users` table. List the console's origin in `CORS_ALLOWED_ORIGINS`. Put the console and the service on one site, so the default `AUTH_COOKIE_SAMESITE=lax` works ([one site](deployment.md#console-and-api-on-one-site)). `none` is only for two sites; it forces `Secure` and the service logs a warning at start-up.
 
 ### Single sign-on (Microsoft Entra ID)
 Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the service log, never in the address.
@@ -256,6 +271,34 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS event_trail_at_idx ON event_trail (at DE
 ```
 
 Then make sure that each index is valid, as in step 2 above.
+
+**Upgrade to milestone 43c.** The migration builds the indexes `events_trace_steps_idx`, `events_held_idx` and `events_source_idx`.
+
+- The wait is as for milestone 43b. The three builds add about 1.8 seconds for each 100,000 events (measured on a test machine).
+
+To prevent the long wait, build the indexes before the upgrade.
+
+1. Run each statement outside a transaction. Do not change the definitions:
+
+   ```sql
+   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_trace_steps_idx
+     ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL;
+   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_held_idx
+     ON events (tenant_id, created_at)
+     WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical';
+   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_source_idx
+     ON events (tenant_id, source, created_at DESC);
+   ```
+
+2. Make sure that each index is valid. Each result must be `t`:
+
+   ```sql
+   SELECT indexrelid::regclass, indisvalid FROM pg_index
+    WHERE indexrelid::regclass::text IN ('events_trace_steps_idx', 'events_held_idx', 'events_source_idx');
+   ```
+
+3. If a result is `f`, run `DROP INDEX CONCURRENTLY` for that index. Then do step 1 again.
+4. Upgrade the service.
 
 ## Backup and recovery
 

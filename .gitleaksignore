@@ -21,3 +21,6 @@ c3d5ef0bd3e60e136495687218b03350efca29ad:sdk/typescript/example.ts:curl-auth-hea
 # The local example key `audit-key` in a command of the 46a audit record (branch chore/m46a-audit, not
 # merged when this list was made). Listed so that the merge of that branch does not fail this scan.
 cdfbf502b763c43723f43150d3c36f972b67da10:docs/milestones/milestone-46.md:curl-auth-header:293
+# Fake sentinel values in the 45h start-up log tests. The tests prove that these values never appear in a log line.
+e97fa2ff8da64737c83bbc35d5c473e0421c8b67:go-server/notification-service/pkg/server/auth_setup_test.go:generic-api-key:18
+e97fa2ff8da64737c83bbc35d5c473e0421c8b67:java-server/notification-service/src/test/java/com/agentpulse/notification/application/AccountsTest.java:generic-api-key:303

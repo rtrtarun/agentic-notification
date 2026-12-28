@@ -14,7 +14,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * The "always notify" and "never notify" choices people make from feedback. They are plain, visible rules in the
@@ -77,16 +76,19 @@ public final class Overrides {
         void delete(String id);
     }
 
-    /** Serves decisions from a cached copy, so deciding costs no query. The cache is per process. */
+    /**
+     * Serves decisions from a cached copy, so deciding costs no query. The cache is per process: a change made by
+     * another replica arrives with {@link #refresh()}.
+     */
     public static final class Service {
         private final Store store;
         private final Clock clock;
-        private final List<Override> list;
+        private volatile List<Override> list; // immutable; replaced whole, so a decision never sees half a change
 
         public Service(Store store, Clock clock) {
             this.store = store;
             this.clock = clock;
-            this.list = new CopyOnWriteArrayList<>(store.load());
+            this.list = List.copyOf(store.load());
         }
 
         /** Every override, newest first. */
@@ -110,16 +112,18 @@ public final class Overrides {
                     StoredText.clean(in.note()).strip(), null);
             validate(o);
             Override saved = store.save(o.withIdAndTime(newId(), clock.instant()));
+            List<Override> next = new ArrayList<>(list);
             boolean replaced = false;
-            for (int i = 0; i < list.size(); i++) {
-                if (scopeKey(list.get(i)).equals(scopeKey(saved))) {
-                    list.set(i, saved);
+            for (int i = 0; i < next.size(); i++) {
+                if (scopeKey(next.get(i)).equals(scopeKey(saved))) {
+                    next.set(i, saved);
                     replaced = true;
                 }
             }
             if (!replaced) {
-                list.add(saved);
+                next.add(saved);
             }
+            list = List.copyOf(next);
             return saved;
         }
 
@@ -133,7 +137,26 @@ public final class Overrides {
         /** Removes an override. */
         public synchronized void delete(String id) {
             store.delete(id);
-            list.removeIf(o -> o.id().equals(id));
+            list = list.stream().filter(o -> !o.id().equals(id)).toList();
+        }
+
+        /**
+         * Reads the stored overrides and swaps the cache when they changed. A failed read leaves the cache.
+         *
+         * @return whether the cache changed
+         */
+        public synchronized boolean refresh() {
+            List<Override> next = List.copyOf(store.load());
+            if (byId(next).equals(byId(list))) {
+                return false;
+            }
+            list = next;
+            return true;
+        }
+
+        /** The overrides in one order, so the order the store returns them in does not count as a change. */
+        private static List<Override> byId(List<Override> overrides) {
+            return overrides.stream().sorted(Comparator.comparing(Override::id)).toList();
         }
 
         /**

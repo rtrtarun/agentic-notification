@@ -25,6 +25,8 @@ const (
 	DefaultDBMaxOpenConns  = 25
 	DefaultDBMaxIdleConns  = 5
 	DefaultDBConnLifetime  = 30 * time.Minute
+	DefaultConfigRefresh   = 10 * time.Second
+	minConfigRefresh       = time.Second
 	defaultWebhookHostList = "hooks.slack.com,outlook.office.com,outlook.office365.com,*.webhook.office.com"
 )
 
@@ -179,13 +181,16 @@ type Config struct {
 	// SlackBotToken is the bot token (xoxb-..., never logged) that sends direct messages to app
 	// users; unset means no Slack direct messages. SlackAPIURL is Slack's API base, only ever
 	// changed in tests (milestone 40d-2).
-	SlackBotToken     string
-	SlackAPIURL       string
-	EventRetention    time.Duration
-	DBMaxOpenConns    int
-	DBMaxIdleConns    int
-	DBConnMaxLifetime time.Duration
-	LogLevel          slog.Level
+	SlackBotToken  string
+	SlackAPIURL    string
+	EventRetention time.Duration
+	// ConfigRefreshInterval is how often the cached rules, overrides and workspace preferences
+	// are reloaded from the store. Zero turns the reload off.
+	ConfigRefreshInterval time.Duration
+	DBMaxOpenConns        int
+	DBMaxIdleConns        int
+	DBConnMaxLifetime     time.Duration
+	LogLevel              slog.Level
 }
 
 // LoadConfig reads configuration from the environment and validates it.
@@ -213,6 +218,12 @@ func LoadConfig() (*Config, error) {
 	// Zero disables retention, so zero is a legal value here.
 	if cfg.EventRetention, err = envDuration("EVENT_RETENTION", DefaultEventRetention, true); err != nil {
 		return nil, err
+	}
+	if cfg.ConfigRefreshInterval, err = envDuration("CONFIG_REFRESH_INTERVAL", DefaultConfigRefresh, true); err != nil {
+		return nil, err
+	}
+	if cfg.ConfigRefreshInterval > 0 && cfg.ConfigRefreshInterval < minConfigRefresh {
+		return nil, fmt.Errorf("invalid CONFIG_REFRESH_INTERVAL: at least %s, or 0 to turn it off", minConfigRefresh)
 	}
 	if cfg.DBConnMaxLifetime, err = envDuration("DB_CONN_MAX_LIFETIME", DefaultDBConnLifetime, false); err != nil {
 		return nil, err

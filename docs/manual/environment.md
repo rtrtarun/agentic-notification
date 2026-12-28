@@ -53,6 +53,7 @@ All other variables have a safe default.
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate. | Increase it for noisy sources. | A long window merges more events. It never merges a critical event. |
 | `RULES_PATH` | built-in rules | A YAML rules file. The service checks the attention classes. | To start with your own rules. | After the first start, the stored rules win. |
 | `MIGRATE_ON_START` | `true` | The Go service creates or updates the schema at start. | Set `false` when the service uses a runtime database role without DDL rights (`deploy/postgres/runtime-role.sql`). | With `false`, run `cmd/migrate` before each rollout. Otherwise the service starts on an old schema. |
+| `CONFIG_REFRESH_INTERVAL` | `10s` | How often a replica reloads the rules, the overrides and (Go only) the workspace preferences. `0` stops the reload. Minimum `1s`. | Decrease it if a change must reach the other replicas faster. | Each replica sends three queries in each interval (Java sends two). With `0`, a replica does not see the changes of other replicas until it restarts. |
 | `DISPATCHER_ENABLED` | `true` | Runs the delivery queue worker. | Set `false` on one service when the Go and Java services share a database. | Tenant email that is not critical needs it on one Go replica or more. |
 
 ## Delivery
@@ -121,7 +122,7 @@ All other variables have a safe default.
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. An admin must approve it. | To let a team ask for access. | |
 | `AUTH_SESSION_TTL` | `12h` | The length of a session. | | A long value keeps a stolen cookie valid for longer. |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false`. | Set `true` behind a TLS proxy. | `false` sends the cookie over plain HTTP. |
-| `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. | `none` when the console and the service are on different sites. | `none` forces `Secure`. |
+| `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. | Keep `lax` with the console and the service on one site ([one site](../deployment.md#console-and-api-on-one-site)). Use `none` only for two sites. | `none` forces `Secure`. Safari and strict privacy settings can block the cookie. The service logs a warning at start-up. |
 | `AUTH_SECRET` (**secret**) | random at each start | Signs the single sign-on state. | Always, with single sign-on. | Without it, a sign-in fails after a restart or on a different replica. |
 | `PUBLIC_URL` | none | The address of the service, for single sign-on. | With single sign-on. | |
 | `CONSOLE_URL` | none | Where single sign-on sends the person after sign-in. | With single sign-on. | |

@@ -36,6 +36,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate |
 | `RULES_PATH` | built-in rules | YAML policy rules (attention classes are validated) |
+| `CONFIG_REFRESH_INTERVAL` | `10s` | How often a replica reloads the rules, the overrides and (Go only) the workspace preferences from the store. `0` turns the reload off; then a change on one replica reaches the others at their restart. Minimum `1s`. Both services |
 | `DISPATCHER_ENABLED` | `true` | Runs the delivery queue worker. Set `false` on one of two services sharing a database. Tenant email that is not critical needs it on at least one Go replica |
 
 ## Delivery
@@ -103,7 +104,7 @@ The API key keeps working alongside accounts.
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. A sign-up gets no session or data until an admin approves it |
 | `AUTH_SESSION_TTL` | `12h` | Session length |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false` |
-| `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Use `none` when the console and the service are on different sites (it forces `Secure`) |
+| `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Put the console and the service on one site and keep `lax` ([one site](deployment.md#console-and-api-on-one-site)). Use `none` only when they are on different sites. `none` forces `Secure`, Safari can still block the cookie, and Go and Java log a warning at start-up |
 | `AUTH_SECRET` | random at each start | Signs single sign-on state. Set it when single sign-on is on, or a sign-in in progress fails across a restart or between replicas |
 | `PUBLIC_URL` | none | The service's own address, for single sign-on redirects |
 | `CONSOLE_URL` | none | Where single sign-on returns the person to |
