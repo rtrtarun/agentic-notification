@@ -95,7 +95,16 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | Real Ollama, Claude, Novu, SNS, OpenID provider | **Not verified.** Fakes and replay tests only (milestone 49) |
 | Real MCP client, real collector and trace viewer | **Verified 2026-11-21 (slice 39d)** in Docker Compose: Claude Code 2.1.328 (`claude mcp add`, `claude -p`) and MCP Inspector 2.16.0 (CLI) called all four tools through the stdio server against Go and against Java; `scripts/verify_jaeger.py` read both services' spans back from Jaeger 2.11.0, including one trace across both. Details in [milestones/milestone-39.md](milestones/milestone-39.md#slice-39d-real-client-verification) |
 
-Coverage is below 80 percent locally in `db`, `event`, `feedback`, `inbox`, `mail`, `delivery`, `rules` and `auth` (mostly PostgreSQL code only the integration tests reach); raising them is housekeeping in milestone 46. New code lands at 80 percent or more.
+**Go coverage (milestone 46c).** CI measures coverage with `-race` and the integration tests. There are two gates:
+
+- The total coverage is 80 percent or more.
+- Each package is 80 percent or more, or it is in `go-server/notification-service/coverage-exceptions.txt`.
+
+The script `scripts/coverage-gate.sh` in the service directory applies the second gate. It writes the table to the job summary.
+
+The exceptions are `cmd/migrate`, `cmd/notification-service` and `pkg/db/dbtest`.
+
+Without PostgreSQL, these packages are below 80 percent: `auth`, `db`, `event`, `feedback`, `inbox`, `learning`, `overrides` and `rules`. They reach the minimum with the integration tests, so they are not exceptions. Thus, a unit test run alone does not show the CI result.
 
 ## 5. Open questions for the owner
 1. **Default budget.** `ATTENTION_BUDGET_PER_HOUR=10` quietly holds events in busy workspaces after an upgrade. Keep it, or default to 0 and announce it?

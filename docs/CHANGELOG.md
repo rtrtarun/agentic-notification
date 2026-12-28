@@ -12,6 +12,12 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - In Java, `save` now has a statement limit of 5 seconds.
   - In Go and Java, when the reservation fails, the service now runs `save` before `complete` after the send. Before, a late reservation commit could leave a sent alert with the status `sending`.
   - No API, database or contract change.
+- Milestone 46c: Go coverage for each package (`chore/m46c-coverage`; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
+  - The CI job `go-service` writes a coverage table for each package to the job summary.
+  - CI now fails if a Go package is below 80 percent. The total gate of 80 percent stays.
+  - `go-server/notification-service/coverage-exceptions.txt` lists the exceptions, and each one has a reason.
+  - New tests are in `cmd/mcp-server`, `pkg/mail` and `pkg/util`.
+  - No product code, database or API change.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.
