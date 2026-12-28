@@ -1,6 +1,6 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 20 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
+The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 31 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
 
 ## What it does today
 Each item works as in Go; the milestone and contract file that prove it are in brackets.
@@ -45,6 +45,10 @@ Each item works as in Go; the milestone and contract file that prove it are in b
   - A queue that cannot be read in 2 seconds leaves out only the gauge.
   - `Authorization: Bearer <key>` works on each protected route, as in Go. `X-API-Key` wins when a request has both.
   - The counters only observe. They do not change a decision.
+- **Analytics and activity** (42c; file 31):
+  - `GET /api/analytics?range=24h|7d|30d` and `GET /api/activity?limit=1..200` answer as in Go.
+  - The numbers come from the newest 1000 events of the console workspace.
+  - The service reads the inbox state and the action trail that the Go service writes. It does not write them.
 - **Event retention** (43a):
   - The service deletes events older than `EVENT_RETENTION` (default 90 days). It does this at the start, then each hour.
   - `0` turns retention off. Without `DATABASE_URL` the service deletes nothing, as in Go.
@@ -57,7 +61,7 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 - **Other API:** `GET /health` and `GET /healthz` (open; returns `version`), `GET /events` (cursor-compatible with Go), the rules API (`/api/rules`, `/reorder`, `/test`), `GET /api/policies`, `GET /api/deliveries`, `POST /api/deliveries/{id}/retry`.
 
 ## What it does not do yet (Go only)
-Analytics and activity, the interactive API reference (`/docs`, `/openapi.json`), the inbox, single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
+The interactive API reference (`/docs`, `/openapi.json`), the inbox, single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
 ## Open items
 
@@ -71,12 +75,12 @@ com.agentpulse.notification
   application/      Pipeline, PolicyEngine, Predicates, RulesLoader, RulesService, GitHubNormalizer, Dedup,
                     Notify, Delivery, QueueOutbox, Dispatcher, Targets, Accounts, Overrides, Feedback,
                     Heuristic, GuardedClassifier, Digests, Budgets, Learning, Tuning, AgentEvents, Traces,
-                    Mcp, RawJson, Telemetry, Channels, Retention, and the Ports (interfaces)
+                    Mcp, RawJson, Telemetry, Channels, InboxItems, Insights, Retention, and the Ports (interfaces)
   infrastructure/   Config, Database, the PostgreSQL stores (events, rules, deliveries, accounts, feedback,
-                    digests, learning, tuning), RedisDeduper, JedisKeyStore, the memory stores, Providers
+                    digests, learning, tuning, inbox state), RedisDeduper, JedisKeyStore, the memory stores, Providers
                     (SMTP, Novu, Slack, Teams), SmsGateways (mock, HTTP, SNS), OtlpExporter, Metrics
   interfaces/       HttpApi (routing), ApiSupport (auth, bodies), NotifyApi, RulesApi, DeliveriesApi, AuthApi,
-                    FeedbackApi, AttentionApi, LearningApi, TuningApi, AgentApi, McpApi, ChannelsApi, MetricsApi, Routes, Signature, Cursor, Query
+                    FeedbackApi, AttentionApi, LearningApi, TuningApi, AgentApi, McpApi, ChannelsApi, MetricsApi, InsightsApi, Routes, Signature, Cursor, Query
   Main              the only place concrete classes are built
 ```
 - Plain JDK `HttpServer`, Jackson, HikariCP, Jedis and BouncyCastle (argon2id); no Spring.
@@ -110,15 +114,16 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 `mvn verify` passes with no database: the PostgreSQL classes and the Redis adapter are outside the 80 percent gate and their tests skip. Set `TEST_DATABASE_URL` (a database migrated by the Go `cmd/migrate`) and `TEST_REDIS_URL` to run them; CI always does.
 
 ## Tests
-- Milestone 45b, offline: **559 tests, 5 skipped** (the PostgreSQL and Redis ones), 92.0 percent of lines.
-- Milestone 45b, with PostgreSQL 16 and Redis 7: **609 tests, none skipped**.
+- Milestone 45b, offline: **578 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.9 percent of lines.
+- Milestone 45b, with PostgreSQL 16 and Redis 7: **629 tests, none skipped**.
+- Offline (milestone 42c): **550 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.7 percent of lines.
 - Offline (milestone 43a): **538 tests, 5 skipped, 91.8 percent of lines**.
 - With PostgreSQL 16 and Redis 7 (milestone 43a): **578 tests, none skipped, 95.4 percent of lines**.
 - Offline (milestone 45f): **508 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.5 percent of lines.
 - Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (31 cases): a purge that never ends and a collector that never answers do not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go: 20 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog). A step with `"goOnly": true` is also reported as skipped. One step has it: the console preferences step in file 13.
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go: 22 run. Files marked `"goOnly": true` (19 to 27, the `/v1` tenant API, milestone 40; and 33, rate limits, until milestone 45e) are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`), so a Go-only file never fails Java's build and never goes unnoticed. Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog). A step with `"goOnly": true` is also reported as skipped. One step has it: the console preferences step in file 13.
 - CI: the `java-service` job is green on PR #20 (39a) and PR #21 (39b).
 
 ## Known behaviours

@@ -3,6 +3,7 @@ package com.agentpulse.notification.infrastructure;
 import com.agentpulse.notification.application.Delivery;
 import com.agentpulse.notification.application.Digests;
 import com.agentpulse.notification.application.Feedback;
+import com.agentpulse.notification.application.InboxItems;
 import com.agentpulse.notification.application.Learning;
 import com.agentpulse.notification.application.Overrides;
 import com.agentpulse.notification.application.Tuning;
@@ -61,6 +62,16 @@ class PostgresTenantIsolationTest {
         execute("INSERT INTO delivery_jobs (id, event_id, channel, title, status, next_attempt_at, tenant_id) VALUES ('" + THEIRS
                 + "-dead','" + THEIRS + "','slack','t','dead',NOW(),'acme')");
 
+        // What the Go inbox writes. The rows go with their events.
+        execute("INSERT INTO notification_state (event_id, read_at, archived_at, acknowledged_at, resolved_at, snoozed_until, "
+                + "priority_override, updated_at) VALUES ('" + MINE + "','2026-01-01T00:00:01Z','2026-01-01T00:00:02Z',"
+                + "'2026-01-01T00:00:03Z','2026-01-01T00:00:04Z','2026-01-01T00:00:05Z','low','2026-01-01T00:00:06.123456Z')");
+        execute("INSERT INTO notification_state (event_id, deleted_at) VALUES ('" + THEIRS + "',NOW())");
+        // Far in the future, so these are the newest rows of the trail.
+        execute("INSERT INTO event_trail (event_id, step, detail, at) VALUES ('" + MINE + "','snooze','until later','2999-01-01T00:00:00Z')");
+        execute("INSERT INTO event_trail (event_id, step, at) VALUES ('" + MINE + "','archive','2999-01-01T00:00:00Z')");
+        execute("INSERT INTO event_trail (event_id, step, at) VALUES ('" + THEIRS + "','delete','2999-01-02T00:00:00Z')");
+
         for (String[] row : new String[][] {{MINE, "default"}, {THEIRS, "acme"}}) {
             String id = row[0];
             String tenant = row[1];
@@ -115,6 +126,21 @@ class PostgresTenantIsolationTest {
         PostgresEventRepository repo = new PostgresEventRepository(source);
         onlyMine(repo.listRecent(1000), Event::getId);
         assertTrue(repo.exists(THEIRS), "ids are unique across tenants, so the duplicate check sees them all");
+    }
+
+    @Test
+    void inboxStateAndTrailAreNotRead() {
+        InboxStateStores.Postgres reader = new InboxStateStores.Postgres(source);
+        java.util.Map<String, InboxItems.State> states = reader.all();
+        assertFalse(states.containsKey(THEIRS));
+        assertEquals(new InboxItems.State(MINE, Instant.parse("2026-01-01T00:00:01Z"), Instant.parse("2026-01-01T00:00:02Z"),
+                null, Instant.parse("2026-01-01T00:00:03Z"), Instant.parse("2026-01-01T00:00:04Z"),
+                Instant.parse("2026-01-01T00:00:05Z"), "low", Instant.parse("2026-01-01T00:00:06.123456Z")), states.get(MINE));
+
+        // Equal times: the later row first. The tenant's newer row is not there.
+        Instant at = Instant.parse("2999-01-01T00:00:00Z");
+        assertEquals(List.of(new InboxItems.TrailRow(MINE, "archive", "", at),
+                new InboxItems.TrailRow(MINE, "snooze", "until later", at)), reader.recentTrail(2));
     }
 
     @Test

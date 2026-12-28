@@ -2,13 +2,13 @@
 
 Plan: [milestone-42-plan.md](milestone-42-plan.md). The owner approved it on 2026-12-05. The owner's answers to its questions are at the end of that file. There are three slices, 42a to 42c. Each slice has one PR against `master`. Work stops after each slice.
 
-**State (2026-12-27): 42a is merged. 42b is built and awaiting review.** 42c is not started.
+**State (2026-12-27): 42a, 42b and 42c are merged.**
 
 | Slice | Phase | Scope | Status |
 |---|---|---|---|
 | 42a | 42a | Go: decision, budget, digest, delivery and span-export counters, the queue gauge, the `/metrics` method check, `docs/metrics.md`, the dashboard and scrape files, contract file `30-metrics.json` | merged |
-| 42b | 42b | Java: `/metrics` with the same names, `/healthz`, `Authorization: Bearer`, route labels | built, awaiting review |
-| 42c | 42c | Java: `/api/analytics`, `/api/activity` and the read-only inbox projection (contract `31-analytics.json`) | not started |
+| 42b | 42b | Java: `/metrics` with the same names, `/healthz`, `Authorization: Bearer`, route labels | merged |
+| 42c | 42c | Java: `/api/analytics`, `/api/activity` and the read-only inbox projection (contract `31-analytics.json`) | merged (PR #87) |
 
 ## Phase 42a: Go metrics, names and dashboard
 
@@ -139,3 +139,48 @@ The `critical-invariant-guard` review passed with notes. The notes that stay ope
 - [ ] Compare the Java `/metrics` text with the Go text on a running stack.
 - [ ] Scrape both services with `deploy/prometheus/prometheus.yml`.
 - [ ] Accept that unknown paths are not counted.
+
+## Phase 42c: Java analytics and activity
+
+### What was built
+- `GET /api/analytics?range=24h|7d|30d` and `GET /api/activity?limit=1..200` in Java (`interfaces/InsightsApi`). An empty range means `7d`. A limit of 0 or no limit means 50.
+- `application/Insights` is a port of the Go `insights` package: the totals, the attention summary, the time series, the top lists and the timeline.
+- `application/InboxItems` is a port of the Go level, outcome and item rules. `domain/Level` and `domain/Outcome` are new.
+- `application/Ports.InboxStateReader` reads state and trail rows. It has no write method.
+- `infrastructure/InboxStateStores` has a PostgreSQL reader and a memory reader. The memory reader is empty, because Java does not write state before milestone 43.
+- The PostgreSQL reader takes only rows of events with `tenant_id = 'default'`, with the same `EXISTS` filter as Go.
+
+### Decisions made while building
+- **The source is the newest 1,000 events** (owner question 42c Q1). Milestone 43 replaces it with SQL aggregates. `Insights.analyze` then stays as the memory implementation and the test oracle.
+- **A level is a string, not an enum.** A stored priority override goes to the answer as it is, as in Go.
+- **The contract file takes number 31.** The plan named it `30-analytics.json`, but number 30 is the metrics file.
+- **A `limit` is read as Go reads it.** Only ASCII digits with an optional sign are a number. A number outside 1 to 200 gets the range message.
+
+### Database changes
+None. No migration. Java reads `notification_state` and `event_trail` and writes neither.
+
+### Differences from Go
+- A time in Java has 0, 3, 6 or 9 decimal places. Go removes all zeros at the end. Both forms are RFC 3339 in UTC.
+- Without a database, Java has no state to read. The Go service can record inbox actions in memory, but Java has no inbox yet.
+
+### Tests
+- `InsightsTest`: the cases of the Go `insights_test` and of the Go level and outcome tests, the limits of the range, equal counts in byte order, and a critical event with a lower stored override.
+- `InsightsApiTest`: the text of `null` and of whole numbers, the action lines, the limit forms, 500 and 503. Its event repository refuses each write.
+- `PostgresTenantIsolationTest.inboxStateAndTrailAreNotRead`: a state row is read with all its columns. Tenant rows are not read.
+- `ContractTest` and `TestContract`: `31-analytics.json`.
+
+### Verification
+- `mvn clean verify` without a database: 550 tests, 0 failures, 5 skipped (PostgreSQL and Redis), 91.7 percent of lines. All coverage checks pass.
+- `mvn clean verify` with PostgreSQL 16, with the schema from `go run ./cmd/migrate`: 590 tests, 0 failures, 5 skipped (Redis), 95.5 percent of lines.
+- `go test ./...` in the Go module passes, and `TestContract` runs `31-analytics.json`.
+- `-race` did not run. No Redis test ran. CI runs both.
+
+### Not done in this phase
+- The inbox API and inbox actions in Java (milestone 43).
+- SQL aggregates for the two paths (milestone 43).
+- The contract file does not check action lines of the timeline. No shared path writes an action before milestone 43. Unit tests check them.
+
+### Review checklist
+- [ ] Compare `/api/analytics` and `/api/activity` of both services on one database with inbox actions.
+- [ ] Accept the number 31 for the contract file.
+- [ ] Accept that a memory run of Java has no inbox state.

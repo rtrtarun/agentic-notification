@@ -6,7 +6,7 @@ This record describes phases 43a and 43b. It does not record the status of the o
 
 | Phase | Scope | Status |
 |---|---|---|
-| 43a | Java event retention | built, awaiting review |
+| 43a | Java event retention | merged (PR #84) |
 | 43b | Go, finding F10, part 1: event by id, by ids and keyset page | built, awaiting review |
 
 ## Phase 43a: what was built

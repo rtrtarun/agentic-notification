@@ -4,14 +4,14 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-28): 45a and 45f are merged. 45b and 45d are built and await review.** See the table for the other phases.
+**State (2026-12-28): 45a, 45d and 45f are merged. 45b is built and awaits review.** See the table for the other phases.
 
 | Finding | Phase | Scope | Services | Status |
 |---|---|---|---|---|
 | F2 | 45a | Reserve, then deliver, for critical events | Go (plus one console label) | merged |
 | F2 | 45b | The same | Java | built, awaiting review |
 | F11 | 45c | `TRUSTED_PROXY` | Go and Java | not started |
-| F1 | 45d | Inbound rate limits and a new contract file | Go | built, awaiting review |
+| F1 | 45d | Inbound rate limits and a new contract file | Go | merged |
 | F1 | 45e | Inbound rate limits | Java | not started |
 | F6 | 45f | Connect to the address that was checked | Java | merged |
 | L1 | 45g | Secret management | Both, compose, k8s, docs | not started |
@@ -165,9 +165,9 @@ No contract file changed. The in-flight state needs two requests at the same tim
   - `PostgresReservationTest.aReadOnlyDatabaseStillSendsTheAlert`
 
 Results:
-- `mvn -B clean verify` with no database: 559 tests, 0 failures, 5 skipped, 92.0 percent of lines.
-- With PostgreSQL 16 and Redis 7 (schema from the Go `cmd/migrate`): 609 tests, 0 failures, 0 skipped. The coverage gate passes.
-- A manual run of both services on one database, with a slow test SMTP server (before the merge of 43a):
+- `mvn -B clean verify` with no database: 578 tests, 0 failures, 5 skipped, 91.9 percent of lines.
+- With PostgreSQL 16 and Redis 7 (schema from the Go `cmd/migrate`): 629 tests, 0 failures, 0 skipped. The coverage gate passes.
+- A manual run of both services on one database, with a slow test SMTP server (before the later merges of `master`):
   - The requests used 7 event ids, and both services received repeats at the same time.
   - The SMTP server got 7 messages. Each repeat during a send got `503`. Each later repeat got `200 duplicate`.
 

@@ -10,6 +10,20 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The Java service now needs the column `events.reserved_until`. Upgrade the Go service first. The Java service has no schema change of its own.
   - No contract file changed: one file cannot send two requests at the same time. Java tests give the proof, also against rows that are written as Go writes them.
   - The reservation has a limit of 5 seconds in Java. A write that hangs does not hold back the alert.
+- Milestone 42c: Java analytics and activity (`feature/m42c-java-analytics`; record: [milestones/milestone-42.md](milestones/milestone-42.md)).
+  - The Java service now serves `GET /api/analytics?range=` and `GET /api/activity?limit=`. The answers, statuses and error texts agree with the Go service.
+  - The numbers come from the newest 1,000 events of the console workspace, as in Go.
+  - The Java service reads `notification_state` and `event_trail`. It does not write them. Rows of an app tenant are not read.
+  - New contract file [contract/31-analytics.json](contract/31-analytics.json) runs on both services. The Go service did not change.
+  - No database change.
+- Milestone 44b: the TypeScript SDK (`feature/m44b-typescript-sdk`; record: [milestones/milestone-44.md](milestones/milestone-44.md#phase-44b-what-was-built); README: [sdk/typescript](../sdk/typescript/README.md)).
+  - New `sdk/typescript`: the SDK for Node.js 18 or later, server-side only, ESM with `.d.ts` types. It has no runtime dependencies.
+  - It has the behaviour of the Python SDK: chained steps, timed tool calls, `withRun`, `notify`, `traces`, `trace` and `explain`.
+  - By default a failure resolves to `null` and goes to the logger. With `raiseErrors: true`, it rejects with `AgentPulseError { status, retryAfter }`. The SDK never retries and never follows a redirect.
+  - Each request has `User-Agent: agentpulse-typescript/0.1.0`. The key is never in a log record or an error text.
+  - It passes every file of the SDK contract: 53 fake-mode cases, and the 10 live cases against the real Go service.
+  - New CI job `typescript-sdk` (Node 20): no runtime dependencies, `tsc --noEmit`, Vitest with an 80 percent coverage gate, the build and the live run.
+  - Not published to a registry. No service, database or contract change.
 - Milestone 43d: the Go inbox runs in SQL (`feature/m43d-inbox-sql`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43d-what-was-built)).
   - The inbox list, tab counts, one notification, mark-all-read and bulk actions reach all retained events, not only the newest 1,000.
   - Response shapes and status codes do not change. `total` and `counts` now include all retained events.

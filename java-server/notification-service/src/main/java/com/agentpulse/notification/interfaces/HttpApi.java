@@ -5,6 +5,7 @@ import com.agentpulse.notification.application.Channels;
 import com.agentpulse.notification.application.Digests;
 import com.agentpulse.notification.application.Feedback;
 import com.agentpulse.notification.application.Heuristic;
+import com.agentpulse.notification.application.Insights;
 import com.agentpulse.notification.application.Learning;
 import com.agentpulse.notification.application.Tuning;
 import com.agentpulse.notification.application.GitHubNormalizer;
@@ -65,6 +66,7 @@ public final class HttpApi {
     private volatile TuningApi tuning;
     private volatile Telemetry.Tracer tracer;
     private volatile ChannelsApi channels;
+    private volatile InsightsApi insights;
     private volatile Metrics metrics = new Metrics();
     private final MetricsApi metricsApi;
 
@@ -81,6 +83,7 @@ public final class HttpApi {
         this.pipeline = pipeline;
         this.events = events;
         this.api = new ApiSupport(config).withAccounts(accounts);
+        this.insights = new InsightsApi(api, null);
         this.auth = accounts == null ? null : new AuthApi(api, accounts);
         this.notify = new NotifyApi(api, notifyService, () -> metrics.notificationAccepted());
         this.metricsApi = new MetricsApi(api);
@@ -99,6 +102,7 @@ public final class HttpApi {
         this.pipeline = pipeline;
         this.events = events;
         this.api = new ApiSupport(config).withAccounts(accounts);
+        this.insights = new InsightsApi(api, null);
         this.auth = accounts == null ? null : new AuthApi(api, accounts);
         this.notify = new NotifyApi(api, notifyService, () -> metrics.notificationAccepted());
         this.metricsApi = new MetricsApi(api);
@@ -135,6 +139,12 @@ public final class HttpApi {
     /** Turns on the channels API. With a null {@code tester} the list works and a test answers 503. */
     public HttpApi withChannels(Channels.Settings settings, Channels.Tester tester) {
         this.channels = new ChannelsApi(api, settings, tester);
+        return this;
+    }
+
+    /** Turns on analytics and activity. */
+    public HttpApi withInsights(Insights.Service service) {
+        this.insights = new InsightsApi(api, service);
         return this;
     }
 
@@ -192,6 +202,8 @@ public final class HttpApi {
                 case MetricsApi.PATH -> metricsApi.handle(x, metrics);
                 case "/webhooks/github" -> webhook(x, span);
                 case "/events" -> listEvents(x);
+                case InsightsApi.ANALYTICS_PATH -> insights.analytics(x);
+                case InsightsApi.ACTIVITY_PATH -> insights.activity(x);
                 case AgentApi.EVENTS_PATH -> agent.events(x, span);
                 case McpApi.PATH -> mcp.handle(x, span);
                 case "/notify" -> notify.handle(x);

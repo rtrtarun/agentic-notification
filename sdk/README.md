@@ -6,7 +6,7 @@ The SDKs report the steps of an AI agent's run to AgentPulse, and send plain not
 |---|---|---|
 | [python](python/README.md) | The Python SDK, standard library only. It is the reference runner of the contract. | Built (milestone 33). `notify()` added in phase 44a |
 | [contract](contract/README.md) | The language-neutral test contract that every SDK passes, and the live run against the real Go service. | Built in phase 44a |
-| `typescript` | The TypeScript SDK | Planned, phase 44b |
+| [typescript](typescript/README.md) | The TypeScript SDK for Node.js 18 or later. Server-side only, ESM, no runtime dependencies. | Built in phase 44b |
 | [go](go/README.md) | The Go SDK, standard library only. Module `github.com/rtrtarun/agentic-notification/sdk/go` | Built in phase 44c (version 0.1.0, not published) |
 
 The plan is [milestone-44-plan.md](../docs/milestones/milestone-44-plan.md). The record is [milestone-44.md](../docs/milestones/milestone-44.md).

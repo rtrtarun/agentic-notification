@@ -35,13 +35,14 @@ The single place that says **what is built, what was proven, what is open and wh
 | Novu (email through the trigger API, SMTP fallback) | Yes | Yes (41b, fixture `providers/novu-trigger.json`) | Fakes only; a real Novu call is not verified (F9) |
 | Channels API (`GET /api/channels`, `POST /api/channels/{id}/test`) | Yes | Yes (41d, contract 29) | Tests run against loopback targets only; no real channel is verified (F9) |
 | Metrics (`GET /metrics`: decisions, budget, digests, inline and dispatcher deliveries, queue gauge, span export) | Yes (M42a, contract 30) | Yes (M42b, contract 30, fixture `providers/metrics-render.txt`) | [metrics.md](metrics.md), [milestones/milestone-42.md](milestones/milestone-42.md) |
-| Analytics (`/api/analytics`, `/api/activity`) | Yes | **No** (M42c) | |
+| Analytics (`/api/analytics`, `/api/activity`) | Yes | Yes (M42c, contract 31) | [milestones/milestone-42.md](milestones/milestone-42.md) |
 | Event retention (`EVENT_RETENTION`, hourly purge) | Yes | Yes (M43a) | The same statement. No contract file, because it has no HTTP behaviour. [milestones/milestone-43.md](milestones/milestone-43.md) |
 | Inbox | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |
 | Live updates across replicas (Redis pub/sub, cues only) | Yes (M48f; needs `REDIS_URL`) | **No** (no live stream) | [milestones/milestone-48.md](milestones/milestone-48.md) |
 | Go SDK (`sdk/go`, 44c: steps, reads, `notify`) | Talks to Go. It passes every SDK contract file: the fake-mode files in CI job `go-sdk`, and the live file against the Go binary | No. The live run does not target Java (owner decision, 2026-12-05) | [../sdk/go/README.md](../sdk/go/README.md), [../sdk/contract/README.md](../sdk/contract/README.md) |
 | Python SDK (steps, reads, `notify` since 44a) | Talks to Go. The SDK contract (`sdk/contract`, 44a) runs against the Go binary in CI | Yes: `example.py` run against Java gives the same trace as against Go, apart from ids and times (39d). The live run does not target Java (owner decision, 2026-12-05) | [../sdk/python/README.md](../sdk/python/README.md), [../sdk/contract/README.md](../sdk/contract/README.md) |
+| TypeScript SDK (steps, reads, `notify`; 44b) | Talks to Go. CI job `typescript-sdk` runs every SDK contract file, and the live file against the Go binary | Not tested. The live run does not target Java (owner decision, 2026-12-05) | [../sdk/typescript/README.md](../sdk/typescript/README.md) |
 
 Finished milestone records, 1 to 38, are in [archived/milestones/](archived/milestones/); the current one is in [milestones/](milestones/README.md).
 

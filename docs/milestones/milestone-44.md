@@ -5,8 +5,8 @@ Plan: [milestone-44-plan.md](milestone-44-plan.md) (approved 2026-12-05). Phases
 | Phase | Scope | Status |
 |---|---|---|
 | 44a | SDK test contract (`sdk/contract/`), Python as its reference runner, a live run against the real Go binary in CI, Python `notify()` | merged (PR #74) |
-| 44b | TypeScript SDK held to the contract | not started |
-| 44c | Go SDK held to the contract | built, awaiting review |
+| 44b | TypeScript SDK held to the contract | merged (PR #86) |
+| 44c | Go SDK held to the contract | merged (PR #85) |
 
 The owner decisions of 2026-12-05 apply: hand-written SDKs held to one JSON contract, Python as the reference runner, no automatic retries, and a live run against the Go service only. `POST /v1/notify` follows in a later phase 44d.
 
@@ -73,6 +73,77 @@ The owner decisions of 2026-12-05 apply: hand-written SDKs held to one JSON cont
 - [ ] `notify()` sends the body of service contract file 07 and cannot send SMS numbers.
 - [ ] No error text or log record contains the API key (`test_no_error_text_or_log_record_contains_the_key`, and the runner's check).
 - [ ] The Python version 1.1.0 and the new timeout text are acceptable.
+
+## Phase 44b: what was built
+
+**The SDK.** `sdk/typescript` is a TypeScript SDK with the behaviour of the Python SDK. [`sdk/typescript/README.md`](../../sdk/typescript/README.md) describes it.
+- It is for Node.js 18 or later, and it is server-side only. There is no browser build. The README gives this warning in its first section, because the API key must never go into a browser bundle.
+- It is ESM only, with `.d.ts` types. The build (`npm run build`) writes `dist/`.
+- It has no runtime dependencies. It uses the global `fetch`, `AbortController`, `performance` and `node:crypto`.
+- The package is `@agentpulse/sdk`, version `0.1.0` (owner decision: each SDK starts at `0.1.0`). It is `private`, so `npm publish` refuses it.
+- Each request has `User-Agent: agentpulse-typescript/0.1.0`.
+
+**The API.** The API is the sketch in the plan.
+- `new AgentPulse({ baseUrl, apiKey, agentName, source, timeoutMs, raiseErrors, logger, fetch, now })`. The `fetch` and `now` options let tests give a fake `fetch` and a fake clock.
+- `pulse.run({ traceId, repository })` gives a `Run` with `plan`, `tool`, `retry`, `reflect`, `needsApproval`, `complete` and `event`.
+- `run.tool(name, fn, options)` times `fn` with `performance.now()`. It publishes `tool.call` or `tool.call.failed`, then resolves to the value of `fn` or throws the error of `fn` again. The answer of the service is in `run.lastAnswer`.
+- `pulse.withRun(fn)` completes the run. If `fn` throws, it publishes `agent.failed` and throws the error again.
+- `pulse.notify(...)`, `pulse.publish(event)`, `pulse.traces(limit)`, `pulse.trace(id)` and `pulse.explain(eventId)`.
+- Telemetry fields are camelCase. The SDK sends them with the wire names of the contract, for example `tokensIn` as `tokens_in`.
+
+**Errors.** By default a failure resolves to `null` and writes one warning to the logger (`console` by default). With `raiseErrors: true`, the call rejects with `AgentPulseError { status, retryAfter }`. The texts are the fixed texts of the contract.
+
+**Decisions made in this phase (within the plan).**
+- The id and the parent of a step are set when the step is called, before the request goes out. Thus steps that start together, without `await`, chain in call order. A unit test proves it.
+- A failed publish never hides an error of the agent. In `run.tool` and `withRun`, the error of the agent is thrown, and the publish failure goes only to the logger. This is also the decision for the Go SDK (44c plan).
+- If the service text of a 4xx answer contains the API key, the SDK writes `[redacted]` in its place. The Python SDK does not do this.
+- The time limit uses an `AbortController` with one timer for the request and the body. A slow answer gives `AgentPulse did not answer in time`.
+- An id in a read path is escaped like Python's `quote(id, safe="")`. Thus `!'()*` are escaped too.
+- Development dependencies: `typescript` 5.9.3, `vitest` 4.1.12, `@vitest/coverage-v8` 4.1.12 and `@types/node` 20.19.43. All versions are exact. The plan names the first three. `@types/node` gives the types of `node:http` for the fake server and of the Node globals. Vitest 3 had two critical advisories (`tinypool`), and Vitest 5 needs Node 22. Vitest 4 needs Node 20, and `npm audit` shows 0 advisories. Thus the tests need Node 20 or later, and the SDK itself needs Node 18 or later.
+
+**CI.** New job `typescript-sdk` on Node 20, in `sdk/typescript`:
+1. `npm ci`.
+2. A check that `npm ls --omit=dev --all` shows no runtime dependency.
+3. `npx tsc --noEmit` (strict).
+4. `npm run coverage`: the unit tests and every fake-mode contract file, with thresholds of 80 percent for lines, statements, functions and branches.
+5. `npm run build`.
+6. `actions/setup-go`, then `bash ../contract/start-service.sh npm run test:live`.
+
+No other job changes.
+
+**Database changes.** None. Java service: nothing.
+
+**APIs.** No service API changes. The public TypeScript API is above.
+
+**Folders.**
+- New: `sdk/typescript/` with `package.json`, `package-lock.json`, `tsconfig.json`, `tsconfig.build.json`, `tsconfig.example.json`, `vitest.config.ts`, `src/index.ts`, `src/run.ts`, `test/contract.test.ts`, `test/unit.test.ts`, `example.ts` and `README.md`.
+- Changed: `.github/workflows/ci.yml`, `sdk/README.md`, `agents.md` (CI jobs, commands, folder table), `.claude/skills/verify/SKILL.md`, `docs/architecture.md`, `docs/implementation-sync.md`.
+- `.gitleaksignore` gets one entry. The first commit of this phase had the documented local key `local-dev-key` in a `curl` comment of `example.ts`. The comment now uses `$AGENTPULSE_API_KEY`, but the history scan still reads the first commit.
+- `sdk/contract/` and `sdk/python/` are not changed.
+
+**Tests.** Local run on Windows 11, Node 24.18, Go 1.26.
+- `npx tsc --noEmit`: no errors.
+- `npm run coverage`: 96 tests. 86 pass and 10 are skipped (the live file, without `SDK_LIVE_URL`). Coverage: 100 percent of lines, statements and functions, 97.6 percent of branches.
+  - `test/unit.test.ts`: 32 tests. They cover the option and telemetry mapping, chaining, the tool timing with a fake clock, both error modes, `Retry-After`, the texts, no retries, `withRun`, `notify` without SMS numbers, escaped read paths, and the key never in an error or a log record.
+  - The unit test "no call rejects, and no rejection is left unhandled, when nothing listens" runs each call against a `fetch` that cannot connect. It checks that each call resolves and that the process gets no `unhandledRejection`.
+  - `test/contract.test.ts`: one test for each case (53 fake, 10 live), and one check that the folder has files and the live file is last. The runner checks each error text and each log record for the key.
+- `bash ../contract/start-service.sh npm run test:live`: 10 live tests, all pass against the real Go service. This includes the critical path: an `agent.incident` step comes back `critical` and `sent` in the same call, and a step with `severity: "critical"` and no matching rule comes back `standard`.
+- `npm run example` against the real Go service (started by `start-service.sh`): the run has 10 steps and 3 retries, its status is `complete`, and `notify` gives `accepted`.
+- `npm run build`, and `npm ls --omit=dev --all` shows `(empty)`. `npm audit`: 0 advisories.
+
+**Not done in this phase.**
+- The new CI job did not run yet. It runs first on the PR.
+- The tests did not run on Node 18 or Node 20 locally. CI runs them on Node 20.
+- No publish to npm (out of scope for milestone 44). The package name stays open until a publish phase.
+- The `critical-invariant-guard` review is not recorded. This phase changes no pipeline code.
+
+## Review checklist (44b)
+- [ ] Every contract file passes in TypeScript, fake and live.
+- [ ] The `typescript-sdk` job is green, with coverage at or above 80 percent.
+- [ ] `npm ls --omit=dev` shows no runtime dependencies.
+- [ ] The README shows the run example, `notify`, both error modes and the server-side-only warning.
+- [ ] The extra development dependency `@types/node` and the move to Vitest 4 (tests need Node 20) are acceptable.
+- [ ] The package name `@agentpulse/sdk` is acceptable as a working name. It is not published.
 
 ## Phase 44c: what was built
 

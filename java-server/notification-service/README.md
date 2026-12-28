@@ -22,7 +22,9 @@ Also: `POST /notify` (agents ask the service to notify people, with the Go servi
 
 Accounts (milestone 36): `POST /api/auth/signup` (off unless `AUTH_SIGNUP=approval`; the account is pending until an admin approves it), `/api/auth/login`, `logout`, `me`, `status`, and `/api/users` (admin). Sessions use an `HttpOnly` cookie and a CSRF token, and the API key still works; settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`; `GET /health` returns `version` (`APP_VERSION`). No CORS and no single sign-on.
 
-Not here yet (Go only): analytics, inbox, single sign-on, language-model Attention Intelligence. The service deletes events older than `EVENT_RETENTION` each hour (milestone 43a). Agent steps and traces (`/api/events`, `/api/traces`) work as in Go (milestone 39a). The MCP server (`POST /api/mcp`) works in the same way (milestone 39b). Rule `payloadMatch` and `channels` work (milestone 37a).
+**Analytics (42c).** `GET /api/analytics` and `GET /api/activity` answer as in Go. The service reads the inbox state and does not write it.
+
+Not here yet (Go only): inbox, single sign-on, language-model Attention Intelligence. The service deletes events older than `EVENT_RETENTION` each hour (milestone 43a). Agent steps and traces (`/api/events`, `/api/traces`) work as in Go (milestone 39a). The MCP server (`POST /api/mcp`) works in the same way (milestone 39b). Rule `payloadMatch` and `channels` work (milestone 37a).
 
 **Two services on one database must be configured alike**: both run a dispatcher against `delivery_jobs`, and a queued job goes to whichever claims it first.
 
@@ -32,7 +34,7 @@ com.agentpulse.notification
   domain/           Event, Rule, DecisionState (no I/O)
   application/      Pipeline, PolicyEngine, Dedup, RulesLoader, GitHubNormalizer, Channels, Ports (interfaces)
   infrastructure/   PostgresEventRepository, Database, Providers (SMTP, Novu, Slack, Teams), SmsGateways (mock, HTTP, SNS), Metrics, Config
-  interfaces/       HttpApi, ChannelsApi, MetricsApi, Signature, Cursor
+  interfaces/       HttpApi, ChannelsApi, MetricsApi, InsightsApi, Signature, Cursor
   Main              the only place concrete classes are built
 ```
 
