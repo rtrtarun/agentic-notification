@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 48c: configuration refresh across replicas, Go and Java (`feature/m48c-config-refresh`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - A change to a rule or an override now reaches each replica of both services without a restart. A change to the Go workspace preferences reaches each Go replica.
+  - New setting `CONFIG_REFRESH_INTERVAL` (both services; default `10s`; `0` turns it off; minimum `1s`).
+  - The replica that makes a change applies it immediately, as before. A new `critical` rule reaches the other replicas in one interval or less (owner decision D2).
+  - A failed reload keeps the last good set.
+  - A replica ignores a stored rule list that removes or changes a locked rule, and it writes a warning.
+  - In Java, the guard also sees a predicate value that changes type, for example `true` to `"true"`.
+  - No database or API change.
 - Milestone 43c (Go, finding F10, part 2): traces, digests and integrations read from SQL (`feature/m43c-traces-digests-sql`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43c-what-was-built)).
   - `GET /api/traces` and `GET /api/traces/{id}` show full runs, with steps older than the newest 1,000 events. There is no limit on the steps of a run (owner decision 43c Q1).
   - A digest includes each held event since the last digest. It does not include `critical` events or merged repeats. SQL and code both remove them.

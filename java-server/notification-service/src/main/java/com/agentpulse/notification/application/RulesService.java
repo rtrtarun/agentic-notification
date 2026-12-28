@@ -7,8 +7,10 @@ import com.agentpulse.notification.domain.Predicate;
 import com.agentpulse.notification.domain.Rule;
 import com.agentpulse.notification.domain.StoredText;
 
+import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -58,6 +60,14 @@ public final class RulesService {
     private final RuleStore store;
     private final PolicyEngine engine;
     private final Supplier<String> newId;
+    private List<Rule> applied = List.of(); // the list the engine holds; guarded by this
+
+    /** A reload found a list without a locked rule that is in force, so it was ignored. */
+    public static final class SuspectRulesException extends RuntimeException {
+        public SuspectRulesException() {
+            super("the stored rules lack a locked rule that is in force");
+        }
+    }
 
     /**
      * Loads the stored rules, seeds them from {@code seed} when the store is empty, adds any locked seed rule that is
@@ -77,7 +87,7 @@ public final class RulesService {
             if (!sameOrder(merged, stored)) {
                 store.replace(merged);
             }
-            engine.setRules(merged);
+            apply(merged);
         }
     }
 
@@ -205,7 +215,52 @@ public final class RulesService {
 
     private void save(List<Rule> list) {
         store.replace(list);
-        engine.setRules(list);
+        apply(list);
+    }
+
+    private synchronized void apply(List<Rule> list) {
+        applied = List.copyOf(list);
+        engine.setRules(applied);
+    }
+
+    /**
+     * Reads the stored rules and hands them to the engine when they changed, so a change made by another process
+     * applies here. A failed read leaves the rules in force. The method holds the lock across the read: an older
+     * list must never overwrite a newer local edit.
+     *
+     * @return whether the engine got new rules
+     * @throws SuspectRulesException when the stored list drops or alters a locked rule in force
+     */
+    public synchronized boolean refresh() {
+        List<Rule> next = lockedFirst(store.list());
+        if (!keepsLocked(applied, next)) {
+            throw new SuspectRulesException();
+        }
+        if (next.equals(applied)) {
+            return false;
+        }
+        apply(next);
+        return true;
+    }
+
+    /** Whether every locked rule in force is still in {@code next}, locked and unchanged in effect. */
+    private static boolean keepsLocked(List<Rule> inForce, List<Rule> next) {
+        return inForce.stream().filter(Rule::locked).allMatch(old -> next.stream()
+                .anyMatch(r -> r.locked() && r.name().equalsIgnoreCase(old.name()) && effect(r).equals(effect(old))));
+    }
+
+    /** What a rule matches and decides, in a form that does not depend on how a number was read. */
+    private static List<Object> effect(Rule r) {
+        List<Object> out = new ArrayList<>(List.of(r.disabled(), r.when().source(), r.when().eventType(),
+                r.when().repository(), r.then().attentionClass(), r.then().reason(), r.then().adaptive(),
+                r.then().channels()));
+        for (Predicate p : r.when().payloadMatch()) {
+            Object value = p.value() instanceof Number n
+                    ? new BigDecimal(n.toString()).stripTrailingZeros() : p.value();
+            // The type is kept: true is not "true". The value may be null, which List.of refuses.
+            out.add(Arrays.asList(p.field(), p.op(), value));
+        }
+        return out;
     }
 
     private static int indexOf(List<Rule> list, String id) {

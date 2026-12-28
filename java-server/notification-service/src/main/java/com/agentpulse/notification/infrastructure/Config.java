@@ -24,6 +24,7 @@ public record Config(
         String githubWebhookSecret,
         boolean allowUnsignedWebhooks,
         boolean dispatcherEnabled,
+        Duration configRefreshInterval,
         boolean overridesAdminOnly,
         boolean attentionClassify,
         Duration attentionDigestEvery,
@@ -66,6 +67,7 @@ public record Config(
     public static final int DEFAULT_PORT = 8080;
     public static final long DEFAULT_MAX_BODY_BYTES = 1L << 20;
     public static final int DEFAULT_SMTP_PORT = 587;
+    public static final Duration DEFAULT_CONFIG_REFRESH = Duration.ofSeconds(10);
     public static final Duration DEFAULT_RETENTION = Duration.ofDays(90);
     static final String DEFAULT_WEBHOOK_HOSTS = "hooks.slack.com,outlook.office.com,outlook.office365.com,*.webhook.office.com";
     private static final Pattern DURATION_PART = Pattern.compile("(\\d+)(s|m|h)");
@@ -137,6 +139,7 @@ public record Config(
                 text(env, "GITHUB_WEBHOOK_SECRET"),
                 bool(env, "ALLOW_UNSIGNED_WEBHOOKS"),
                 text(env, "DISPATCHER_ENABLED").isEmpty() || bool(env, "DISPATCHER_ENABLED"),
+                configRefresh(env),
                 bool(env, "OVERRIDES_ADMIN_ONLY"),
                 text(env, "ATTENTION_CLASSIFY").isEmpty() || bool(env, "ATTENTION_CLASSIFY"),
                 duration(env, "ATTENTION_DIGEST_EVERY", Duration.ZERO, true),
@@ -239,6 +242,14 @@ public record Config(
     /** The limits applied to what a /notify caller may ask the service to contact. */
     public Notify.Limits notifyLimits() {
         return new Notify.Limits(webhookHostAllowList(), allowedEmailDomains);
+    }
+
+    /** How often the cached rules and overrides are reloaded: at least one second, or 0 for never, as in Go. */
+    private static Duration configRefresh(Map<String, String> env) {
+        if (text(env, "CONFIG_REFRESH_INTERVAL").equals("0")) {
+            return Duration.ZERO;
+        }
+        return duration(env, "CONFIG_REFRESH_INTERVAL", DEFAULT_CONFIG_REFRESH, true);
     }
 
     private static Novu novu(Map<String, String> env) {

@@ -310,6 +310,7 @@ Set `AUTH_SECRET` when you use single sign-on. If you do not set it, a sign-in f
 2. An admin sends `POST`, `PUT` or `DELETE` on `/api/rules`. A locked rule cannot be changed, disabled or deleted.
 3. `rules.Service` stores the full list in one transaction.
 4. The service gives the new list to the engine. The next event uses it. A restart is not necessary.
+5. Each other replica reads the list at its next reload (`CONFIG_REFRESH_INTERVAL`) and applies it. It ignores a list that removes or changes a locked rule.
 5. Locked rules always run first, also after `POST /api/rules/reorder`.
 
 ---

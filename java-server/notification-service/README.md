@@ -7,7 +7,7 @@ The Java implementation of the Attention Orchestration core. It reaches parity w
 
 **Critical events** are decided by rules alone. They never reach AI. They are never merged, muted, delayed or budgeted. They are delivered inline before they are stored. The `SacredInvariantTest` cases prove each guarantee.
 
-Also: `POST /notify` (agents ask the service to notify people, with the Go service's validation), the rules API (`/api/rules`, `/api/policies`, stored in the shared `policy_rules` table and reloaded at run time), the durable delivery queue (`/api/deliveries`; retry with backoff, dead letters, manual retry) and Redis deduplication shared across replicas and with the Go service.
+Also: `POST /notify` (agents ask the service to notify people, with the Go service's validation), the rules API (`/api/rules`, `/api/policies`, stored in the shared `policy_rules` table; the service reloads them and the overrides at each `CONFIG_REFRESH_INTERVAL`, default 10 seconds), the durable delivery queue (`/api/deliveries`; retry with backoff, dead letters, manual retry) and Redis deduplication shared across replicas and with the Go service.
 
 **Metrics (42b).** `GET /metrics` shows counters in the Prometheus text format, with the Go service's names. It needs the API key or a session. A request can send the key as `X-API-Key` or as `Authorization: Bearer`. See [docs/metrics.md](../../docs/metrics.md).
 
