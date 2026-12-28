@@ -2,12 +2,52 @@
 
 Plan: [milestone-43-plan.md](milestone-43-plan.md) (approved 2026-12-05). Phases 43a to 43h, one PR each.
 
-This record describes phases 43b and 43c. It does not record the status of the other phases.
+This record describes phases 43a, 43b, 43c and 43d. It does not record the status of the other phases.
 
 | Phase | Scope | Status |
 |---|---|---|
+| 43a | Java event retention | built, awaiting review |
 | 43b | Go, finding F10, part 1: event by id, by ids and keyset page | built, awaiting review |
 | 43c | Go, finding F10, part 2: traces, digests, integrations | built, awaiting review |
+
+## Phase 43a: what was built
+
+**Goal.** `GET /api/policies` showed a retention period, but the Java service did not apply it. Now it does.
+
+**Behaviour.**
+- The Java service deletes events older than `EVENT_RETENTION` (default 90 days). It does this at the start, then each hour.
+- `0` turns retention off. A service without `DATABASE_URL` deletes nothing.
+- It logs the number of deleted events. After an error it logs the cause and tries again one hour later.
+
+**Decisions.**
+- Uniform retention for all attention classes, as in Go (43a Q1). Longer retention for `critical` events belongs to milestone 46.
+- One `DELETE` statement, as in Go (43a Q2). Batched deletes belong to milestone 46.
+- The purge covers all tenants. [agents.md](../../agents.md) section 4 lists this exception.
+- The statement has a time limit of one hour. The Go service sets no time limit.
+- The Java service now accepts a bare `0` for `EVENT_RETENTION`, as Go does. Other Java duration settings still need a unit.
+
+**Code.** `Ports.EventPurger`, `application/Retention`, `PostgresEventRepository.deleteOlderThan`, `Config` and `Main`. `k8s/java/configmap.yaml` sets `EVENT_RETENTION` to the Go value.
+
+**Database changes.** None. The index `events_created_at_idx` exists.
+
+**API changes.** None.
+
+**Risks.**
+- On a shared database, a Java service deletes by its own `EVENT_RETENTION`. If Go has `0` or a longer period, set the same value in Java before the upgrade.
+- A long delete on a large table holds one database connection. It does not stop new events.
+
+**Tests.**
+- `RetentionTest`: start, the one hour interval, an error, stop, and the two cases with no retention.
+- `SacredInvariantTest`: a purge that never ends does not delay a `critical` event.
+- `PostgresEventRepositoryTest`: old rows go, recent rows stay, a tenant row goes, inbox state and trail go with their event.
+- `InfrastructureTest`: the value `0`, and no purge for the memory store.
+- No contract step, because retention has no HTTP behaviour. The contract files did not change.
+- Offline: 538 tests, 5 skipped, 91.8 percent of lines. With PostgreSQL 16 and Redis 7: 578 tests, none skipped, 95.4 percent of lines.
+
+## Review checklist (43a)
+- [ ] The Java purge is the Go statement.
+- [ ] The two services on one database have the same `EVENT_RETENTION`.
+- [ ] The invariant test and the PostgreSQL test pass in CI.
 
 ## Phase 43b: what was built
 
@@ -124,3 +164,53 @@ The migration builds them in its transaction. On a test machine, the three build
 - [ ] A digest does not include a `critical` event.
 - [ ] The migration and the isolation cases pass in CI.
 - [ ] The growth of the traces list and the source summary times is acceptable.
+
+## Phase 43d: what was built
+
+**Behaviour.** `GET /api/notifications`, one notification, mark-all-read and bulk actions reach all retained events. Before, they reached the newest 1,000 events only.
+
+- Response shapes, status codes and error texts do not change. The console needs no change.
+- **Change for large data.** `total` and `counts` include all retained events.
+- A single action and a bulk action read only the events that the request names. Mark-all-read is one statement.
+- Without a database, the memory store also reaches all events.
+
+**Code.** `pkg/inbox` has a new `Store` interface with `MemoryStore` and `PostgresStore`. `MemoryStore` is the old algorithm. `Service` uses the `Store`. `pkg/event` adds `InMemoryRepository.ListAll` and exports `Storable`. The keyset bound moved to `pagination.Cursor.Bound`. `pkg/server/server.go` wires the store.
+
+**Tenant filter.** All new queries read tenant `default` only. They have no exception. The isolation test has a case for each method, and for actions on a tenant event id.
+
+**Database changes.** Three indexes in `pkg/db/migrate.go` (owner `pkg/inbox`). They are additive and idempotent. Java adds nothing.
+
+- `events_merged_into_idx ON events (merged_into) WHERE merged_into IS NOT NULL`
+- `events_repository_idx ON events (tenant_id, repository, created_at DESC)`
+- `event_trail_at_idx ON event_trail (at DESC)`
+
+**Tests.**
+- `storeContract` on the memory store and on PostgreSQL. It has 1,005 events, a tenant event, a deleted event and a critical event with a stored `low` override.
+- The critical event stays `critical`, sorts first and never shows with the `low` filter.
+- An equivalence test on PostgreSQL: 500 random events, 1,672 list queries and 500 details. The JSON answers of the two stores are equal.
+- All contract files pass without a change.
+
+**Latency.** Benchmarks on the owner's machine (Docker Desktop, `postgres:16-alpine`), 200 runs, p95:
+
+| Operation | 1,000 events | 10,000 events | 100,000 events | Limit at 100,000 |
+|---|---|---|---|---|
+| `Page` (first numbered page with its total) | 60 ms | 34 ms | 46 ms | 100 ms |
+| `Counts` | 7 ms | 25 ms | 99 ms | 300 ms |
+| `Get` | 13 ms | 81 ms | 26 ms | 100 ms |
+
+- All operations are within the limits when the machine has no other load.
+- With other containers in operation, the p95 at 100,000 events was 182 ms to 358 ms for `Page` and 197 ms to 599 ms for `Counts`. The exact total (owner decision 43d Q1) reads each event.
+- These runs are not the measurement on CI PostgreSQL 16 that the owner's limit names. Phase 43e has the benchmark acceptance.
+
+**Differences from the plan.**
+- `Store.Page` has no `now` argument, because the list does not use the time.
+- `Store` also has `Find`, which the actions use.
+- `Page` uses two statements, one for the total and one for the rows. A change between the two can make the total differ from the rows by that change.
+
+**Not done.** `-race` did not run, because the machine has no cgo. CI runs it.
+
+## Review checklist (43d)
+- [ ] The equivalence test and the isolation cases pass in CI.
+- [ ] Contract files do not change.
+- [ ] 43e measures the latency on CI PostgreSQL 16.
+

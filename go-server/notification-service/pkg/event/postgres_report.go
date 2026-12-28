@@ -106,7 +106,7 @@ func (r *PostgresRepository) Held(ctx context.Context, from, to time.Time, limit
 // SourceSummary implements ReportReader.
 func (r *PostgresRepository) SourceSummary(ctx context.Context, source string, topN int) (SourceSummary, error) {
 	var out SourceSummary
-	if !storable(source) {
+	if !Storable(source) {
 		return out, ctx.Err()
 	}
 	// At least one row is read, so the total is known even when no type is wanted.

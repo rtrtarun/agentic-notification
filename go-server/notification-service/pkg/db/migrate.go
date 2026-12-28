@@ -386,6 +386,11 @@ func Migrate(ctx context.Context, db Execer) error {
 		// order. The index is built inside the migration transaction: writes wait while it builds.
 		`CREATE INDEX IF NOT EXISTS events_tenant_created_id_idx ON events (tenant_id, created_at DESC, id COLLATE "C" DESC)`,
 
+		// The inbox in SQL (milestone 43d), owned by pkg/inbox: the repeat count of an original, the
+		// related events of one repository, and the newest user actions.
+		`CREATE INDEX IF NOT EXISTS events_merged_into_idx ON events (merged_into) WHERE merged_into IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS events_repository_idx ON events (tenant_id, repository, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS event_trail_at_idx ON event_trail (at DESC)`,
 		// Traces, digests and integrations (milestone 43c), owned by pkg/event. All three are
 		// built inside the migration transaction: writes wait while they build.
 		`CREATE INDEX IF NOT EXISTS events_trace_steps_idx ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL`,

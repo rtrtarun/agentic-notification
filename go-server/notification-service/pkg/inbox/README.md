@@ -7,8 +7,26 @@ What a person does with events: read, archive, snooze, acknowledge, resolve, del
 - **Outcomes** (`OutcomeOf`): delivered, held, suppressed, merged, recorded, derived from the stored decision.
 - **Trail.** User actions are recorded. Earlier steps (received, classified, rules, dedup, outcome) are *reconstructed* from stored fields and flagged `reconstructed`, because the store keeps one timestamp per event.
 - **Delete** hides the notification; the event stays for audit and retention.
-- **Window.** Lists, counts and filters run over the newest `event.DefaultListLimit` (1000) events, in Go, so memory and Postgres behave the same.
+HTTP routes are in `pkg/server/inbox_handlers.go`. See [milestone 15](../../../../docs/archived/milestones/milestone-15.md) for the API.
 
-HTTP routes are in `pkg/server/inbox_handlers.go`; see `docs/milestones/milestone-15.md` for the API.
+## Stores
 
-Repositories: `MemoryRepository` (no database, tests) and `PostgresRepository`.
+| Interface | Contents | Implementations |
+|---|---|---|
+| `Store` | The reads over all retained events (`Page`, `Counts`, `Find`, `Get`) and `MarkAllRead` | `MemoryStore`, `PostgresStore` |
+| `Repository` | The state of each event and the trail of actions | `MemoryRepository`, `PostgresRepository` |
+
+The tables are `notification_state` and `event_trail`. All PostgreSQL queries read tenant `default` only.
+
+## Queries (milestone 43d)
+
+- The list, the counts, one notification and the actions reach events of all ages.
+- `Page` uses two statements: one for the exact total and one for the page. The total and the tab counts take longer when there are more events.
+- Numbered pages use `OFFSET`. A `cursor` uses `(created_at, id)`. Ids compare byte by byte (`COLLATE "C"`).
+- The text search reads each row. Each term must be in the text. `%` and `_` have no special function. There is no `pg_trgm` extension.
+- The text search and the source and repository filters use the PostgreSQL `lower` function. With the database locale `C`, only ASCII letters become lower-case.
+- `Get` finds related events with a `UNION` of a maximum of three limited probes: thread, dedup key and repository.
+- `MarkAllRead` is one statement.
+- `levelExpr`, `outcomeExpr` and `searchExpr` in `postgres_store.go` must agree with `LevelOf`, `OutcomeOf` and `searchText`. A change to one needs a change to the other. The equivalence test compares the two stores.
+
+`Items` supplies analytics and activity. It still reads the newest `event.DefaultListLimit` (1,000) events. Milestone 43e replaces it.

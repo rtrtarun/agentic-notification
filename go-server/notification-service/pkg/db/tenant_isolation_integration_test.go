@@ -207,6 +207,46 @@ func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
 		only(t, "RecentTrail", ids(must[[]inbox.TrailRow](t)(repo.RecentTrail(ctx, 1)), func(r inbox.TrailRow) string { return r.EventID }), "mine-pending")
 	})
 
+	t.Run("inbox queries", func(t *testing.T) {
+		store := inbox.NewPostgresStore(conn)
+		id := func(i inbox.Item) string { return i.ID }
+		page := must[inbox.Page](t)(store.Page(ctx, inbox.Query{}))
+		only(t, "Page", ids(page.Items, id), "mine-pending", "mine-delayed")
+		if page.Total != 2 {
+			t.Errorf("Total = %d, want 2", page.Total)
+		}
+		if c := must[inbox.Counts](t)(store.Counts(ctx, now)); c.All != 2 {
+			t.Errorf("Counts = %+v", c)
+		}
+		if _, err := store.Find(ctx, "theirs-pending"); !errors.Is(err, inbox.ErrNotFound) {
+			t.Errorf("Find = %v, want ErrNotFound", err)
+		}
+		if _, err := store.Get(ctx, "theirs-pending"); !errors.Is(err, inbox.ErrNotFound) {
+			t.Errorf("Get = %v, want ErrNotFound", err)
+		}
+		detail := must[inbox.Detail](t)(store.Get(ctx, "mine-pending"))
+		only(t, "related", ids(detail.Related, id))
+
+		// A console action on a tenant's event id answers not found and writes nothing.
+		service := inbox.NewService(nil, inbox.NewPostgresRepository(conn), store)
+		before := count(t, conn, `SELECT COUNT(*) FROM notification_state WHERE event_id LIKE 'theirs-%'`)
+		if err := service.Apply(ctx, "theirs-delayed", inbox.Action{Type: inbox.ActionRead}); !errors.Is(err, inbox.ErrNotFound) {
+			t.Errorf("Apply = %v, want ErrNotFound", err)
+		}
+		if res := must[[]inbox.BulkResult](t)(service.Bulk(ctx, []string{"theirs-delayed"}, inbox.Action{Type: inbox.ActionArchive})); res[0].OK {
+			t.Errorf("Bulk = %+v", res)
+		}
+		if n := must[int](t)(store.MarkAllRead(ctx, now)); n != 2 {
+			t.Errorf("MarkAllRead = %d, want 2", n)
+		}
+		if after := count(t, conn, `SELECT COUNT(*) FROM notification_state WHERE event_id LIKE 'theirs-%'`); after != before {
+			t.Errorf("tenant state rows = %d, want %d", after, before)
+		}
+		if n := count(t, conn, `SELECT COUNT(*) FROM notification_state WHERE event_id LIKE 'theirs-%' AND read_at IS NOT NULL`); n != 0 {
+			t.Errorf("%d tenant rows were marked read", n)
+		}
+	})
+
 	t.Run("digests", func(t *testing.T) {
 		store := attention.NewPostgresDigestStore(conn)
 		id := func(d attention.Digest) string { return d.ID }

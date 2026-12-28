@@ -11,7 +11,7 @@
 
 > **Notifications are cheap. Human attention is expensive.** This platform decides *when, where, whether and how* someone should be interrupted, and sits above delivery providers such as email, Slack, SMS and Novu.
 
-Status: built through **milestone 40**, all merged to `master` (2026-12-14). Milestone 40 added the Go-only `/v1` tenant API for app integrations (contacts, rules, preferences, notify, feedback and analytics, callbacks and action links, learning suggestions, an in-app feed and Slack direct messages; see the [app integration guide](docs/app-integration.md)). The Go service, console and Python SDK are complete through milestone 33, with offline learning score tuning added in milestone 38; the **Java service** (milestones 34 to 39b) now matches Go for the deterministic core, `/notify`, rules, the durable delivery queue, Redis dedup, accounts with sign-up, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and the MCP server, and passes the same 17-file shared HTTP contract. What Java still lacks (SMS, Novu, metrics, inbox, retention, single sign-on, a language model) and the order it arrives in are in the [roadmap](docs/roadmap.md). Both services are published as versioned images (see [deployment](docs/deployment.md#releases-and-images)); where it runs today is in [deployment](docs/deployment.md#where-we-have-deployed). Several parts have so far run only against local fakes; [what is proven and what is not](docs/implementation-sync.md) is written down, not hidden.
+Status: built through **milestone 40**, all merged to `master` (2026-12-14). Milestone 40 added the Go-only `/v1` tenant API for app integrations (contacts, rules, preferences, notify, feedback and analytics, callbacks and action links, learning suggestions, an in-app feed and Slack direct messages; see the [app integration guide](docs/app-integration.md)). The Go service, console and Python SDK are complete through milestone 33, with offline learning score tuning added in milestone 38; the **Java service** (milestones 34 to 39b) now matches Go for the deterministic core, `/notify`, rules, the durable delivery queue, Redis dedup, accounts with sign-up, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and the MCP server, and passes the same 17-file shared HTTP contract. What Java still lacks (SMS, Novu, metrics, inbox, single sign-on, a language model) and the order it arrives in are in the [roadmap](docs/roadmap.md). Both services are published as versioned images (see [deployment](docs/deployment.md#releases-and-images)); where it runs today is in [deployment](docs/deployment.md#where-we-have-deployed). Several parts have so far run only against local fakes; [what is proven and what is not](docs/implementation-sync.md) is written down, not hidden.
 
 > **Documentation site:** <https://rtrtarun.github.io/agentic-notification/>, built from [`docs/`](docs/README.md). **Console:** <https://rtrtarun.github.io/agentic-notification/console/>, with a complete **demo mode** that needs no backend (or run it locally, see [Running the console](#running-the-console)). Screenshots are not committed yet.
 
@@ -110,7 +110,7 @@ The console (`apps/web`) has 15 screens, five colour themes and nine languages. 
 **Agents (AgentPulse)**
 - `POST /api/events` for agent steps with `traceId`, `parentEventId` and telemetry; runs shown as traces
 - An **MCP server** (stdio and HTTP) with `publish_event`, `get_recent_events`, `notify_user`, `explain_decision`
-- A dependency-free **Python SDK**
+- A dependency-free **Python SDK**, and a **Go SDK** that uses only the standard library (milestone 44c, not published yet). Both pass one shared SDK test contract (`sdk/contract`)
 
 **Operate**
 - **Sign-in first:** email and password (and OpenID Connect in Go), server-side sessions, CSRF, roles; **sign-up with admin approval** (`AUTH_SIGNUP=approval`, off by default): a new account is pending and sees nothing until an admin approves it; the API key is for services and sits under "Advanced" in the console, and signing out really signs out
@@ -153,6 +153,8 @@ Dependencies are deliberately few: the Go module uses `lib/pq`, `go-redis`, `gol
 ├── apps/web/                         The console (React + TypeScript)
 │   └── src/{pages,features,components,lib,design}
 ├── sdk/python/                       AgentPulse Python helper, example and tests
+├── sdk/go/                           AgentPulse Go SDK (its own module), example and tests
+├── sdk/contract/                     The SDK test contract that every SDK passes
 ├── docs/                             Current documentation (start at docs/README.md); history in docs/archived/
 │   └── contract/                     HTTP contract both services must pass
 ├── deploy/  k8s/                     Local and Kubernetes deployment files
@@ -351,6 +353,9 @@ cd apps/web && npm test -- --run && npm run build
 # Python SDK
 cd sdk/python && python -m unittest
 
+# Go SDK (its own module; the contract runs in its tests)
+cd sdk/go && gofmt -l . && go vet ./... && go test -race ./...
+
 # Java service (no local JDK needed; from the repository root)
 docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notification-service \n  maven:3.9-eclipse-temurin-17 mvn clean verify
 
@@ -380,7 +385,7 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do, and is pub
 | Work on the console | [Frontend](docs/frontend.md) |
 | Work on the Java service | [Java service](docs/java-service.md), [HTTP contract](docs/contract/README.md) |
 | Integrate an app (tenant API: contacts, rules, notify, feedback, callbacks) | [App integration guide](docs/app-integration.md), [HTTP contract](docs/contract/README.md) |
-| Build an AI agent integration | [Python SDK](sdk/python/README.md), [API endpoints](docs/api-reference.md#agents), [MCP client set-up](docs/deployment.md), [Milestone 31](docs/archived/milestones/milestone-31.md) |
+| Build an AI agent integration | [Python SDK](sdk/python/README.md), [Go SDK](sdk/go/README.md), [API endpoints](docs/api-reference.md#agents), [MCP client set-up](docs/deployment.md), [Milestone 31](docs/archived/milestones/milestone-31.md) |
 | Contribute code | [CONTRIBUTING](CONTRIBUTING.md), [Coding standards](docs/rules/coding-standards.md) |
 
 ---
@@ -392,17 +397,17 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do, and is pub
 0. **Milestone 40, the tenant API for app integrations such as Taskify** ([record](docs/milestones/milestone-40.md)): every phase, 40a to 40d, is merged (2026-12-14); the owner's milestone review is open. App developers start at [docs/app-integration.md](docs/app-integration.md).
 1. **Milestone 39 review**: all four slices are built (39d checked Claude Code, the MCP Inspector and Jaeger against both services); the milestone awaits its final review.
 2. **Finish Java parity** (milestones 41 to 43): SMS, Novu and the channels API; metrics; the inbox, event retention and SQL read paths for everything that reads the newest 1000 events (F10).
-3. **SDKs** (milestone 44): TypeScript and Go first, hand-written, held to a shared test contract.
+3. **SDKs** (milestone 44): TypeScript and Go first, hand-written, held to a shared test contract. The contract (44a) is merged. The Go SDK (44c) is built and awaits review.
 4. **Security and resilience** (milestones 45 and 46): ingestion rate limits, the critical double send (F2), a trusted proxy, sessions on one site, Java SSRF at connect time, secrets; then the audit gaps.
 5. **Identity, console and scale** (milestones 47 and 48): email verification, password reset and single sign-on in Java; per-person delivery; console screens for the newer features; NATS if polling stops being enough.
 6. **Production readiness** (milestone 49) and the **hosted product** (milestone 50: multi-tenancy, billing, event replay, an agent registry).
 
 **Known issues**
 
-- The Java service does not yet have SMS, Novu, the channels API, metrics, the inbox, event retention, single sign-on, CORS or a language model (milestones 41 to 47). Two services sharing one database must run one queue dispatcher, one digest schedule and one learning schedule. See [java-service.md](docs/java-service.md).
+- The Java service does not yet have SMS, Novu, the channels API, metrics, the inbox, single sign-on, CORS or a language model (milestones 41 to 47). Two services sharing one database must run one queue dispatcher, one digest schedule and one learning schedule. See [java-service.md](docs/java-service.md).
 - **Sign-up and one workspace:** an approved member sees every event (no tenants); that is why sign-up needs an admin's approval. There is no email verification or password reset yet.
 - **Sessions across sites:** the console on `github.io` and the service elsewhere need `AUTH_COOKIE_SAMESITE=none` (or one shared site); browsers that block third-party cookies still refuse it. Behind a proxy every person shares one address for the per-address sign-in and sign-up limits.
-- **No ingestion rate limiting**, and a critical event can be sent twice if the same delivery arrives twice at once; the full audit list is in [implementation-sync.md](docs/implementation-sync.md).
+- **The Java service has no ingestion rate limit** (milestone 45e), and a critical event can be sent twice by the Java service if the same delivery arrives twice at once; the full audit list is in [implementation-sync.md](docs/implementation-sync.md).
 - NATS is part of the intended stack but is not used; the worker and delivery poll PostgreSQL.
 - Personal digests are stored and readable but not delivered.
 - Parts that have run only against fakes: Ollama, Claude, Novu, SNS, OpenID Connect. (The MCP server and span export were checked with Claude Code, the MCP Inspector and Jaeger in slice 39d; to see traces locally, start Compose with `--profile observability`, see [deployment.md](docs/deployment.md#seeing-traces-locally-slice-39d).)

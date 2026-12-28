@@ -23,6 +23,9 @@ These methods read events of any age. They read the default workspace only. They
 - PostgreSQL refuses U+0000 and invalid UTF-8. For such an id or trace id, the methods find nothing.
 - `queryContract` (`query_contract_test.go`) holds the rules and runs on both stores.
 
+- `InMemoryRepository.ListAll` returns all events of the console workspace. The memory inbox store uses it (milestone 43d).
+- `Storable` tells if PostgreSQL can hold a text.
+
 ## Traces, digests and integrations (milestone 43c)
 
 `ReportReader` is part of `Repository`. It reads the default workspace only, and events of any age.
