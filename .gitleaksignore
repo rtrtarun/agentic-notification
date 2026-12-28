@@ -14,6 +14,8 @@ b2b403f434692f732986ab3b203288d562e81f1c:docs/app-integration.md:generic-api-key
 30059d925a6b4b5f055ec57f2827c74843051d5b:go-server/notification-service/pkg/callbacks/signer_test.go:generic-api-key:11
 # The documented local API key (local-dev-key) in an example curl command.
 cd41e6888c95114f8cc745d7de9cfb9736ea4d31:agents.md:curl-auth-header:157
+# The same key in a comment of the TypeScript SDK example (44b). The next commit uses $AGENTPULSE_API_KEY.
+c3d5ef0bd3e60e136495687218b03350efca29ad:sdk/typescript/example.ts:curl-auth-header:11
 # A fake AWS key id in the redaction test of the model prompt (proves the key is redacted).
 2dd62d4961917e0074a87b90fe427c299ac3d0fe:go-server/notification-service/pkg/attention/llm/model_test.go:aws-access-token:248
 # The local example key `audit-key` in a command of the 46a audit record (branch chore/m46a-audit, not

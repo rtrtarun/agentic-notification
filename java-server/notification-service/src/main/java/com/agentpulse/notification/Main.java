@@ -6,6 +6,7 @@ import com.agentpulse.notification.application.ConfigRefresh;
 import com.agentpulse.notification.application.Dedup;
 import com.agentpulse.notification.application.Digests;
 import com.agentpulse.notification.application.Feedback;
+import com.agentpulse.notification.application.Insights;
 import com.agentpulse.notification.application.Overrides;
 import com.agentpulse.notification.application.Dispatcher;
 import com.agentpulse.notification.application.GuardedClassifier;
@@ -21,6 +22,7 @@ import com.agentpulse.notification.application.Ports;
 import com.agentpulse.notification.application.Ports.Budget;
 import com.agentpulse.notification.application.Ports.DeliveryStore;
 import com.agentpulse.notification.application.Ports.EventRepository;
+import com.agentpulse.notification.application.Ports.InboxStateReader;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.application.Ports.RuleStore;
 import com.agentpulse.notification.application.Ports.SmsGateway;
@@ -35,6 +37,7 @@ import com.agentpulse.notification.infrastructure.Database;
 import com.agentpulse.notification.infrastructure.DigestStores;
 import com.agentpulse.notification.infrastructure.FeedbackStores;
 import com.agentpulse.notification.infrastructure.InMemoryEventRepository;
+import com.agentpulse.notification.infrastructure.InboxStateStores;
 import com.agentpulse.notification.infrastructure.JedisKeyStore;
 import com.agentpulse.notification.infrastructure.LearningStores;
 import com.agentpulse.notification.infrastructure.TuningStores;
@@ -98,6 +101,7 @@ public final class Main {
         Learning.Repository learningRepository;
         Tuning.AdjustmentRepository adjustmentRepository;
         Tuning.RunRepository runRepository;
+        InboxStateReader inboxState;
         if (config.databaseUrl().isEmpty()) {
             LOG.warn("DATABASE_URL unset; events, rules and deliveries are kept in memory and lost on restart");
             repository = new InMemoryEventRepository(clock);
@@ -110,6 +114,7 @@ public final class Main {
             learningRepository = new LearningStores.Memory();
             adjustmentRepository = new TuningStores.MemoryAdjustments();
             runRepository = new TuningStores.MemoryRuns();
+            inboxState = new InboxStateStores.Memory();
         } else {
             database = Database.connect(config.databaseUrl());
             Database.waitForSchema(database, SCHEMA_WAIT);
@@ -123,6 +128,7 @@ public final class Main {
             learningRepository = new LearningStores.Postgres(database);
             adjustmentRepository = new TuningStores.PostgresAdjustments(database);
             runRepository = new TuningStores.PostgresRuns(database);
+            inboxState = new InboxStateStores.Postgres(database);
         }
         Accounts.Service accounts = new Accounts.Service(accountStore, config.authSessionTtl(), clock)
                 .withSignup("approval".equals(config.authSignup()));
@@ -224,6 +230,7 @@ public final class Main {
                 .withTuning(tuner, accounts, config.learningTrainEvery())
                 .withTracer(tracer)
                 .withMetrics(metrics)
+                .withInsights(new Insights.Service(repository, inboxState, clock))
                 .withChannels(channelSettings, new com.agentpulse.notification.application.Channels.Tester(provider, channelSettings,
                         com.agentpulse.notification.application.Channels.TEST_GAP, clock))
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()
