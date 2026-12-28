@@ -4,18 +4,18 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-28): 45a, 45d and 45f are merged. 45h is built and awaits review; the live move is an owner action.** See the table for the other phases.
+**State (2026-12-28): 45a, 45d, 45f and 45h are merged. The live move of 45h is an owner action. 45b is built and awaits review.** See the table for the other phases.
 
 | Finding | Phase | Scope | Services | Status |
 |---|---|---|---|---|
 | F2 | 45a | Reserve, then deliver, for critical events | Go (plus one console label) | merged |
-| F2 | 45b | The same | Java | not started |
+| F2 | 45b | The same | Java | built, awaiting review |
 | F11 | 45c | `TRUSTED_PROXY` | Go and Java | not started |
-| F1 | 45d | Inbound rate limits and a new contract file | Go | built, awaiting review |
+| F1 | 45d | Inbound rate limits and a new contract file | Go | merged |
 | F1 | 45e | Inbound rate limits | Java | not started |
 | F6 | 45f | Connect to the address that was checked | Java | merged |
 | L1 | 45g | Secret management | Both, compose, k8s, docs | not started |
-| F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | built, awaiting review; not deployed |
+| F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | merged (PR #90); not deployed |
 
 ## Phase 45a: reserve, then deliver, for critical events (Go)
 
@@ -126,6 +126,65 @@ Results recorded for this phase:
 - [ ] The hourly summary counts a critical `sending` event as "held back". Decide if it should count as neither sent nor held back.
 - [x] `critical-invariant-guard`: pass with notes. The follow-ups are applied: reserve context, deferred release and 8 tests. Reserve errors fail open by owner decision. The guard checked the fail-open change again. It passed with notes, and those notes are applied: the reservation refusal and failed-save tests, reading `RETURNING` results to the end, and this record.
 - [ ] No Java change is needed in 45a. The deployment note about one database is in place.
+
+## Phase 45b: reserve, then deliver, for critical events (Java)
+
+### What was built
+- **Ports.** `EventRepository` has four new methods: `lookup`, `reserve`, `complete` and `release`. `PostgresEventRepository` uses the SQL of the Go service. `InMemoryEventRepository` is synchronized and uses an injected clock.
+- **Pipeline.** `Pipeline` follows the flow of the Go service. The lease is 2 minutes. The status is `sending`.
+  - A done event gives `200 duplicate`. An event in flight gives `503` with `Retry-After: 5`.
+  - A failed send or a failed `complete` releases the reservation and the dedup entry.
+  - A failed `reserve` sends the alert anyway, as in Go.
+- **Save.** `save` replaces a stale reservation. It leaves a live reservation alone.
+- **Entry points.** `POST /webhooks/github`, `POST /api/events` and MCP `publish_event` give the answers of the Go service. `/notify` does not use the pipeline.
+- **Start.** The service waits for `events.reserved_until`. It refuses to start on a schema from before 45a.
+- **Time limits.** The whole reservation has a limit of 5 seconds. `complete` and `release` have a query limit of 2 seconds.
+  - The reservation runs on a separate thread, and the request stops waiting after 5 seconds. This covers the pool, the socket write and the answer.
+  - The reservation connection has a network timeout of 10 seconds. It frees a connection that was given up on.
+  - A write that was given up on can still commit later. The `complete` and `save` steps after the send cover this.
+- **Tenants.** `complete` and `release` change only rows of tenant `default`. `lookup` and `reserve` see every tenant, because an id is unique.
+
+### Differences from the Go service
+- Go sends a critical event under a limit of 60 seconds that ignores the request. Java has no request cancellation, and it has no overall limit. Each channel has its own limit.
+
+### Database changes and APIs
+The service makes no schema change. It uses the column from 45a. The new answers are the `503` answers of 45a on the three Java entry points.
+
+No contract file changed. The in-flight state needs two requests at the same time, and a contract file cannot express this.
+
+### Tests
+- `CriticalReservationTest`: concurrent redelivery sends once, in flight, failed send and retry, stale takeover, failed `reserve`, failed `complete`, failed `release`, the sacred invariant and a standard event.
+- `ReservationContract`: the store rules. `InMemoryReservationTest` runs it on the memory store. `PostgresReservationTest` runs it on PostgreSQL.
+- `PostgresReservationTest`: a race with one winner, the database clock, rows written as Go writes them, another tenant's row and the old schema.
+- `HttpApiTest`, `AgentApiTest` and `McpApiTest`: the `503` or the tool error on each entry point.
+- Added after the guard review:
+  - `CriticalReservationTest.aSendThatOutlivesItsLeaseNeverLosesTheAlert`
+  - `CriticalReservationTest.aFailedLookupAnswersAnErrorAndTheRetrySends`
+  - `PostgresReserveDeadlineTest.aReserveThatHangsStillSendsTheAlert` (needs no database)
+  - `PostgresReservationTest.concurrentPipelinesOnOneDatabaseSendOnce`
+  - `PostgresReservationTest.aReadOnlyDatabaseStillSendsTheAlert`
+
+Results:
+- `mvn -B clean verify` with no database: 578 tests, 0 failures, 5 skipped, 91.9 percent of lines.
+- With PostgreSQL 16 and Redis 7 (schema from the Go `cmd/migrate`): 629 tests, 0 failures, 0 skipped. The coverage gate passes.
+- A manual run of both services on one database, with a slow test SMTP server (before the later merges of `master`):
+  - The requests used 7 event ids, and both services received repeats at the same time.
+  - The SMTP server got 7 messages. Each repeat during a send got `503`. Each later repeat got `200 duplicate`.
+
+Not verified: a send through a real email, Slack or SMS provider.
+
+### Guard review
+The `critical-invariant-guard` result is **holds**. One finding was that a hung database could block the reservation longer than 5 seconds. The time limit above fixes it.
+
+**Accepted exception.** A crash during a send delays the alert by up to the 2-minute lease. The alert then depends on a retry from the sender. GitHub does not send a failed webhook again automatically. The Python SDK never retries.
+
+**Known limit.** The `lookup` read before the reservation has no 5-second limit.
+
+### Review checklist
+- [ ] A critical event is sent once under concurrent redelivery.
+- [ ] A `503` never stores or sends anything.
+- [ ] Java obeys a reservation that Go holds, and it takes over a stale one.
+- [ ] Java has no DDL in `src/main`.
 
 ## Phase 45d: inbound rate limits (Go)
 

@@ -4,7 +4,7 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 
 | Phase | Scope | Status |
 |---|---|---|
-| 48c | Configuration refresh across replicas (Go and Java) | built, awaiting review |
+| 48c | Configuration refresh across replicas (Go and Java) | merged (PR #93) |
 | 48f | Live updates across replicas (Go) | merged |
 
 ## Phase 48c: what was built

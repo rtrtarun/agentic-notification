@@ -11,6 +11,8 @@ import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.application.Ports.Outbox;
 import com.agentpulse.notification.application.Ports.Preferences;
 import com.agentpulse.notification.application.Ports.Recorder;
+import com.agentpulse.notification.application.Ports.ReservationState;
+import com.agentpulse.notification.application.Ports.ReserveResult;
 import com.agentpulse.notification.domain.Attention;
 import com.agentpulse.notification.domain.DecisionState;
 import com.agentpulse.notification.domain.Event;
@@ -20,6 +22,7 @@ import com.agentpulse.notification.domain.StoredText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Optional;
 
 /**
@@ -29,6 +32,9 @@ import java.util.Optional;
  * preferences (mutes and quiet hours), the budget or the outbox queue, it is never merged by dedup, and it is
  * delivered inline before it is saved. Every one of those steps is only reachable from the non-critical branch
  * of {@link #handle}.
+ *
+ * <p>A critical event is reserved as "sending" before that delivery, so concurrent requests for one id send it once
+ * (the same behaviour as Go).
  */
 public final class Pipeline {
     private static final Logger LOG = LoggerFactory.getLogger(Pipeline.class);
@@ -39,6 +45,23 @@ public final class Pipeline {
             super("event already processed: " + id);
         }
     }
+
+    /**
+     * Thrown when another request is sending this event right now. The caller must ask the sender to retry, never
+     * report the event as done: the other send may still fail.
+     */
+    public static final class DeliveryInProgressException extends RuntimeException {
+        public DeliveryInProgressException() {
+            super("event is being delivered; retry shortly");
+        }
+    }
+
+    /**
+     * How long a reservation of a critical event holds, as in Go. It is longer than a reservation, a delivery and the
+     * writes after it together, so a live send is not taken over; after a crash, the first retry once it has passed
+     * sends the alert.
+     */
+    static final Duration CRITICAL_LEASE = Duration.ofMinutes(2);
 
     /** Thrown when a critical event could not be delivered or an event could not be saved. */
     public static final class PipelineException extends RuntimeException {
@@ -124,6 +147,7 @@ public final class Pipeline {
      * Processes one event and returns it with its decision.
      *
      * @throws DuplicateDeliveryException when the event id was already processed
+     * @throws DeliveryInProgressException when another request is sending this critical event
      * @throws PipelineException when a critical delivery or the save fails
      */
     public Event handle(Event incoming) {
@@ -150,7 +174,7 @@ public final class Pipeline {
             recorder.decided(out.getAttentionClass(),
                     out.getDecisionState() == null ? "" : out.getDecisionState().getStatus());
             return out;
-        } catch (DuplicateDeliveryException e) {
+        } catch (DuplicateDeliveryException | DeliveryInProgressException e) {
             span.end(); // a redelivery is answered, not failed
             throw e;
         } catch (RuntimeException e) {
@@ -172,9 +196,7 @@ public final class Pipeline {
     }
 
     private Event handleTraced(Event incoming, Telemetry.SpanContext ctx, Event[] working) {
-        if (repository.exists(incoming.getId())) {
-            throw new DuplicateDeliveryException(incoming.getId());
-        }
+        boolean stale = checkRedelivery(incoming.getId());
 
         Event event = incoming.copy();
         working[0] = event;
@@ -186,24 +208,10 @@ public final class Pipeline {
         dedupSpan.end();
 
         if (event.isCritical()) {
-            RuntimeException sendError = null;
-            Telemetry.Span sendSpan = Telemetry.start(tracer, ctx, "delivery.Send");
-            try {
-                deliverCritical(event);
-            } catch (RuntimeException e) {
-                sendError = e;
-            }
-            sendSpan.end(sendError == null ? null : String.valueOf(sendError.getMessage()));
-            recorder.inlineDelivered(sendError == null);
-            logDirect(event, sendError);
-            if (sendError != null) {
-                forgetDedup(event);
-                throw new PipelineException("deliver critical event: " + sendError.getMessage(), sendError);
-            }
-            event.getDecisionState().setStatus(Status.SENT);
-        } else {
-            attendNonCritical(event, adaptive, duplicate, ctx);
+            sendReserved(event, stale, ctx);
+            return event;
         }
+        attendNonCritical(event, adaptive, duplicate, ctx);
 
         try {
             repository.save(event);
@@ -213,6 +221,116 @@ public final class Pipeline {
             throw new PipelineException("persist event: " + e.getMessage(), e);
         }
         return event;
+    }
+
+    /** Refuses an id that is done or being sent; returns true when a send that never finished left it behind. */
+    private boolean checkRedelivery(String id) {
+        ReservationState state = repository.lookup(id);
+        if (state == ReservationState.DONE) {
+            throw new DuplicateDeliveryException(id);
+        }
+        if (state == ReservationState.IN_FLIGHT) {
+            throw new DeliveryInProgressException();
+        }
+        return state == ReservationState.STALE;
+    }
+
+    /**
+     * Delivers a critical event once, however many requests carry it: it reserves the id, delivers inline, then stores
+     * the decision. If the send or the store fails, the reservation is released so the sender's retry is processed
+     * afresh. A store that cannot write the reservation does not block the alert (see {@link #sendUnreserved}).
+     */
+    private void sendReserved(Event event, boolean stale, Telemetry.SpanContext ctx) {
+        ReserveResult reserved;
+        try {
+            reserved = repository.reserve(event, CRITICAL_LEASE);
+        } catch (RuntimeException e) {
+            // Fail open: an alert is worth more than the duplicate guard.
+            sendUnreserved(event, ctx);
+            return;
+        }
+        if (reserved == ReserveResult.DONE) {
+            throw new DuplicateDeliveryException(event.getId());
+        }
+        if (reserved == ReserveResult.HELD) {
+            throw new DeliveryInProgressException();
+        }
+        if (stale) {
+            LOG.warn("took over a reservation whose send never finished; sending event_id={}", event.getId());
+        }
+        // In a finally block, so any failure releases, whatever was thrown.
+        boolean completed = false;
+        try {
+            sendInline(event, ctx);
+            try {
+                repository.complete(event);
+            } catch (RuntimeException e) {
+                // As after a failed save: the retry is processed afresh and sends again.
+                throw new PipelineException("persist event: " + e.getMessage(), e);
+            }
+            completed = true;
+        } finally {
+            if (!completed) {
+                release(event);
+            }
+        }
+    }
+
+    /**
+     * Delivers a critical event the store could not reserve (read-only database, full disk, statement timeout,
+     * rejected payload), then stores the outcome if it can. While the store refuses writes a repeat is sent again.
+     * Nothing is released: a reservation under this id may belong to another request. A failure to store answers as a
+     * failed save: the sender retries.
+     */
+    private void sendUnreserved(Event event, Telemetry.SpanContext ctx) {
+        // The id only: a store error can quote the event.
+        LOG.warn("critical reservation failed; sending without the duplicate guard event_id={}", event.getId());
+        try {
+            sendInline(event, ctx);
+        } catch (RuntimeException e) {
+            forgetDedup(event);
+            throw e;
+        }
+        try {
+            // complete finishes a reservation that was written although reserve reported an error; save stores the
+            // event when none was. Each changes nothing in the other's case.
+            repository.complete(event);
+            repository.save(event);
+        } catch (RuntimeException e) {
+            forgetDedup(event);
+            throw new PipelineException("persist event: " + e.getMessage(), e);
+        }
+    }
+
+    /** Sends a critical event now, on this thread, and marks it sent. */
+    private void sendInline(Event event, Telemetry.SpanContext ctx) {
+        RuntimeException sendError = null;
+        Telemetry.Span sendSpan = Telemetry.start(tracer, ctx, "delivery.Send");
+        try {
+            deliverCritical(event);
+        } catch (RuntimeException e) {
+            sendError = e;
+        }
+        sendSpan.end(sendError == null ? null : String.valueOf(sendError.getMessage()));
+        recorder.inlineDelivered(sendError == null);
+        logDirect(event, sendError);
+        if (sendError != null) {
+            throw new PipelineException("deliver critical event: " + sendError.getMessage(), sendError);
+        }
+        event.getDecisionState().setStatus(Status.SENT);
+    }
+
+    /**
+     * Drops the reservation and the dedup entry of an event that was not stored. A failure is only logged: the lease
+     * then expires and a retry takes the event over.
+     */
+    private void release(Event event) {
+        try {
+            repository.release(event);
+        } catch (RuntimeException e) {
+            LOG.warn("release reservation failed event_id={} error={}", event.getId(), Delivery.redact(e.getMessage()));
+        }
+        forgetDedup(event);
     }
 
     private void attendNonCritical(Event event, boolean adaptive, boolean duplicate, Telemetry.SpanContext ctx) {

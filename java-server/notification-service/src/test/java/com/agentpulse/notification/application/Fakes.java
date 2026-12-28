@@ -1,5 +1,10 @@
 package com.agentpulse.notification.application;
 
+import com.agentpulse.notification.application.Ports.ReserveResult;
+import com.agentpulse.notification.application.Ports.ReservationState;
+import java.time.Duration;
+import java.util.Set;
+import java.util.HashSet;
 import com.agentpulse.notification.application.Ports.Adjustment;
 import com.agentpulse.notification.application.Ports.Budget;
 import com.agentpulse.notification.application.Ports.BudgetResult;
@@ -80,6 +85,8 @@ final class Fakes {
         final List<Event> saved = new ArrayList<>();
         final List<String> log;
         boolean failSave;
+        /** Ids reserved for a send and not yet completed or released; {@code saved} holds only finished events. */
+        final Set<String> reserved = new HashSet<>();
 
         RecordingRepository(List<String> log) {
             this.log = log;
@@ -97,6 +104,36 @@ final class Fakes {
         @Override
         public boolean exists(String id) {
             return saved.stream().anyMatch(e -> e.getId().equals(id));
+        }
+
+        @Override
+        public ReservationState lookup(String id) {
+            if (exists(id)) {
+                return ReservationState.DONE;
+            }
+            return reserved.contains(id) ? ReservationState.IN_FLIGHT : ReservationState.ABSENT;
+        }
+
+        @Override
+        public ReserveResult reserve(Event event, Duration lease) {
+            if (failSave) {
+                throw new PortException("database down", null);
+            }
+            reserved.add(event.getId());
+            return ReserveResult.RESERVED;
+        }
+
+        @Override
+        public void complete(Event event) {
+            if (reserved.contains(event.getId())) {
+                save(event);
+                reserved.remove(event.getId());
+            }
+        }
+
+        @Override
+        public void release(Event event) {
+            reserved.remove(event.getId());
         }
 
         @Override

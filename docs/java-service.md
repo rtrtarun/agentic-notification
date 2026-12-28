@@ -12,6 +12,12 @@ Each item works as in Go; the milestone and contract file that prove it are in b
   - It refuses JSON with more than 1,000 nesting levels. The Go service accepts up to 10,000 levels.
   - It refuses an identifier that contains U+0000.
   - It stores U+FFFD in place of an unpaired surrogate escape, as the Go service does.
+- **Reserve, then deliver, for critical events** (45b; Go 45a):
+  - The service stores a critical event as `sending` before it sends it inline. The lease is 2 minutes (`events.reserved_until`).
+  - While a send is in flight, a repeat answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.
+  - A failed send releases the reservation, so the retry sends again. The service takes over a stale reservation.
+  - If the database refuses the reservation, the service sends the alert anyway.
+  - The service obeys a reservation that the Go service holds on a shared database.
 - **Layer 1, deterministic, no AI** (34, 35, 37a; files 03, 04, 08, 11): normalization; rules from the shared `rules.yaml` (strict decoding, locked critical rules first) and the shared `policy_rules` table (run-time reload); rule `payloadMatch` (up to five predicates: eq, ne, gt, gte, lt, lte, exists over a dotted path, with `branch`, `author` and `severity` aliases) and per-rule `channels` (a critical rule cannot choose channels); deduplication (memory, or Redis shared across replicas and with Go, failing open at run time); threading.
 - **Critical events** are decided by rules alone. They are delivered inline before they are stored. They never reach AI, merging, muting, delay, budget or the queue. If any channel fails, delivery fails, and the sender retries. The `SacredInvariantTest` cases prove it.
 - **Delivery** (35, 41a to 41c; files 09, 28, `providers/novu-trigger.json`, `providers/sns-publish.json`):
@@ -108,6 +114,8 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 `mvn verify` passes with no database: the PostgreSQL classes and the Redis adapter are outside the 80 percent gate and their tests skip. Set `TEST_DATABASE_URL` (a database migrated by the Go `cmd/migrate`) and `TEST_REDIS_URL` to run them; CI always does.
 
 ## Tests
+- Milestone 45b, offline: **578 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.9 percent of lines.
+- Milestone 45b, with PostgreSQL 16 and Redis 7: **629 tests, none skipped**.
 - Offline (milestone 42c): **550 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.7 percent of lines.
 - Offline (milestone 43a): **538 tests, 5 skipped, 91.8 percent of lines**.
 - With PostgreSQL 16 and Redis 7 (milestone 43a): **578 tests, none skipped, 95.4 percent of lines**.
@@ -119,6 +127,10 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - CI: the `java-service` job is green on PR #20 (39a) and PR #21 (39b).
 
 ## Known behaviours
+- **The schema (milestone 45b).** The service needs `events.reserved_until`. It refuses to start on an older schema. Upgrade the Go service first.
+- **A hung database (milestone 45b).** The reservation has a limit of 5 seconds. Then the service sends the alert without the duplicate guard.
+  - The read before the reservation (`lookup`) has no such limit. A connection that hangs at that read still delays the alert. Go limits it with the request timeout.
+- **No overall limit for a critical send (milestone 45b).** Go stops a send after 60 seconds. Java has only the time limit of each channel. If a send took more than 2 minutes, a repeat could send the event again. The alert would not be lost.
 - **App tenants (milestone 40a-3).** The Go service can store data for an app integration's tenants in the shared tables. This service reads, claims, retries and deletes only the console workspace's rows (`tenant_id = 'default'`); the tenant API itself is Go only and its contract files are skipped here. It needs a schema with `events.tenant_id`, so upgrade the Go service first.
 - **Webhook posts (milestone 45f).** The service finds the host address one time. It refuses the host if one address is not public. It connects to the first address. TLS checks the certificate against the host name. The service follows no redirect and uses no proxy.
   - The service tries only the first address. The Go service tries the next address if one fails.

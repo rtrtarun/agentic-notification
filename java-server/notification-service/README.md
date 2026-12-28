@@ -5,7 +5,7 @@ The Java implementation of the Attention Orchestration core. It reaches parity w
 ## What it does
 `POST /webhooks/github` verifies the signature, normalises the event, evaluates the rules, deduplicates, delivers critical events inline, and stores everything in the PostgreSQL schema the Go service migrates. `GET /events` lists what was stored. `GET /health` and `GET /healthz` are open.
 
-**Critical events** are decided by rules alone. They never reach AI. They are never merged, muted, delayed or budgeted. They are delivered inline before they are stored. The `SacredInvariantTest` cases prove each guarantee.
+**Critical events** are decided by rules alone. They never reach AI. They are never merged, muted, delayed or budgeted. They are delivered inline. The service reserves the event as `sending` before the send, and completes it after the send. A repeat during the send answers `503` with `Retry-After: 5`. The `SacredInvariantTest` cases prove each guarantee.
 
 Also: `POST /notify` (agents ask the service to notify people, with the Go service's validation), the rules API (`/api/rules`, `/api/policies`, stored in the shared `policy_rules` table; the service reloads them and the overrides at each `CONFIG_REFRESH_INTERVAL`, default 10 seconds), the durable delivery queue (`/api/deliveries`; retry with backoff, dead letters, manual retry) and Redis deduplication shared across replicas and with the Go service.
 

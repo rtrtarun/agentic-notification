@@ -1057,7 +1057,7 @@ The tests enforce these invariants:
 - A critical event is never merged, delayed, held or deferred.
 - A failed send or a failed save never leaves a dedup entry. The entry would suppress the retry.
 - A redelivered id never notifies twice.
-- Two deliveries of one critical id at the same time send it once (`TestCriticalConcurrentRedeliverySendsOnce`, Go). The Java side is milestone 45b.
+- Two deliveries of one critical id at the same time send it once (`TestCriticalConcurrentRedeliverySendsOnce` in Go, `CriticalReservationTest` in Java).
 
 The catalogue of such cases is [EDGE_CASES.md](EDGE_CASES.md).
 
@@ -1132,9 +1132,9 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | Redis down at runtime | Fail open: events treated as unique |
 | Redis unreachable at start | Start-up fails fast |
 | Duplicate webhook | 200 `duplicate`, no side effects |
-| A repeat of a critical event arrives while the first send is in flight (Go, 45a) | 503 `Retry-After: 5`. Nothing is sent or stored. The first attempt decides the outcome |
-| The reservation write fails (Go, 45a) | The service sends the critical event anyway. It writes a warn log with the event id. It stores the outcome if possible. If not, the request fails as a failed save, and a retry sends again |
-| The process stops during a critical send (Go, 45a) | The reservation stays `sending` until its 2-minute lease passes. The first retry after that sends the alert. The console shows the stuck row as "Sending now" |
+| A repeat of a critical event arrives while the first send is in flight (45a, 45b) | 503 `Retry-After: 5`. Nothing is sent or stored. The first attempt decides the outcome |
+| The reservation write fails (45a, 45b) | The service sends the critical event anyway. It writes a warn log with the event id. It stores the outcome if possible. If not, the request fails as a failed save, and a retry sends again |
+| The process stops during a critical send (45a, 45b) | The reservation stays `sending` until its 2-minute lease passes. The first retry after that sends the alert. The console shows the stuck row as "Sending now" |
 | Process stops | Graceful drain up to 10 s, then close DB and Redis |
 
 ### 20.4 Observability

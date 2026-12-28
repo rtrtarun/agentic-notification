@@ -1,6 +1,7 @@
 package com.agentpulse.notification.interfaces;
 
 import com.agentpulse.notification.application.Accounts;
+import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.infrastructure.Config;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -23,6 +24,8 @@ final class ApiSupport {
 
     static final String SESSION_COOKIE = "attn_session";
     static final String CSRF_HEADER = "X-CSRF-Token";
+    /** What Retry-After says while an event is being delivered; the same value as Go. */
+    static final String RETRY_AFTER_SECONDS = "5";
 
     /** Who made a request: a service holding the API key, or a signed-in person with a session. */
     record Principal(boolean service, Accounts.User user, Accounts.Session session) {
@@ -230,6 +233,12 @@ final class ApiSupport {
     void methodNotAllowed(HttpExchange x, String allow) throws IOException {
         x.getResponseHeaders().set("Allow", allow);
         error(x, 405, "method not allowed");
+    }
+
+    /** Asks the sender to retry an event another request is sending: it may not have been delivered yet. */
+    void deliveryInProgress(HttpExchange x, Pipeline.DeliveryInProgressException e) throws IOException {
+        x.getResponseHeaders().set("Retry-After", RETRY_AFTER_SECONDS);
+        error(x, 503, e.getMessage());
     }
 
     void error(HttpExchange x, int status, String message) throws IOException {

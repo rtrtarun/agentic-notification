@@ -1,5 +1,10 @@
 package com.agentpulse.notification.interfaces;
 
+import java.util.ArrayList;
+import com.agentpulse.notification.application.GitHubNormalizer;
+import java.time.Duration;
+import com.agentpulse.notification.application.Ports.ReserveResult;
+import com.agentpulse.notification.application.Ports.ReservationState;
 import com.agentpulse.notification.application.Notify;
 import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.RulesService;
@@ -131,10 +136,36 @@ class HttpApiTest {
     }
 
     @Test
+    void aRedeliveryOfAnEventBeingSentAnswers503AndSendsNothing() throws Exception {
+        List<Notification> sent = new ArrayList<>();
+        NotificationProvider recording = new NotificationProvider() {
+            @Override public void send(Notification n) { sent.add(n); }
+            @Override public String name() { return "recording"; }
+        };
+        InMemoryEventRepository repo = new InMemoryEventRepository(Clock.systemUTC());
+        Event other = GitHubNormalizer.normalize("security_advisory", "delivery-1", Map.of());
+        repo.reserve(other, Duration.ofMinutes(2));
+        String base = start(Map.of("ALLOW_UNSIGNED_WEBHOOKS", "true"), recording, repo);
+
+        HttpResponse<String> r = send("POST", base + "/webhooks/github", "{}",
+                Map.of("X-GitHub-Event", "security_advisory", "X-GitHub-Delivery", "delivery-1"));
+
+        assertEquals(503, r.statusCode());
+        assertEquals("5", r.headers().firstValue("Retry-After").orElse(""));
+        assertEquals("{\"error\":\"event is being delivered; retry shortly\"}", r.body().strip());
+        assertTrue(sent.isEmpty());
+        assertEquals("sending", repo.listRecent(10).get(0).getDecisionState().getStatus());
+    }
+
+    @Test
     void aBrokenStoreAnswers500OnTheListToo() throws Exception {
         EventRepository broken = new EventRepository() {
             @Override public void save(Event event) { throw new PortException("db", null); }
             @Override public boolean exists(String id) { return false; }
+            @Override public ReservationState lookup(String id) { return ReservationState.ABSENT; }
+            @Override public ReserveResult reserve(Event event, Duration lease) { throw new PortException("db", null); }
+            @Override public void complete(Event event) { throw new PortException("db", null); }
+            @Override public void release(Event event) { throw new PortException("db", null); }
             @Override public List<Event> listRecent(int limit) { throw new PortException("db", null); }
         };
         String base = start(Map.of("API_KEY", "k"), OK, broken);

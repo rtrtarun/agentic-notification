@@ -91,6 +91,9 @@ final class AgentApi {
         Event result;
         try {
             result = pipeline.handle(normalized, span);
+        } catch (Pipeline.DeliveryInProgressException e) {
+            api.deliveryInProgress(x, e);
+            return;
         } catch (Pipeline.DuplicateDeliveryException e) {
             api.reply(x, 200, Map.of("status", "duplicate", "eventId", normalized.getId()));
             return;

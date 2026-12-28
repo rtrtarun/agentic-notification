@@ -10,6 +10,8 @@ import com.agentpulse.notification.application.Ports.EventRepository;
 import com.agentpulse.notification.application.Ports.InboxStateReader;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
+import com.agentpulse.notification.application.Ports.ReservationState;
+import com.agentpulse.notification.application.Ports.ReserveResult;
 import com.agentpulse.notification.application.RulesService;
 import com.agentpulse.notification.domain.Attention;
 import com.agentpulse.notification.domain.Event;
@@ -27,6 +29,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -73,6 +76,26 @@ class InsightsApiTest {
         public List<Event> listRecent(int limit) {
             assertEquals(1000, limit, "the same window as Go");
             return events;
+        }
+
+        @Override
+        public ReservationState lookup(String id) {
+            throw new AssertionError("insights must not look up single events");
+        }
+
+        @Override
+        public ReserveResult reserve(Event event, Duration lease) {
+            throw new AssertionError("insights must not write");
+        }
+
+        @Override
+        public void complete(Event event) {
+            throw new AssertionError("insights must not write");
+        }
+
+        @Override
+        public void release(Event event) {
+            throw new AssertionError("insights must not write");
         }
     }
 

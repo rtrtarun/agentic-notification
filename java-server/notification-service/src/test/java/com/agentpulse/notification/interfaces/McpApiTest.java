@@ -1,5 +1,9 @@
 package com.agentpulse.notification.interfaces;
 
+import com.agentpulse.notification.application.AgentEvents;
+import java.time.Duration;
+import com.agentpulse.notification.application.Ports.ReserveResult;
+import com.agentpulse.notification.application.Ports.ReservationState;
 import com.agentpulse.notification.application.Notify;
 import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.PolicyEngine;
@@ -105,10 +109,28 @@ class McpApiTest {
     }
 
     @Test
+    void publishingAStepThatIsBeingSentIsAToolError() throws Exception {
+        InMemoryEventRepository repo = new InMemoryEventRepository(Clock.systemUTC());
+        Event other = AgentEvents.normalize(AgentApi.decode(JSON.readTree("{\"id\":\"s1\",\"eventType\":\"agent.plan\"}")));
+        repo.reserve(other, Duration.ofMinutes(2));
+        String url = start(repo, List.of(), provider(false), Map.of("API_KEY", "k"));
+
+        JsonNode publish = result(url, "publish_event", "{\"id\":\"s1\",\"eventType\":\"agent.plan\"}");
+
+        assertTrue(publish.get("isError").asBoolean());
+        assertEquals("event is being delivered; retry shortly", publish.at("/content/0/text").asText());
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test
     void storageAndProviderFailuresAreSafeToolErrors() throws Exception {
         EventRepository broken = new EventRepository() {
             @Override public void save(Event event) { throw new PortException("db down", null); }
             @Override public boolean exists(String id) { return false; }
+            @Override public ReservationState lookup(String id) { return ReservationState.ABSENT; }
+            @Override public ReserveResult reserve(Event event, Duration lease) { throw new PortException("db down", null); }
+            @Override public void complete(Event event) { throw new PortException("db down", null); }
+            @Override public void release(Event event) { throw new PortException("db down", null); }
             @Override public List<Event> listRecent(int limit) { throw new PortException("db down", null); }
         };
         String url = start(broken, List.of(), provider(true), Map.of("API_KEY", "k"));

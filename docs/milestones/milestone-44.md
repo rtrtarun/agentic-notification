@@ -5,7 +5,7 @@ Plan: [milestone-44-plan.md](milestone-44-plan.md) (approved 2026-12-05). Phases
 | Phase | Scope | Status |
 |---|---|---|
 | 44a | SDK test contract (`sdk/contract/`), Python as its reference runner, a live run against the real Go binary in CI, Python `notify()` | merged (PR #74) |
-| 44b | TypeScript SDK held to the contract | built, awaiting review |
+| 44b | TypeScript SDK held to the contract | merged (PR #86) |
 | 44c | Go SDK held to the contract | merged (PR #85) |
 
 The owner decisions of 2026-12-05 apply: hand-written SDKs held to one JSON contract, Python as the reference runner, no automatic retries, and a live run against the Go service only. `POST /v1/notify` follows in a later phase 44d.

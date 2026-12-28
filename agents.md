@@ -87,7 +87,7 @@ When two sources disagree, the higher one wins:
 
 Things that have broken, or will break, if forgotten.
 
-- **Upgrade order is Go first.** Java waits up to 60 seconds for the schema, then refuses to start without `events.tenant_id`. A Java-only deploy against an old schema fails.
+- **Upgrade order is Go first.** Java waits up to 60 seconds for the schema, then refuses to start without `events.tenant_id` and (since 45b) `events.reserved_until`. A Java-only deploy against an old schema fails.
 - **Java never migrates.** If Java needs a column, the Go migration adds it first, in an earlier or the same PR.
 - **Two services, one database, two dispatchers.** Both claim `delivery_jobs`. A job goes to whichever claims first and is dead-lettered by a service missing that channel. Run one implementation per database, or configure both alike.
 - **Tenant isolation (40a-3).** Every console read, claim, retry and delete on `events`, `delivery_jobs`, `notification_state`, `event_trail`, `digests`, `feedback`, `overrides`, `learning_suggestions`, `learning_adjustments` filters `tenant_id = 'default'`, in **both** services. A new console query that forgets it leaks tenant rows. Deliberate exceptions:

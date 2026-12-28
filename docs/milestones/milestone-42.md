@@ -2,13 +2,13 @@
 
 Plan: [milestone-42-plan.md](milestone-42-plan.md). The owner approved it on 2026-12-05. The owner's answers to its questions are at the end of that file. There are three slices, 42a to 42c. Each slice has one PR against `master`. Work stops after each slice.
 
-**State (2026-12-27): 42a and 42b are merged. 42c is built and awaiting review.**
+**State (2026-12-27): 42a, 42b and 42c are merged.**
 
 | Slice | Phase | Scope | Status |
 |---|---|---|---|
 | 42a | 42a | Go: decision, budget, digest, delivery and span-export counters, the queue gauge, the `/metrics` method check, `docs/metrics.md`, the dashboard and scrape files, contract file `30-metrics.json` | merged |
 | 42b | 42b | Java: `/metrics` with the same names, `/healthz`, `Authorization: Bearer`, route labels | merged |
-| 42c | 42c | Java: `/api/analytics`, `/api/activity` and the read-only inbox projection (contract `31-analytics.json`) | built, awaiting review |
+| 42c | 42c | Java: `/api/analytics`, `/api/activity` and the read-only inbox projection (contract `31-analytics.json`) | merged (PR #87) |
 
 ## Phase 42a: Go metrics, names and dashboard
 

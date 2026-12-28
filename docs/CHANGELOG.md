@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
+  - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
+  - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.
+  - A failed send releases the reservation. A repeat after the lease takes over a stale reservation. If the database refuses the reservation, the service sends the alert anyway.
+  - The Java service now needs the column `events.reserved_until`. Upgrade the Go service first. The Java service has no schema change of its own.
+  - No contract file changed: one file cannot send two requests at the same time. Java tests give the proof, also against rows that are written as Go writes them.
+  - The reservation has a limit of 5 seconds in Java. A write that hangs does not hold back the alert.
 - Milestone 48c: configuration refresh across replicas, Go and Java (`feature/m48c-config-refresh`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
   - A change to a rule or an override now reaches each replica of both services without a restart. A change to the Go workspace preferences reaches each Go replica.
   - New setting `CONFIG_REFRESH_INTERVAL` (both services; default `10s`; `0` turns it off; minimum `1s`).
