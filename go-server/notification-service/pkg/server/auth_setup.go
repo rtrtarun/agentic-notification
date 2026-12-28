@@ -8,9 +8,23 @@ import (
 	"github.com/agentpulse/notification-service/pkg/auth"
 )
 
+// crossSiteCookieWarning is logged at start-up when AUTH_COOKIE_SAMESITE=none
+// (milestone 45h, finding F12). The text is a constant: it never holds a
+// setting's value, a secret or a cookie.
+const crossSiteCookieWarning = "AUTH_COOKIE_SAMESITE=none: Safari and strict privacy settings block this cross-site session cookie, " +
+	"so people cannot stay signed in. Put the console and the API on one site (for example console.<domain> and api.<domain>) " +
+	"and set AUTH_COOKIE_SAMESITE=lax"
+
+// oneSiteGuide is where the deployment guide explains the one-site set-up.
+const oneSiteGuide = "docs/deployment.md#console-and-api-on-one-site"
+
 // initAuth builds the account service, creates the first admin when asked to,
 // and sets up single sign-on when it is configured.
 func (s *Server) initAuth(ctx context.Context) error {
+	if s.cfg.AuthCookieSameSite == "none" {
+		s.logger.Warn(crossSiteCookieWarning, "guide", oneSiteGuide)
+	}
+
 	var store auth.Store = auth.NewMemoryStore()
 	if s.sqlDB != nil {
 		store = auth.NewPostgresStore(s.sqlDB)

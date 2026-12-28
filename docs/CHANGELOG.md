@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45h: console and API on one site (finding F12, `docs/m45h-one-site`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45h-console-and-api-on-one-site-f12)).
+  - New guide [Console and API on one site](deployment.md#console-and-api-on-one-site). It gives the owner steps to move to `console.<domain>` and `api.<domain>`, and a browser check.
+  - The Pages workflow reads the new repository variable `CONSOLE_BASE_PATH` for `VITE_BASE`. Without it, the build is the same as before.
+  - Go and Java log one warning at start-up when `AUTH_COOKIE_SAMESITE=none`. The warning contains no value, secret or cookie.
+  - F12 is "ready, not deployed". The live site did not move. The move is an owner action.
+  - No database, API or contract change. No new service setting.
 - Milestone 42c: Java analytics and activity (`feature/m42c-java-analytics`; record: [milestones/milestone-42.md](milestones/milestone-42.md)).
   - The Java service now serves `GET /api/analytics?range=` and `GET /api/activity?limit=`. The answers, statuses and error texts agree with the Go service.
   - The numbers come from the newest 1,000 events of the console workspace, as in Go.

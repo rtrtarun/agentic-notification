@@ -121,7 +121,7 @@ All other variables have a safe default.
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. An admin must approve it. | To let a team ask for access. | |
 | `AUTH_SESSION_TTL` | `12h` | The length of a session. | | A long value keeps a stolen cookie valid for longer. |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false`. | Set `true` behind a TLS proxy. | `false` sends the cookie over plain HTTP. |
-| `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. | `none` when the console and the service are on different sites. | `none` forces `Secure`. |
+| `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. | Keep `lax` with the console and the service on one site ([one site](../deployment.md#console-and-api-on-one-site)). Use `none` only for two sites. | `none` forces `Secure`. Safari and strict privacy settings can block the cookie. The service logs a warning at start-up. |
 | `AUTH_SECRET` (**secret**) | random at each start | Signs the single sign-on state. | Always, with single sign-on. | Without it, a sign-in fails after a restart or on a different replica. |
 | `PUBLIC_URL` | none | The address of the service, for single sign-on. | With single sign-on. | |
 | `CONSOLE_URL` | none | Where single sign-on sends the person after sign-in. | With single sign-on. | |
