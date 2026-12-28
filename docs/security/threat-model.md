@@ -32,7 +32,7 @@ This page is the threat model of milestone 49h. It examines each entry point and
 | T | A changed body | The HMAC covers the body | TM-03 |
 | R | The sender denies a delivery | The GitHub delivery id is stored in the event id | TM-04 |
 | I | Payload text in logs | Logs carry ids and decisions only | TM-16 |
-| D | Large bodies, many requests | `MAX_BODY_BYTES`, timeouts; no rate limit per caller | TM-18, F1 |
+| D | Large bodies, many requests | `MAX_BODY_BYTES`, timeouts; a rate limit per caller in Go only (45d) | TM-18, F1 |
 | E | A false critical event | Rules decide the class; the built-in security rule is locked | TM-05, TM-14 |
 
 ### The service key (`X-API-Key` on `/notify`, `/events`, `/api/*`, `/metrics`, B1)
@@ -43,7 +43,7 @@ This page is the threat model of milestone 49h. It examines each entry point and
 | S | A stolen key | One shared key; rotate with a restart | TM-02 |
 | I | The key in a URL or a log | The key goes in a header only; logs carry the path, not the query | TM-16 |
 | I | A browser keeps an answer in its cache | No `Cache-Control: no-store` on API answers | **S1** |
-| D | Floods | Body limit and timeouts; no rate limit per caller | TM-18, F1 |
+| D | Floods | Body limit and timeouts; a rate limit per caller in Go only (45d) | TM-18, F1 |
 
 ### The tenant API (`/v1/*`, B1)
 
@@ -88,7 +88,7 @@ This page is the threat model of milestone 49h. It examines each entry point and
 |---|---|---|---|
 | S | A client without the key | The service key, like the REST API | `TestTheMCPEndpointNeedsAuthAnswersNotificationsQuietlyAndRefusesBadMessages` |
 | T | A tool call skips validation | Tools call the same pipeline and validation as REST | `TestTheMCPNotifyToolIsValidatedLikeTheRESTEndpoint` |
-| D | Many tool calls | No rate limit per caller | F1 |
+| D | Many tool calls | A rate limit per caller in Go only (45d) | F1 |
 
 ### The event stream (`/api/stream`, B1)
 

@@ -23,4 +23,6 @@ See also `dbtest` (`pkg/db/dbtest`): opens a migrated database for integration t
 
 **43b:** the last statement (owned by `pkg/event`) adds the index `events_tenant_created_id_idx ON events (tenant_id, created_at DESC, id COLLATE "C" DESC)`. The migration builds it in its transaction, so writes wait during the build. The build occurs one time.
 
+**43d:** the last three statements (owned by `pkg/inbox`) add the indexes `events_merged_into_idx` (partial, `merged_into IS NOT NULL`), `events_repository_idx` on `events (tenant_id, repository, created_at DESC)` and `event_trail_at_idx` on `event_trail (at DESC)`.
+
 **46a query plan audit:** `audit_integration_test.go` has the build tags `integration` and `audit`. It seeds a database of its own with `testdata/audit_seed.sql` (200,000 events). Then it logs `EXPLAIN (ANALYZE, BUFFERS)` for the SQL that the repository methods send. It asserts nothing about the plans. CI compiles it with `go vet` and does not run it. Run it by hand with `go test -tags "integration audit" ./pkg/db -run TestAuditQueryPlans -v`. `testdata/audit_java_explain.sql` has the Java statements for `psql`. The results are in `docs/milestones/milestone-46.md`.

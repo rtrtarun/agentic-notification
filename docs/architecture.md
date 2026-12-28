@@ -409,7 +409,7 @@ The table lists the fifteen packages of the original pipeline. The service now h
 
 **Other deployables:** `apps/web` (the console, below), `java-server/notification-service` (parallel Java service), `deploy/`, `k8s/`, `docker-compose.yml`.
 
-**SDKs:** `sdk/python` (the Python SDK) and `sdk/contract` (the language-neutral SDK test contract, milestone 44a). Each SDK passes the contract against a fake server, and its CI job runs the live file against the real Go service. See [../sdk/README.md](../sdk/README.md).
+**SDKs:** `sdk/python` (the Python SDK), `sdk/go` (the Go SDK, milestone 44c) and `sdk/contract` (the language-neutral SDK test contract, milestone 44a). Each SDK passes the contract against a fake server, and its CI job runs the live file against the real Go service. See [../sdk/README.md](../sdk/README.md).
 
 ### 9.1 Web console (`apps/web`)
 
@@ -811,7 +811,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
 | Event window | Digests and traces read the newest 1000 events. In Java, learning also does |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
-| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). Metrics are served too (42b). To follow: analytics, inbox, retention, single sign-on and a language model (milestones 42 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
+| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). Metrics are served too (42b). Event retention is built too (43a). To follow: analytics, inbox, single sign-on and a language model (milestones 42 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
 | NATS | In the intended stack only; not in Compose and not used |
 | At-least-once critical delivery | If an alert is delivered but saving fails, the redelivery notifies again. Deliberate: a duplicate beats a lost critical alert |
 
@@ -828,7 +828,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | **Queue and scale** | Move the worker and delivery from polling to NATS (or another queue) if polling stops being enough; share the circuit breaker across replicas |
 | **Observability** | Done in milestone 39c (OTLP/HTTP exporter, both services) |
 | **Product** | Event replay, an agent registry, multi-tenancy and billing for the hosted offering |
-| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Delivery and the channels API followed in milestone 41. Java metrics followed in milestone 42b. Next: analytics, inbox and retention (milestones 42 and 43), extending the contract each time |
+| **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Delivery and the channels API followed in milestone 41. Java metrics followed in milestone 42b. Java event retention followed in milestone 43a. Next: analytics and inbox (milestones 42 and 43), extending the contract each time |
 | **Housekeeping** | Raise packages below 80 percent coverage. Milestone 46d made one `k8s/` directory from the two Kubernetes directories |
 
 ---
@@ -1106,7 +1106,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | SSRF | https only, host allow-list, private/loopback/link-local blocked for the address that is dialled (Go: at dial time; Java: the checked address is pinned), redirects not followed |
 | Injection | Parameterised SQL only; mail headers flattened; recipients parsed |
 | Browser | CORS closed unless origins are listed |
-| Resource abuse | Body limit on every route, server and per-request timeouts, pool limits |
+| Resource abuse | Body limit on every route, server and per-request timeouts, pool limits. Go: a rate limit for each caller and route group (`pkg/ratelimit`, in process) after authentication and before the body is decoded |
 | Secrets | Environment or Kubernetes Secret; never logged; `secret.example.yaml` shows the keys |
 | Supply chain | `govulncheck` in CI; pinned toolchain; pinned linter |
 | Data | Retention deletes events after 90 days by default. Payloads can contain names and emails, so keep TLS on the database link |
@@ -1120,7 +1120,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
   - GitHub stops after 10 seconds and does not redeliver automatically. The id check absorbs a manual redelivery.
   - Standard and background events use the queue. With `ATTENTION_ASYNC`, a worker does the attention step.
   - Critical events stay inline by design ([ADR 0001](adr/0001-critical-events-bypass-everything.md)).
-- `List` reads the newest 1,000 events for the inbox, analytics, digests and traces. `GET /events` and the in-app feed read keyset pages, so they reach all stored events.
+- `List` reads the newest 1,000 events for analytics, activity, digests and traces. The inbox, `GET /events` and the in-app feed reach all stored events.
 
 ### 20.3 Reliability and failure modes
 

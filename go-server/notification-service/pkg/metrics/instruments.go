@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -100,6 +101,11 @@ func known(set []string, value, fallback string) string {
 type instruments struct {
 	decisions, budgetChecks, digests, digestEvents, inline, jobs, capped vector
 
+	// rateLimited counts refused requests per route label. Its labels are not a fixed list, so it
+	// is a map behind a lock; the caller passes only fixed route patterns.
+	rateLimitedMu sync.Mutex
+	rateLimited   map[string]uint64
+
 	// queueDepth and spanStats are read at scrape time. They are set while wiring, before
 	// the registry serves anything, and are never changed afterwards.
 	queueDepth func(ctx context.Context) (map[string]int, error)
@@ -169,6 +175,43 @@ func (r *Registry) DeliveryAttempted(channel, result string) {
 func (r *Registry) DeliveryCapped(channel string) {
 	if r != nil {
 		r.in.capped.add(1, known(channelValues, channel, otherValue))
+	}
+}
+
+// RateLimited counts one request refused by the rate limit. route must be a fixed route
+// pattern, never the raw URL path, so label cardinality stays bounded.
+func (r *Registry) RateLimited(route string) {
+	if r == nil {
+		return
+	}
+	r.in.rateLimitedMu.Lock()
+	defer r.in.rateLimitedMu.Unlock()
+	if r.in.rateLimited == nil {
+		r.in.rateLimited = map[string]uint64{}
+	}
+	r.in.rateLimited[route]++
+}
+
+// writeRateLimited renders http_rate_limited_total. Nothing is written before the first
+// refusal, like the other HTTP metrics.
+func (in *instruments) writeRateLimited(w io.Writer) {
+	in.rateLimitedMu.Lock()
+	routes := make([]string, 0, len(in.rateLimited))
+	for route := range in.rateLimited {
+		routes = append(routes, route)
+	}
+	slices.Sort(routes)
+	counts := make([]uint64, len(routes))
+	for i, route := range routes {
+		counts[i] = in.rateLimited[route]
+	}
+	in.rateLimitedMu.Unlock()
+	if len(routes) == 0 {
+		return
+	}
+	writeHeader(w, "http_rate_limited_total", "Requests refused by the rate limit, by route.", "counter")
+	for i, route := range routes {
+		fmt.Fprintf(w, "http_rate_limited_total{route=%q} %d\n", route, counts[i])
 	}
 }
 

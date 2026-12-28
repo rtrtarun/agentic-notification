@@ -73,6 +73,22 @@ Shape means the meaning survives without colour vision. In forced-colours mode t
 
 One thing moves: the detail sheet fades and slides in (180 ms, strong ease-out) when someone opens an event, which shows what changed. Controls scale to 0.97 while pressed (140 ms). Nothing animates on load or scroll, and closing the sheet is instant. `prefers-reduced-motion` keeps a fade and removes the movement and the press scale.
 
+### Visual rules for work screens
+
+The console is a work tool. It must not look like a marketing page. These rules apply to every screen (`fix/console-ui-slop`).
+
+- A page starts with a plain `h1` heading and the task. Do not put a hero banner, a tagline or decorative art at the top.
+- Show a number one time only. The inbox tabs show the count for each priority and filter by it. Do not repeat these counts in cards, charts or a side rail.
+- Do not add a chart, a sparkline or an activity list to fill space. Add one only if it helps a decision.
+- Use solid colours from the theme tokens. Do not use gradients, glows or blurred, see-through panels. A gradient is permitted only as a mask, for example the fade at the end of the tab row.
+- Keep the corner radius at `--radius` (8 px) or less. Use `--radius-sm` (6 px) for controls and badges. Only dots, avatars, round icons and the theme switch are round.
+- Use `--card-shadow` for cards and `--shadow-overlay` for menus, dialogs and toasts. Both shadows have a blur of 8 px or less.
+- Show state with a full border, a tint, an icon or a label. Do not put a coloured bar down one side of a box.
+- The current inbox tab has an underline. The current navigation item has a flat tint and a heavier weight.
+- On hover, change only the colour. Do not move or scale an item. The press scale of 0.97 stays, because it shows that the control received the press.
+- A loading placeholder fades slowly. It does not show a moving shine.
+- Write labels in sentence case. Do not use all-caps labels, eyebrow labels or exclamation marks.
+
 ## Inbox, languages and colour
 
 The console works like an inbox. The **sidebar** lists the views (All, Critical, Standard, Background) with counts. The **top bar** has a search box (every word must match, in the language shown), a time range (1h, 24h, 7d, All) and a **bell** with the unread count and a short list of the latest unread events. Opened events become read; **Mark all as read** clears the rest. The list shows 10 threads per page.

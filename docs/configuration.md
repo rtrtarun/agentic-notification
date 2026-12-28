@@ -19,6 +19,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `NOTIFY_ALLOWED_WEBHOOK_HOSTS` | Slack and Teams hosts | Hosts a caller may name in `slackWebhookUrls` / `teamsWebhookUrls` (`*.example.com` allowed). URLs must be `https`. Empty rejects all caller-supplied webhooks |
 | `NOTIFY_ALLOWED_EMAIL_DOMAINS` | empty (any valid address) | Restrict `emailRecipients` to these domains |
 | `MAX_BODY_BYTES` | `1048576` | Request body limit on every route (`413` when exceeded) |
+| `RATE_LIMIT_PER_MINUTE` | `600` | Go only. The maximum requests in one minute for one caller and one route group, then `429` with `Retry-After`. `0` turns the limit off. Maximum `1000000`. See [the runbook](runbook.md#callers-get-429-rate-limit-exceeded-milestone-45d) |
 | `REQUEST_TIMEOUT` | `25s` | The deadline of each request, with queries and sends. It does not apply to the send of a critical event, which has its own 60-second deadline. |
 | `OVERRIDES_ADMIN_ONLY` | `false` | Limits creating always and never notify overrides to admins |
 | `API_DOCS_ENABLED` | `false` | `true` serves the interactive API reference at `/docs` and the OpenAPI description at `/openapi.json`, with no key. Docker Compose turns it on. The pages describe the API and hold no data; leave it off on a public production service |
@@ -31,7 +32,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `MIGRATE_ON_START` | `true` | The Go service creates or updates the schema when it starts. Set `false` when the service runs with a database role without DDL rights. Then run `cmd/migrate` with the owner role before each rollout (Go first). See [deployment.md](deployment.md#least-privilege-database-roles-milestone-49h) |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size |
 | `DB_CONN_MAX_LIFETIME` | `30m` | Recycle connections after this long |
-| `EVENT_RETENTION` | `2160h` (90 days) | Events older than this are deleted hourly. `0` disables retention. Keep it at 7 days or more when action links are on |
+| `EVENT_RETENTION` | `2160h` (90 days) | Events older than this are deleted hourly. `0` disables retention. Keep it at 7 days or more when action links are on. Go and Java both delete (Java since 43a). On a shared database, set the same value on both |
 | `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate |
 | `RULES_PATH` | built-in rules | YAML policy rules (attention classes are validated) |

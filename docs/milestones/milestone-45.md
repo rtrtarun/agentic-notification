@@ -4,16 +4,16 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-28): 45a is merged. 45h is built and awaits review; the live move is an owner action.** See the table for the other phases.
+**State (2026-12-28): 45a, 45d and 45f are merged. 45h is built and awaits review; the live move is an owner action.** See the table for the other phases.
 
 | Finding | Phase | Scope | Services | Status |
 |---|---|---|---|---|
 | F2 | 45a | Reserve, then deliver, for critical events | Go (plus one console label) | merged |
 | F2 | 45b | The same | Java | not started |
 | F11 | 45c | `TRUSTED_PROXY` | Go and Java | not started |
-| F1 | 45d | Inbound rate limits and a new contract file | Go | not started |
+| F1 | 45d | Inbound rate limits and a new contract file | Go | built, awaiting review |
 | F1 | 45e | Inbound rate limits | Java | not started |
-| F6 | 45f | Connect to the address that was checked | Java | built, awaiting review |
+| F6 | 45f | Connect to the address that was checked | Java | merged |
 | L1 | 45g | Secret management | Both, compose, k8s, docs | not started |
 | F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | built, awaiting review; not deployed |
 
@@ -126,6 +126,63 @@ Results recorded for this phase:
 - [ ] The hourly summary counts a critical `sending` event as "held back". Decide if it should count as neither sent nor held back.
 - [x] `critical-invariant-guard`: pass with notes. The follow-ups are applied: reserve context, deferred release and 8 tests. Reserve errors fail open by owner decision. The guard checked the fail-open change again. It passed with notes, and those notes are applied: the reservation refusal and failed-save tests, reading `RETURNING` results to the end, and this record.
 - [ ] No Java change is needed in 45a. The deployment note about one database is in place.
+
+## Phase 45d: inbound rate limits (Go)
+
+### What was built
+- **`pkg/ratelimit`.** A `Limiter` interface and a `MemoryLimiter` of token buckets with an injected clock. A bucket holds one minute of requests and refills continuously. The limiter holds a maximum of 10,000 buckets.
+- **Setting `RATE_LIMIT_PER_MINUTE`.** Default `600`. `0` turns the limit off. The maximum is `1000000`.
+- **Buckets.** The key is `<group>|<principal>`. The groups are `webhook`, `events`, `notify`, `mcp`, `traces`, `v1-notify` and `v1-writes`. The principals are `service`, `user:<id>`, `github` and `anonymous`.
+- **Order.** The limiter runs after authentication and before the body is decoded. For the webhook, it runs after the signature check.
+- **Answer.** `429`, `Retry-After` in seconds (rounded up), body `{"error":"rate limit exceeded"}`.
+- **Log and metric.** One info line for each bucket each minute, with `route` and `principal_kind`. The metric is `http_rate_limited_total{route}`.
+
+### Critical events
+- The limiter reads only the caller. It does not read the body. Thus it cannot treat a critical event differently.
+- A refused request was never received. The service stores, merges, budgets and holds nothing.
+- Each group has its own bucket. A flood on `/api/events` does not stop the GitHub webhook.
+- A caller over its own limit gets `429` for a critical event too (owner decision, question F1-5).
+- `TestCriticalEventWithinItsLimitIsDeliveredInlineDuringAFlood` proves the inline send during a flood.
+
+### Decisions made while building
+- **The limiter fails open.** If `Allow` returns an error, the request continues. The memory limiter returns no error.
+- **The `v1-writes` group** has the `POST`, `PUT` and `DELETE` requests of `/v1/rules`, `/v1/tenants/*`, `/v1/feedback` and `/v1/learning/*`. `GET` requests are not limited.
+- **The metric has no series before the first refusal.** Thus the shared metrics fixture does not change, and Java needs no change.
+- **Contract number 33.** The owner decision says to use a number after 32.
+- **Java skips the file with `goOnly`.** This is the existing mechanism, so no Java code changes. The contract format already had `env` and `headers`. This phase adds only the header value `"*"`.
+- **Eviction.** The limiter removes full buckets first. If all 10,000 are in use, it removes all of them, as `auth.Limiter` does.
+
+### Database changes
+None.
+
+### APIs
+No new endpoints. Each route in a group can now answer `429`. `pkg/apidocs/openapi.yaml` has the answer.
+
+### Known limits
+- Each replica has its own count. A shared Redis limiter is milestone 48.
+- All holders of the API key share one bucket for each group. Per-tenant keys are milestone 50.
+- GitHub does not send a refused delivery again. The operator must redeliver it. See the [runbook](../runbook.md).
+- The `/v1/notify` client of an app can treat `429` differently from `503`. Examine the client of Taskify before a high load.
+- The action links (`/v1/actions/{token}`), `/feedback` and the other console routes have no limit. The plan does not name them.
+
+### Tests
+- `pkg/ratelimit`: burst, refill, rounding of `Retry-After`, report once each minute, bucket cap, concurrent requests.
+- `pkg/server/rate_limit_test.go`: each route and group, `401` before `429`, no body read, nothing stored or budgeted, one bucket for each caller, log and metric, fail open, and the critical test.
+  - `TestABrokenLimiterDeliversACriticalEventInline`: the limiter returns an error, and the critical webhook is still sent inline.
+  - `TestCriticalEventOnItsLastTokenIsDeliveredInlineOnEveryIngestRoute`: a critical event that uses the last token is sent inline, on `/api/events` and on `/v1/notify`.
+- Contract file `33-rate-limits.json`: Go passes. Java skips it.
+
+Results for this phase:
+- `gofmt`, `go vet -tags integration` and `golangci-lint` v2.15.0 report nothing. `govulncheck` finds no vulnerability that the code calls.
+- `go test ./...` passes without `-race`, because the machine has no C compiler. CI runs `-race`. Total coverage is 84.2%.
+- The integration tests pass with `-p 1`. In one parallel run, `TestPostgresStoresACriticalEventThatCarriedNULCharacters` failed because the database canceled a statement. This phase does not change `pkg/pipeline`.
+- Java `ContractTest`: 32 tests, 0 failures, 11 skipped.
+
+### Review checklist
+- [ ] The default of 600 is correct for your senders.
+- [ ] A critical webhook is `sent` while `/api/events` is over its limit.
+- [ ] No log line has a key, an email address or a path id.
+- [x] `critical-invariant-guard` result: holds. The exception is the case that the owner accepted (question F1-5): a critical event from a caller over its own limit gets `429`.
 
 ## Phase 45f: Java connects to the address it checked (F6)
 

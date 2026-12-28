@@ -112,6 +112,11 @@ components:
     TooLarge:
       description: The body is larger than `MAX_BODY_BYTES`.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    RateLimited:
+      description: The caller used all of `RATE_LIMIT_PER_MINUTE` for this route group. Nothing was received. Send the request again after the `Retry-After` seconds. Go only.
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 1}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Unavailable:
       description: The service cannot do the request now. Retry after the `Retry-After` seconds, if the header is present. Another request sends the same critical event now. The service answers with this status and `Retry-After` 5.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
@@ -385,6 +390,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {description: The signature is missing or not correct.}
         '503': {description: 'GITHUB_WEBHOOK_SECRET is not set. Or, with Retry-After 5, another request sends a critical event with this delivery id now. Send the same delivery again.'}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /notify:
     post:
       tags: [Ingest]
@@ -398,6 +404,7 @@ paths:
         '400': {description: 'The request is not correct, for example a webhook host that is not allowed.'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /feedback:
     post:
       tags: [Ingest]
@@ -436,6 +443,7 @@ paths:
         '200': {description: The contact is stored.}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
     get:
       tags: [App integrations]
       summary: Read a person's contact
@@ -449,6 +457,7 @@ paths:
       security: [{apiKey: []}, {bearer: []}]
       responses:
         '204': {description: The contact is deleted.}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /v1/tenants/{tenantId}/users/{userId}/preferences:
     parameters:
       - $ref: '#/components/parameters/tenantId'
@@ -462,6 +471,7 @@ paths:
       responses:
         '200': {description: The preferences are stored.}
         '400': {$ref: '#/components/responses/BadRequest'}
+        '429': {$ref: '#/components/responses/RateLimited'}
     get:
       tags: [App integrations]
       summary: Read a person's preferences
@@ -475,6 +485,7 @@ paths:
       security: [{apiKey: []}, {bearer: []}]
       responses:
         '204': {description: The preferences are deleted.}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /v1/tenants/{tenantId}/users/{userId}/in-app-feed:
     parameters:
       - $ref: '#/components/parameters/tenantId'
@@ -503,6 +514,7 @@ paths:
       responses:
         '200': {description: 'The callback is stored. The body has url and updatedAt.'}
         '400': {$ref: '#/components/responses/BadRequest'}
+        '429': {$ref: '#/components/responses/RateLimited'}
     get:
       tags: [App integrations]
       summary: Read the callback URL
@@ -516,6 +528,7 @@ paths:
       security: [{apiKey: []}, {bearer: []}]
       responses:
         '204': {description: The callback is deleted.}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /v1/rules:
     post:
       tags: [App integrations]
@@ -528,6 +541,7 @@ paths:
         '200': {description: An identical rule exists. The body has its id.}
         '400': {$ref: '#/components/responses/BadRequest'}
         '409': {description: A different rule with this name exists.}
+        '429': {$ref: '#/components/responses/RateLimited'}
     get:
       tags: [App integrations]
       summary: List a tenant's rules
@@ -545,6 +559,7 @@ paths:
       responses:
         '204': {description: The rule is deleted.}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /v1/notify:
     post:
       tags: [App integrations]
@@ -561,6 +576,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '503': {$ref: '#/components/responses/Unavailable'}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /v1/feedback:
     post:
       tags: [App integrations]
@@ -572,6 +588,7 @@ paths:
         '202': {description: The signal is recorded.}
         '400': {$ref: '#/components/responses/BadRequest'}
         '404': {description: The notification belongs to a different tenant or person.}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /v1/analytics/feedback:
     get:
       tags: [App integrations]
@@ -597,6 +614,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {description: A critical or locked rule covers this pattern.}
         '409': {description: The tenant has too many open suggestions.}
+        '429': {$ref: '#/components/responses/RateLimited'}
     get:
       tags: [App integrations]
       summary: List a tenant's suggestions
@@ -619,6 +637,7 @@ paths:
         '403': {description: A critical or locked rule now covers this pattern.}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {description: The suggestion is not in a state that accepts this decision.}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /v1/actions/{token}:
     parameters:
       - {name: token, in: path, required: true, description: A signed, single-use token. It is a secret. Logs show only the route template., schema: {type: string}}
@@ -657,6 +676,7 @@ paths:
         - {name: traceId, in: query, schema: {type: string}}
       responses:
         '200': {description: A page of events.}
+        '429': {$ref: '#/components/responses/RateLimited'}
     post:
       tags: [Agents]
       summary: Ingest one agent step
@@ -666,12 +686,14 @@ paths:
         '202': {description: The step is accepted. The body has the decision.}
         '400': {$ref: '#/components/responses/BadRequest'}
         '503': {$ref: '#/components/responses/Unavailable'}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /api/traces:
     get:
       tags: [Agents]
       summary: List agent runs
       responses:
         '200': {description: The runs.}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /api/traces/{id}:
     get:
       tags: [Agents]
@@ -680,6 +702,7 @@ paths:
       responses:
         '200': {description: The run.}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
   /api/mcp:
     post:
       tags: [Agents]
@@ -688,6 +711,7 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
       responses:
         '200': {description: The JSON-RPC answer.}
+        '429': {$ref: '#/components/responses/RateLimited'}
 
   /api/notifications:
     get:
