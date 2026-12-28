@@ -34,8 +34,7 @@
 .topbar {
   gap: var(--space-1);
   min-height: var(--topbar-height);
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(10px);
+  background: var(--bg);
   border-bottom: 1px solid var(--border-color);
 }
 
@@ -76,8 +75,8 @@
   flex: none;
   width: 1.9rem;
   height: 1.9rem;
-  border-radius: 0.55rem;
-  background: linear-gradient(135deg, var(--primary), var(--info));
+  border-radius: var(--radius-sm);
+  background: var(--primary);
 }
 
 .card {
@@ -112,10 +111,8 @@
   margin: 0 0 0.25rem;
   padding-inline: 0.6rem;
   color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .nav-list {
@@ -160,8 +157,8 @@
 
 .nav-badge {
   margin-inline-start: auto;
-  padding: 0.05rem 0.5rem;
-  border-radius: 999px;
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.375rem;
   background: var(--primary);
   color: #fff;
   font-size: 0.75rem;
@@ -232,7 +229,7 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius);
   background: var(--elevated);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+  box-shadow: var(--shadow-overlay);
 }
 
 .menu-right {
@@ -278,7 +275,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary), var(--info));
+  background: var(--primary);
   color: #fff;
   cursor: pointer;
 }
@@ -326,7 +323,7 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius);
   background: var(--elevated);
-  box-shadow: 0 24px 64px rgb(0 0 0 / 0.5);
+  box-shadow: var(--shadow-overlay);
   overflow: hidden;
 }
 
@@ -405,20 +402,21 @@
   gap: var(--space-2);
   padding: 0.7rem 0.9rem;
   border: 1px solid var(--border-color);
-  border-inline-start: 4px solid var(--info);
   border-radius: var(--radius-sm);
   background: var(--elevated);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  box-shadow: var(--shadow-overlay);
   pointer-events: auto;
   animation: drawer-in 180ms var(--ease-out);
 }
 
 .toast[data-tone='success'] {
-  border-inline-start-color: var(--success);
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, var(--elevated));
 }
 
 .toast[data-tone='error'] {
-  border-inline-start-color: var(--danger);
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, var(--elevated));
 }
 
 .toast-close {
@@ -449,7 +447,7 @@
   gap: 0.5rem;
   padding: 0.4rem 0.8rem;
   border: 1px solid var(--border-color);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
