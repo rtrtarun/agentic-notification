@@ -1,6 +1,6 @@
 ---
 name: verify
-description: The exact local commands that mirror CI for this repo (Go format, vet, lint, race tests, coverage gate, govulncheck; Vitest and the web build; Java Maven in Docker; Python SDK tests; the strict docs site build). Use before committing, before opening a PR, or when asked to check that everything passes.
+description: The exact local commands that mirror CI for this repo (Go format, vet, lint, race tests, coverage gate, govulncheck; Vitest and the web build; Java Maven in Docker; Python and TypeScript SDK tests; the strict docs site build). Use before committing, before opening a PR, or when asked to check that everything passes.
 ---
 
 # Verify like CI
@@ -47,6 +47,20 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v m2cache:/root/.m2 \
 
 ```bash
 cd sdk/python && python -m unittest -v
+```
+
+## TypeScript SDK (`sdk/typescript`)
+
+Node 20 in CI (the SDK itself needs Node 18 or later). The live run builds and starts the Go service; it needs Go, bash and curl.
+
+```bash
+cd sdk/typescript
+npm ci
+npm ls --omit=dev --all                          # must show (empty): no runtime dependencies
+npx tsc --noEmit
+npm run coverage                                 # every fake-mode contract file; fails below 80 percent
+npm run build
+bash ../contract/start-service.sh npm run test:live
 ```
 
 ## Documentation site (`mkdocs.yml`, `docs/`)

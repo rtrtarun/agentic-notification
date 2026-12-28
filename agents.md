@@ -73,6 +73,7 @@ When two sources disagree, the higher one wins:
 | `java-server/notification-service` | Parity implementation (plain JDK, Jackson, HikariCP, no Spring; package `com.agentpulse.notification`). **Never migrates.** |
 | `apps/web` | React + TypeScript console; also a static demo on GitHub Pages. |
 | `sdk/python` | Python SDK for agent telemetry (`trace_id`, `parent_event_id`). |
+| `sdk/typescript` | TypeScript SDK (Node 18 or later, server-side only, no runtime dependencies), held to the same SDK contract (`sdk/contract`). |
 | `docs/contract/*.json` | **The shared HTTP contract**, replayed by Go `TestContract` and Java `ContractTest`. Behaviour both services must share is defined here. |
 | `docs/` | Architecture, milestones, changelog, deployment, runbook. |
 | `deploy/`, `k8s/`, `docker-compose.yml` | Local and cluster deployment. Everything must run locally with Docker Compose. |
@@ -158,6 +159,10 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v m2cache:/root/.m2 \
 # Python SDK
 cd sdk/python && python -m unittest -v
 
+# TypeScript SDK (the live run needs Go, bash and curl)
+cd sdk/typescript && npm ci && npx tsc --noEmit && npm run coverage && npm run build
+bash ../contract/start-service.sh npm run test:live
+
 # Documentation site (Material for MkDocs; nav in mkdocs.yml)
 pip install -r docs/requirements.txt
 mkdocs serve                                    # http://127.0.0.1:8000
@@ -176,7 +181,7 @@ curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
 - **Repo:** `github.com/rtrtarun/agentic-notification`, default branch `master`. Released version `0.40.0` (`VERSION`).
 - **Roadmap position:** milestones 1–41 are built and merged (milestone 40 is the Go-only `/v1` tenant API for app integrations such as Taskify; milestone 41 is Java delivery parity, phases 41a–41d). The owner's milestone review of 39 and 40 is open. Phases 42a, 42b, 43b, 44a, 45a, 45f, 46a, 46d, 47g, 47h, 48f, 49g and 49h are merged. The other phases of 42–50 are in progress or not started; [docs/milestones/README.md](docs/milestones/README.md) gives the status of each phase. The roadmap is renumbered: the old milestones 40–49 are now 41–50, all with approved plans (`docs/milestones/`). Tenant email needs an email provider and a Go dispatcher (`DISPATCHER_ENABLED=true`); tenant Slack direct messages need `SLACK_BOT_TOKEN`; layer 2 for tenant events is the heuristic only (with approved app learning adjustments). Java parity for `/v1` is not scheduled; contract files marked `goOnly` are skipped by Java.
 - **Go:** module `go 1.21`, toolchain pinned `go1.26.12` (security fixes GO-2026-6859, and GO-2026-7037, 7049, 7051, 7052 in `net/http`). golangci-lint v2.15.0, govulncheck v1.1.4 in CI.
-- **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `security`, `python-sdk`, `go-sdk`, `k8s` and `docs`. Job `go-sdk` (44c) tests the Go SDK in `sdk/go` (its own module) and runs the SDK contract live against the Go binary. Job `k8s` runs kubeconform v0.8.0 in strict mode over `k8s/`. Job `security` (49h) runs gitleaks v8.30.1 and Trivy 0.77.0 (pinned by digest); the allow-lists are `.gitleaksignore` and `.trivyignore.yaml`, each entry with a reason. Job `web` runs `npm audit`. `zap-baseline.yml` runs a ZAP 2.17.1 baseline each night (report only). Job `docs` runs a strict MkDocs build. PostgreSQL 16 and Redis 7 service containers. Node 20. Java 17. Coverage gate 80%.
+- **CI** (`.github/workflows/ci.yml`): jobs `go-service`, `java-service`, `web`, `security`, `python-sdk`, `typescript-sdk`, `go-sdk`, `k8s` and `docs`. Job `go-sdk` (44c) tests the Go SDK in `sdk/go` (its own module) and runs the SDK contract live against the Go binary. Job `typescript-sdk` (44b) runs the SDK contract with an 80 percent coverage gate and the live file against the Go service. Job `k8s` runs kubeconform v0.8.0 in strict mode over `k8s/`. Job `security` (49h) runs gitleaks v8.30.1 and Trivy 0.77.0 (pinned by digest); the allow-lists are `.gitleaksignore` and `.trivyignore.yaml`, each entry with a reason. Job `web` runs `npm audit`. `zap-baseline.yml` runs a ZAP 2.17.1 baseline each night (report only). Job `docs` runs a strict MkDocs build. PostgreSQL 16 and Redis 7 service containers. Node 20. Java 17. Coverage gate 80%.
 - **Publishing:** one GitHub Pages site from `pages.yml`: the documentation (MkDocs, `mkdocs.yml`, `docs/`) at `https://rtrtarun.github.io/agentic-notification/` and the console at `/console/`; Material for MkDocs reaches end of life on 2027-05-05 (successor: Zensical, which reads `mkdocs.yml`); service image on GHCR (`publish-image.yml`, `ghcr.io/rtrtarun/agentic-notification/notification-service`).
 - **Local defaults (Compose):** `API_KEY=local-dev-key`, `GITHUB_WEBHOOK_SECRET=local-dev-webhook-secret`, `DATABASE_URL=postgres://attention:attention@postgres:5432/attention`.
 - **Not in use despite the intended stack:** NATS (workers poll PostgreSQL), AWS (SNS SMS is the only AWS touchpoint).
