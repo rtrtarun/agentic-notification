@@ -297,4 +297,23 @@ class AccountsTest {
         assertThrows(Config.InvalidConfigException.class, () -> Config.load(Map.of("AUTH_COOKIE_SECURE", "maybe")));
         assertEquals("approval", Config.load(Map.of("AUTH_SIGNUP", " Approval ")).authSignup());
     }
+
+    @Test
+    void crossSiteCookieWarnsAtStartUpWithoutSecrets() {
+        Map<String, String> secrets = Map.of("API_KEY", "sentinel-api-key-7f3a", "GITHUB_WEBHOOK_SECRET", "sentinel-hook-91bd",
+                "AUTH_BOOTSTRAP_EMAIL", "admin-sentinel@example.com", "AUTH_BOOTSTRAP_PASSWORD", "sentinel-password-c4e2-long-enough");
+        Map<String, String> none = new java.util.HashMap<>(secrets);
+        none.put("AUTH_COOKIE_SAMESITE", "None");
+        assertEquals(java.util.List.of(Config.CROSS_SITE_COOKIE_WARNING), Config.load(none).startupWarnings());
+        for (String value : secrets.values()) {
+            assertFalse(Config.CROSS_SITE_COOKIE_WARNING.contains(value), "the warning must not hold a secret");
+        }
+        assertTrue(Config.CROSS_SITE_COOKIE_WARNING.contains("docs/deployment.md#console-and-api-on-one-site"));
+
+        for (String sameSite : new String[] {"", "lax", "strict"}) {
+            Map<String, String> env = new java.util.HashMap<>(secrets);
+            env.put("AUTH_COOKIE_SAMESITE", sameSite);
+            assertTrue(Config.load(env).startupWarnings().isEmpty(), "no warning for SameSite '" + sameSite + "'");
+        }
+    }
 }

@@ -37,12 +37,13 @@ Names only; values are never written in this repository. Where each one lives, s
 | `API_KEY` | yes | **secret** `API_KEY` (set 2026-11-07, no workflow uses it yet) | yes | Services and scripts calling the API; the console hides it under "Advanced" |
 | `GITHUB_WEBHOOK_SECRET` | yes | no (it is also typed into the GitHub webhook settings of each monitored repository) | yes | Verifying `X-Hub-Signature-256` on webhooks |
 | `DATABASE_URL` | yes (Neon **direct** host, `sslmode=require`, `binary_parameters=yes`) | no | yes (the old pooler string, to be updated) | PostgreSQL |
-| `CORS_ALLOWED_ORIGINS` | yes (`https://rtrtarun.github.io`, a public value) | no | yes | Letting the console call the service |
+| `CORS_ALLOWED_ORIGINS` | yes (`https://rtrtarun.github.io`, a public value). After the move to one site (milestone 45h): `https://console.<domain>` | no | yes | Letting the console call the service |
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | yes | no | yes | Creating the first admin once, when no account exists |
 | `SLACK_WEBHOOK_URL`, `NOTIFY_STANDARD_CHANNELS` | **not yet** | no | yes | Delivering alerts to Slack |
-| `AUTH_COOKIE_SAMESITE` | yes, `none` (checked 2026-11-07: the sign-in cookie is `SameSite=None; Secure`) | no | yes | Letting a session cookie work between the console (`github.io`) and the service (`onrender.com`) |
+| `AUTH_COOKIE_SAMESITE` | yes, `none` (checked 2026-11-07: the sign-in cookie is `SameSite=None; Secure`). After the move to one site (milestone 45h): `lax`, or remove it | no | yes | Letting a session cookie work between the console (`github.io`) and the service (`onrender.com`). With `none`, the service logs a warning at start-up. See "Console and API on one site" |
 | `AUTH_SIGNUP` | **not yet** (needs the milestone 36 release) | no | no | Sign-up with admin approval |
 | `BACKEND_URL` | no | **variable** `BACKEND_URL` (the service address, public) | no | Building the console with the service address |
+| `CONSOLE_BASE_PATH` | no | **variable** `CONSOLE_BASE_PATH` (milestone 45h, public). **Not set yet.** Set it to `/console/` after the move to a custom domain | no | The path of the console on the Pages site. Empty means `/<repository>/console/` |
 
 - **A GitHub secret can be used by a workflow**, for example a post-deploy smoke check (`/health` for the version, then an authenticated call). Nothing does that yet.
 - **Never put a secret in the console build.** Anything in a built bundle is public; the API key is typed in or, better, people sign in with an account.
@@ -53,6 +54,7 @@ Names only; values are never written in this repository. Where each one lives, s
 ## Deployment log
 What was done to get here, newest first. Dates are 2026-11-07 unless stated.
 
+1. **2026-12-28: milestone 45h prepared, not deployed.** The Pages workflow reads the new repository variable `CONSOLE_BASE_PATH`. Both services log a warning at start-up when `AUTH_COOKIE_SAMESITE=none`. The live console and the live service did not move. The owner steps are in "Console and API on one site".
 1. **2026-12-06: release `0.40.0` prepared** (`VERSION` and [releases/0.40.0.md](releases/0.40.0.md)); merging it to `master` publishes both images as `0.40.0` and creates the GitHub Release `v0.40.0`. Upgrade Go first (Java needs `events.tenant_id`). The live service still has to be pointed at the new tag.
 1. **2026-11-21: release `0.39.0` prepared** (`VERSION` and [releases/0.39.0.md](releases/0.39.0.md)); merging it to `master` publishes both images as `0.39.0` and creates the GitHub Release `v0.39.0`. The live service still has to be pointed at the new tag.
 1. **2026-11-21: milestones up to 39b are on `master`**: milestone 37 (PR #14, 2026-11-10), 38 (PRs #17 to #19, 2026-11-11), 39a and 39b (PRs #20 and #21, 2026-11-21). "Publish service images" succeeded on the merges of PRs #18, #20 and #21 (runs 42976237449, 44879506245, 44879871660), so `notification-service` and `notification-service-java` at `latest` and `0.36.0` now carry milestone 39b; `VERSION` was not bumped, so no new GitHub Release was made. Not checked: whether Render redeployed the new `latest` image.
@@ -210,6 +212,89 @@ The manifests are in one directory, [`k8s/`](../k8s/README.md). This directory w
 1. Host the service on a public **https** address. A page served over https cannot call a plain-http server (browsers block it as mixed content). The one exception is `http://localhost`, which most browsers except Safari allow.
 2. Set `CORS_ALLOWED_ORIGINS` on the service to the exact console origin, for example `https://<user>.github.io` (origin only: no path, no trailing slash). Without it the browser blocks the calls and the console says "Can't reach ...".
 3. Open the hosted console, choose Connection settings, enter the service address and `API_KEY`, and save. The key is kept in that tab only.
+4. For sign-in, put the console and the service on one site. See "Console and API on one site" below.
+
+## Console and API on one site
+
+Milestone 45h, finding F12. Use this set-up for a hosted console that people sign in to.
+
+**The problem.** The console is on `github.io` and the service is on `onrender.com`. These are two different sites. So the session cookie is a third-party cookie, and it needs `AUTH_COOKIE_SAMESITE=none`. Safari and strict privacy settings block third-party cookies. In these browsers, people sign in and then return to the sign-in page.
+
+**The fix.** Put the console and the service on two names of one domain, for example `console.<domain>` and `api.<domain>`. Two names of one domain are one site, but two origins. The browser then sends a `SameSite=Lax` cookie on each call from the console to the service. No browser blocks it as a third-party cookie. CORS with credentials for one exact origin already works, so the service needs no code change.
+
+**The start-up warning.** When `AUTH_COOKIE_SAMESITE=none`, the Go service and the Java service log one warning at start-up. The warning starts with `AUTH_COOKIE_SAMESITE=none:` and points to this section. It contains no setting value, no secret and no cookie.
+
+**What moves.** A GitHub Pages custom domain applies to the full Pages site. After the move, these addresses apply:
+
+| Part | Address before | Address after |
+|---|---|---|
+| Documentation | `https://rtrtarun.github.io/agentic-notification/` | `https://console.<domain>/` |
+| Console | `https://rtrtarun.github.io/agentic-notification/console/` | `https://console.<domain>/console/` |
+| Service | `https://agentpulse-rpyb.onrender.com` | `https://api.<domain>` |
+
+GitHub Pages sends old `github.io` addresses to the custom domain. The console uses a hash router, so the path after `#` does not change.
+
+### Owner steps
+
+Do these steps in this sequence. Agents do not do them, because they change DNS and live hosts. Replace `<domain>` with your domain.
+
+The hosted console does not work from step 6 until step 19, because Pages serves the old build on the new domain. Do steps 6 to 19 in one session.
+
+**DNS**
+
+1. Get a domain that you control.
+2. Add a `CNAME` record from `console.<domain>` to `rtrtarun.github.io`.
+3. Add a `CNAME` record from `api.<domain>` to `agentpulse-rpyb.onrender.com`. Use the target that Render shows if it is different.
+
+**GitHub Pages**
+
+4. Open the account **Settings**, then **Pages**, and verify `<domain>`. A verified domain prevents a takeover of the name by a different account.
+5. In the repository, open **Settings**, then **Pages**.
+6. Type `console.<domain>` in **Custom domain**, and select **Save**.
+7. Wait until the DNS check passes.
+8. Select **Enforce HTTPS**.
+9. Open **Settings**, then **Secrets and variables**, then **Actions**, then **Variables**.
+10. Add the variable `CONSOLE_BASE_PATH` with the value `/console/`.
+11. Change the variable `BACKEND_URL` to `https://api.<domain>`.
+
+**Render**
+
+12. Open the service, then **Settings**, then **Custom Domains**.
+13. Add `api.<domain>`, and wait until Render shows the certificate as issued.
+14. Open **Environment**, and set `CORS_ALLOWED_ORIGINS` to `https://console.<domain>`.
+15. Set `PUBLIC_URL` to `https://api.<domain>`.
+16. Set `CONSOLE_URL` to `https://console.<domain>/console/`. Only single sign-on uses `PUBLIC_URL` and `CONSOLE_URL`.
+17. Keep `AUTH_COOKIE_SAMESITE=none` for now. The old console address uses it until the new console is live.
+18. Save, and let Render deploy the service again.
+
+**Publish the console**
+
+19. Run "Deploy docs and console to GitHub Pages" from the **Actions** tab.
+20. Open `https://console.<domain>/console/`, and make sure that the scripts load with status 200.
+21. Run `curl -s https://api.<domain>/health`, and make sure that the status is 200.
+
+**Change the cookie and check in browsers**
+
+22. On Render, set `AUTH_COOKIE_SAMESITE` to `lax`, or remove it. The default is `lax`.
+23. Let Render deploy the service again. Make sure that the start-up log has no line that starts with `AUTH_COOKIE_SAMESITE=none:`.
+24. Do the browser check below in Chrome, Firefox and Safari.
+25. Write the results in [milestone-45.md](milestones/milestone-45.md), phase 45h, "Browser check".
+26. Change the F12 row in [implementation-sync.md](implementation-sync.md) to closed.
+27. Change `site_url` in `mkdocs.yml` to `https://console.<domain>/`, and change the addresses in "Where we have deployed".
+
+**Browser check (each browser)**
+
+1. Open `https://console.<domain>/console/` in a private window.
+2. Sign in.
+3. Reload the page. The console must stay signed in.
+4. Open the inbox and one event.
+5. In the developer tools, find the session cookie. Make sure that it shows `SameSite=Lax` and `Secure`.
+6. Sign out.
+7. Reload the page. The console must show the sign-in page.
+
+**Go back.** If the check fails, set `AUTH_COOKIE_SAMESITE=none` again on Render. Add `https://rtrtarun.github.io` to `CORS_ALLOWED_ORIGINS` again. Then the old address works again.
+
+**Self-hosting.** Use the same pattern: serve the console and the service from two names of one domain. Alternatively, put both behind one reverse proxy on one origin. The Go service does not serve the console itself (owner decision F12-2).
 
 ## Security notes for a public console
 
@@ -373,9 +458,10 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 | `PORT` | `8080` |
 | `API_KEY`, `GITHUB_WEBHOOK_SECRET` | the two secrets |
 | `DATABASE_URL` | the Neon **direct** string (host without `-pooler`) with `?sslmode=require&binary_parameters=yes` (see the Neon note below) |
-| `CORS_ALLOWED_ORIGINS` | `https://rtrtarun.github.io` |
+| `CORS_ALLOWED_ORIGINS` | `https://console.<domain>` when the console and the service are on one site (see "Console and API on one site"). `https://rtrtarun.github.io` without a custom domain |
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | creates the first admin once |
-| `AUTH_COOKIE_SAMESITE` | `none` when the console is on another site (GitHub Pages and Render are), or sessions will not stick (it forces `Secure`; use one site for both as the real fix) |
+| `AUTH_COOKIE_SAMESITE` | Leave it unset (`lax`) when the console and the service are on one site. Use `none` only when they are on different sites, for example `github.io` and `onrender.com`. `none` forces `Secure`, Safari can still block the cookie, and the service logs a warning at start-up |
+| `PUBLIC_URL`, `CONSOLE_URL` | `https://api.<domain>` and `https://console.<domain>/console/`, for single sign-on |
 | `AUTH_SIGNUP` | `approval` to let people ask for an account (an admin approves each one); leave unset to keep sign-up off |
 | `SLACK_WEBHOOK_URL`, `NOTIFY_STANDARD_CHANNELS=slack` | recommended, so alerts have somewhere to go |
 

@@ -17,6 +17,7 @@ Component-level detail, design tokens, wireframes and the skills audit: [ui-arch
 - **Approving.** The Users screen lists **Waiting for approval** with Approve and Reject.
 - **Sign out** ends the session and forgets an API key, so a reload does not walk back in.
 - **A blocked cookie.** If sign-in works but the browser does not keep the session (the console and the API are on different sites), the page says so instead of returning to the sign-in form. See [deployment.md](deployment.md).
+- **One site (milestone 45h).** Host the console and the API on two names of one domain, for example `console.<domain>` and `api.<domain>`. Then the session cookie works with `SameSite=Lax` in every browser. The Pages workflow builds the console for the path in the repository variable `CONSOLE_BASE_PATH` (`/console/` on a custom domain). Without the variable, the path is `/<repository>/console/`. The hash router does not change. See [Console and API on one site](deployment.md#console-and-api-on-one-site).
 
 ## Design language
 

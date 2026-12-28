@@ -177,6 +177,24 @@ public record Config(
                 text(env, "APP_VERSION").isEmpty() ? "dev" : text(env, "APP_VERSION"));
     }
 
+    /**
+     * The start-up warning for AUTH_COOKIE_SAMESITE=none (milestone 45h, finding F12), with the same text as the Go
+     * service. It is a constant: it never holds a setting's value, a secret or a cookie.
+     */
+    public static final String CROSS_SITE_COOKIE_WARNING = "AUTH_COOKIE_SAMESITE=none: Safari and strict privacy settings "
+            + "block this cross-site session cookie, so people cannot stay signed in. Put the console and the API on one site "
+            + "(for example console.<domain> and api.<domain>) and set AUTH_COOKIE_SAMESITE=lax "
+            + "guide=docs/deployment.md#console-and-api-on-one-site";
+
+    /** The warnings to log at start-up about these settings; empty when there is nothing to say. */
+    public List<String> startupWarnings() {
+        List<String> out = new ArrayList<>();
+        if ("none".equals(authCookieSameSite)) {
+            out.add(CROSS_SITE_COOKIE_WARNING);
+        }
+        return List.copyOf(out);
+    }
+
     /** Recipients of critical email: DEFAULT_NOTIFY_EMAIL may hold several addresses separated by commas. */
     public List<String> emailRecipients() {
         return split(defaultNotifyEmail);

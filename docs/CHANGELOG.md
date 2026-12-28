@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45h: console and API on one site (finding F12, `docs/m45h-one-site`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45h-console-and-api-on-one-site-f12)).
+  - New guide [Console and API on one site](deployment.md#console-and-api-on-one-site). It gives the owner steps to move to `console.<domain>` and `api.<domain>`, and a browser check.
+  - The Pages workflow reads the new repository variable `CONSOLE_BASE_PATH` for `VITE_BASE`. Without it, the build is the same as before.
+  - Go and Java log one warning at start-up when `AUTH_COOKIE_SAMESITE=none`. The warning contains no value, secret or cookie.
+  - F12 is "ready, not deployed". The live site did not move. The move is an owner action.
+  - No database, API or contract change. No new service setting.
 - Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
   - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
   - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.
