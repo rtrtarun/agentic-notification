@@ -1,0 +1,10 @@
+{
+  // Compiles example.ts and the SDK into build/example/, so `npm run example` can run it with node.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": ".",
+    "outDir": "build/example"
+  },
+  "include": ["example.ts", "src"]
+}
