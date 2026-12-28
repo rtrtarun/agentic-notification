@@ -60,7 +60,9 @@ type Config struct {
 	SMSHTTPHeaders map[string]string
 	SMSHTTPBody    string
 	// SMSDailyLimit caps queued SMS per UTC day. 0 means no cap. Critical events are never capped.
-	SMSDailyLimit      int
+	SMSDailyLimit int
+	// RateLimitPerMinute caps the inbound requests of one caller to one route group. 0 turns it off.
+	RateLimitPerMinute int
 	AWSRegion          string
 	AWSAccessKeyID     string
 	AWSSecretAccessKey string
@@ -341,6 +343,9 @@ func LoadConfig() (*Config, error) {
 	if cfg.SMSDailyLimit, err = envInt("SMS_DAILY_LIMIT", defaultSMSDailyLimit, 0, 100000); err != nil {
 		return nil, err
 	}
+	if cfg.RateLimitPerMinute, err = envInt("RATE_LIMIT_PER_MINUTE", DefaultRateLimitPerMinute, 0, maxRateLimitPerMinute); err != nil {
+		return nil, err
+	}
 	cfg.AWSRegion = os.Getenv("AWS_REGION")
 	cfg.AWSAccessKeyID = os.Getenv("AWS_ACCESS_KEY_ID")
 	cfg.AWSSecretAccessKey = os.Getenv("AWS_SECRET_ACCESS_KEY")
@@ -546,6 +551,12 @@ func envBool(name string) (bool, error) {
 	}
 	return b, nil
 }
+
+// DefaultRateLimitPerMinute is the default of RATE_LIMIT_PER_MINUTE.
+const DefaultRateLimitPerMinute = 600
+
+// maxRateLimitPerMinute bounds the setting so that the time of one token stays a sensible number.
+const maxRateLimitPerMinute = 1_000_000
 
 // defaultSMSDailyLimit bounds queued SMS spend until an operator chooses otherwise.
 const defaultSMSDailyLimit = 50

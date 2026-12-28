@@ -47,10 +47,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(explainPrefix, protected(s.explainHandler))
 	mux.Handle(attentionStatusPath, protected(s.attentionStatusHandler))
 	mux.Handle(mePreferencesPath, protected(s.mePreferencesHandler))
-	mux.Handle(apiEventsPath, protected(s.apiEventsHandler))
-	mux.Handle(mcpPath, protected(s.mcpHandler))
-	mux.Handle(tracesPrefix, protected(s.tracesHandler))
-	mux.Handle(tracesPrefix+"/", protected(s.tracesHandler))
+	mux.Handle(apiEventsPath, protected(s.rateLimited(groupEvents, s.apiEventsHandler)))
+	mux.Handle(mcpPath, protected(s.rateLimited(groupMCP, s.mcpHandler)))
+	// One closure for both patterns, so a run and the list share a bucket.
+	traces := s.rateLimited(groupTraces, s.tracesHandler)
+	mux.Handle(tracesPrefix, protected(traces))
+	mux.Handle(tracesPrefix+"/", protected(traces))
 	mux.Handle(learningPrefix, protected(s.learningHandler))
 	mux.Handle(learningPrefix+"/", protected(s.learningHandler))
 	mux.Handle(adjustmentsPrefix, protected(s.adjustmentsHandler))
@@ -59,7 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(runsPrefix+"/", protected(s.runsHandler))
 	mux.Handle(overridesPrefix, protected(s.overridesHandler))
 	mux.Handle(overridesPrefix+"/", protected(s.overridesHandler))
-	mux.Handle("/notify", protected(s.notifyHandler))
+	mux.Handle("/notify", protected(s.rateLimited(groupNotify, s.notifyHandler)))
 	mux.Handle("/metrics", protected(s.metricsHandler))
 	mux.Handle("/feedback", protected(s.feedbackHandler))
 	mux.Handle("/events", protected(s.eventsHandler))
@@ -83,18 +85,20 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/healthz", s.corsMiddleware(s.loggingMiddleware(http.HandlerFunc(s.healthHandler))))
 	// The /v1 API is for app backends: it needs the API key, and a signed-in person's session is not enough.
 	v1 := func(h http.HandlerFunc) http.Handler { return protected(s.serviceOnly(h)) }
-	mux.Handle(v1TenantsPrefix+"/", v1(s.tenantsHandler))
-	mux.Handle(v1FeedbackPath, v1(s.tenantFeedbackHandler))
+	// Writes of /v1 share one bucket, apart from POST /v1/notify, which has its own.
+	v1Writes := func(h http.HandlerFunc) http.Handler { return v1(s.rateLimitedWrites(groupV1Writes, h)) }
+	mux.Handle(v1TenantsPrefix+"/", v1Writes(s.tenantsHandler))
+	mux.Handle(v1FeedbackPath, v1Writes(s.tenantFeedbackHandler))
 	mux.Handle(v1AnalyticsFeedbackPath, v1(s.tenantFeedbackAnalyticsHandler))
-	mux.Handle(v1RulesPrefix, v1(s.tenantRulesHandler))
-	mux.Handle(v1RulesPrefix+"/", v1(s.tenantRulesHandler))
-	mux.Handle(v1NotifyPath, v1(s.tenantNotifyHandler))
-	mux.Handle(v1SuggestionsPath, v1(s.tenantLearningHandler))
-	mux.Handle(v1SuggestionsPath+"/", v1(s.tenantLearningHandler))
+	mux.Handle(v1RulesPrefix, v1Writes(s.tenantRulesHandler))
+	mux.Handle(v1RulesPrefix+"/", v1Writes(s.tenantRulesHandler))
+	mux.Handle(v1NotifyPath, v1(s.rateLimited(groupV1Notify, s.tenantNotifyHandler)))
+	mux.Handle(v1SuggestionsPath, v1Writes(s.tenantLearningHandler))
+	mux.Handle(v1SuggestionsPath+"/", v1Writes(s.tenantLearningHandler))
 	// Action links are clicked by people with no API key: the token is the authority. No CORS either.
 	mux.Handle(v1ActionsPrefix, s.loggingMiddleware(s.timeoutMiddleware(http.HandlerFunc(s.actionsHandler))))
 	mux.Handle("/webhooks/github", s.corsMiddleware(s.loggingMiddleware(
-		s.webhookAuthMiddleware(s.timeoutMiddleware(http.HandlerFunc(s.githubWebhookHandler))))))
+		s.webhookAuthMiddleware(s.timeoutMiddleware(s.rateLimited(groupWebhook, s.githubWebhookHandler))))))
 	// The API reference has no key: it describes the API and holds no data. It is off by default,
 	// and with no CORS, so only a same-origin page reads it.
 	if s.apiDocs != nil {

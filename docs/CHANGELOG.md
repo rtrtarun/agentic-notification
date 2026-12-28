@@ -11,6 +11,47 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - It passes every file of the SDK contract: 53 fake-mode cases, and the 10 live cases against the real Go service.
   - New CI job `typescript-sdk` (Node 20): no runtime dependencies, `tsc --noEmit`, Vitest with an 80 percent coverage gate, the build and the live run.
   - Not published to a registry. No service, database or contract change.
+- Milestone 43d: the Go inbox runs in SQL (`feature/m43d-inbox-sql`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43d-what-was-built)).
+  - The inbox list, tab counts, one notification, mark-all-read and bulk actions reach all retained events, not only the newest 1,000.
+  - Response shapes and status codes do not change. `total` and `counts` now include all retained events.
+  - Mark-all-read is one statement (finding F18). A single action reads only its event (part of finding F17).
+  - Database: three new indexes, `events_merged_into_idx`, `events_repository_idx` and `event_trail_at_idx`. See [the runbook](runbook.md#deploying).
+  - Analytics and activity do not change until 43e. Java does not change.
+- Milestone 45d: inbound rate limits, finding F1 (`feature/m45d-rate-limits`; record: [milestones/milestone-45.md](milestones/milestone-45.md)). Go only. Java is milestone 45e.
+  - **The limit is on by default.** New setting `RATE_LIMIT_PER_MINUTE` (default `600`, `0` turns it off), for each caller and route group.
+  - Route groups: `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `POST /v1/notify`, and the other `/v1/` writes.
+  - Over the limit, the answer is `429` with `Retry-After` and `{"error":"rate limit exceeded"}`. The service does not read, store or send the refused request.
+  - The limit runs after authentication and before the body is decoded. `/health`, `/healthz`, `/metrics` and the sign-in routes are not limited.
+  - A critical event from a caller within its limit is sent inline, as before. A caller over its limit gets `429` for a critical event too.
+  - New metric `http_rate_limited_total{route}` and new package `pkg/ratelimit`. New contract file 33 (Go only).
+  - New tests prove the inline send of a critical event when the limiter fails, and when the event uses the last token.
+  - No database change.
+- Milestone 43a: event retention in Java (`feature/m43a-java-retention`; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43a-what-was-built)).
+  - The Java service now deletes events older than `EVENT_RETENTION` (default 90 days). It does this at the start, then each hour. `0` turns it off.
+  - **Upgrade note.** The Java service starts to delete data. On a shared database, set the same `EVENT_RETENTION` on Go and Java first.
+  - The purge covers all tenants and all attention classes, as in Go.
+  - The Java service now accepts a bare `0` for this setting.
+  - `k8s/java/configmap.yaml` now sets `EVENT_RETENTION`.
+  - No database, API or contract change.
+- Milestone 44c: the Go SDK, held to the SDK contract (`feature/m44c-go-sdk`; record: [milestones/milestone-44.md](milestones/milestone-44.md#phase-44c-what-was-built)).
+  - New module `sdk/go` (`github.com/rtrtarun/agentic-notification/sdk/go`, package `agentpulse`, version `0.1.0`). It uses the standard library only. The service module does not change.
+  - It sends the steps of a run (`Plan`, `Tool`, `TimeTool`, `Retry`, `Reflect`, `NeedsApproval`, `Complete`, `Fail`, `Event`), and has `Publish`, `Notify`, `Traces`, `Trace` and `Explain`.
+  - Each call takes a context and returns an error: an `*agentpulse.Error` with `Status`, `RetryAfter` and `Message` when the service answered. The SDK never panics, never retries and never follows a redirect. It never uses `http.DefaultClient`. The key is never in an error or a log record.
+  - Concurrent steps of one run chain in call order.
+  - `contract_test.go` runs every SDK contract file: 53 fake cases against an `httptest` server, and 10 live cases against the real Go service.
+  - New CI job `go-sdk`: `gofmt`, `go vet`, `go test -race` with an 80 percent coverage gate, and the live run.
+  - The module is not published and has no tag yet. The tag format is `sdk/go/vX.Y.Z`.
+  - No database, API or Java change.
+- Fix (web console): the console no longer looks like a generic, generated dashboard (`fix/console-ui-slop`). Rules: [frontend.md](frontend.md#visual-rules-for-work-screens).
+  - The inbox starts with a plain heading, the unread count as text and the **Mark all as read** button. The hero banner, the tagline and the bell art are removed.
+  - The four metric cards, the "Quick stats" donut and the "Recent activity" rail are removed. They showed the same counts and events again. The priority tabs keep the counts and the filters, and the list now uses the full width.
+  - The sparkline helper (`lib/sparkline.ts`) and its test are removed. Nothing else used them.
+  - The frame and the shared styles now use solid colours. They have no gradients, no glow and no blurred top bar. Menu group titles are in sentence case.
+  - The corner radius is 8 px or less (`--radius`, `--radius-sm`). Pill shapes are removed, except for the theme switch. A new token, `--shadow-overlay`, replaces the large shadows on menus, dialogs and toasts.
+  - Coloured side bars are replaced by a full border or a tint (toasts, demo banner, rows). Every row still shows its priority badge, and critical rows keep their tint.
+  - Inbox tabs show the current tab with an underline. Hover changes only the colour. The loading placeholder fades and does not move.
+  - The text keys `hero.*` become `inboxHead.*` in the nine languages. Unused keys are removed. "You’re up to date" has no exclamation mark now.
+  - New tests: `InboxHeader.test.tsx`, and a layout test in `InboxPage.test.tsx`. Demo mode works as before. No API or database change.
 - Fix (Go): a Redis that hangs does not delay a `critical` event now (`fix/critical-dedup-deadline`). Go only; Java gap tracked in [java-service.md](java-service.md#open-items).
   - Before, the dedup check held the inline send for 3 seconds or more. The client did not obey context deadlines.
   - The dedup check of a `critical` event now stops after 250 ms. Then the service treats the event as unique and sends it. This applies to workspace events and to tenant events.

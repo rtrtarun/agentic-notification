@@ -40,6 +40,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/pipeline"
 	"github.com/agentpulse/notification-service/pkg/policy"
 	"github.com/agentpulse/notification-service/pkg/preferences"
+	"github.com/agentpulse/notification-service/pkg/ratelimit"
 	"github.com/agentpulse/notification-service/pkg/rules"
 	"github.com/agentpulse/notification-service/pkg/sms"
 	"github.com/agentpulse/notification-service/pkg/stream"
@@ -139,9 +140,11 @@ type Server struct {
 	policyEngine    *policy.Engine
 	eventPipeline   *pipeline.Pipeline
 	metrics         *metrics.Registry
-	purger          event.Purger
-	http            *http.Server
-	closers         []func() error
+	// limiter limits inbound requests; nil when RATE_LIMIT_PER_MINUTE is 0.
+	limiter ratelimit.Limiter
+	purger  event.Purger
+	http    *http.Server
+	closers []func() error
 }
 
 // NewServer wires the service. ctx bounds start-up work such as the database connection.
@@ -154,6 +157,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	}
 
 	s := &Server{cfg: cfg, logger: logger, metrics: metrics.NewRegistry(), shutdown: make(chan struct{}), broker: stream.NewBroker(maxLiveConnections)}
+
+	if cfg.RateLimitPerMinute > 0 {
+		s.limiter = ratelimit.NewMemoryLimiter(cfg.RateLimitPerMinute, time.Now)
+	}
 
 	eventRepo, err := s.initEventRepository(ctx)
 	if err != nil {
@@ -230,7 +237,8 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.preferences = prefService
 	s.tenantPreferences = preferences.NewTenantService(s.initTenantPreferencesStore())
 	s.tenantRules = rules.NewTenantService(s.initTenantRuleStore())
-	s.inbox = inbox.NewService(eventRepo, s.initInboxRepository())
+	inboxState := s.initInboxRepository()
+	s.inbox = inbox.NewService(eventRepo, inboxState, s.initInboxStore(eventRepo, inboxState))
 	s.insights = insights.NewService(s.inbox)
 	s.deliveryService = deliverySvc
 	s.policyEngine = policyEngine
@@ -418,6 +426,14 @@ func (s *Server) initInboxRepository() inbox.Repository {
 		return inbox.NewMemoryRepository()
 	}
 	return inbox.NewPostgresRepository(s.sqlDB)
+}
+
+// initInboxStore answers the inbox queries in SQL, or in memory when the events are kept there.
+func (s *Server) initInboxStore(events event.Repository, state inbox.Repository) inbox.Store {
+	if mem, ok := events.(*event.InMemoryRepository); ok {
+		return inbox.NewMemoryStore(mem, state)
+	}
+	return inbox.NewPostgresStore(s.sqlDB)
 }
 
 // initRulesStore keeps editable rules in PostgreSQL when there is a database, otherwise in memory.

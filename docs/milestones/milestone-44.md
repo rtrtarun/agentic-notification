@@ -4,9 +4,9 @@ Plan: [milestone-44-plan.md](milestone-44-plan.md) (approved 2026-12-05). Phases
 
 | Phase | Scope | Status |
 |---|---|---|
-| 44a | SDK test contract (`sdk/contract/`), Python as its reference runner, a live run against the real Go binary in CI, Python `notify()` | built, awaiting review |
+| 44a | SDK test contract (`sdk/contract/`), Python as its reference runner, a live run against the real Go binary in CI, Python `notify()` | merged (PR #74) |
 | 44b | TypeScript SDK held to the contract | built, awaiting review |
-| 44c | Go SDK held to the contract | not started |
+| 44c | Go SDK held to the contract | merged (PR #85) |
 
 The owner decisions of 2026-12-05 apply: hand-written SDKs held to one JSON contract, Python as the reference runner, no automatic retries, and a live run against the Go service only. `POST /v1/notify` follows in a later phase 44d.
 
@@ -144,3 +144,65 @@ No other job changes.
 - [ ] The README shows the run example, `notify`, both error modes and the server-side-only warning.
 - [ ] The extra development dependency `@types/node` and the move to Vitest 4 (tests need Node 20) are acceptable.
 - [ ] The package name `@agentpulse/sdk` is acceptable as a working name. It is not published.
+
+## Phase 44c: what was built
+
+**The Go SDK.** `sdk/go` is a new Go module, `github.com/rtrtarun/agentic-notification/sdk/go`, package `agentpulse`, version `0.1.0`. It has `go 1.21` and no requirements: it uses the standard library only. The service module does not import it and does not change. [`sdk/go/README.md`](../../sdk/go/README.md) shows the use.
+- `agentpulse.New(Config{BaseURL, APIKey, AgentName, Source, Timeout, HTTPClient, Logger})` checks the configuration and returns a `*Client`.
+- `c.Run(RunOptions{TraceID, Repository})` starts a run. The methods of `*Run` are `Plan`, `Retry`, `Reflect`, `NeedsApproval`, `Complete`, `Fail`, `Event`, `Tool` and `TimeTool`.
+- The client also has `Publish`, `Notify`, `Traces`, `Trace` and `Explain`.
+- Each call takes a `context.Context` first and returns an `error`. When the service answered, the error is an `*agentpulse.Error` with `Status`, `RetryAfter` and `Message`. An unknown step kind gives `ErrUnknownStepKind` before anything is sent.
+- The texts, the ids (`run-` and 12 hexadecimal digits, then `<traceId>-NNN`), the `metadata` keys and the `User-Agent` (`agentpulse-go/0.1.0`) are the same as in the Python SDK.
+
+**The guardrails, in Go.**
+- The SDK decides nothing. It sends `Severity` unchanged and never sets an attention class.
+- The SDK never panics and never retries. Each request has a time limit (default 10 seconds). The chain continues after a failed step.
+- The SDK never uses `http.DefaultClient`. It does not follow redirects, also with a client that the caller gives. The key is never in an error text or a log record.
+- By default the SDK writes no log. With `Config.Logger` set, each failed call gives one warning with the keys `call`, `status` and `error`.
+- A `Run` is safe for concurrent use. It gives each step its id and its parent under a lock, so concurrent steps chain in call order.
+- `Tool` returns the error of the tool unchanged. A failed publish never hides it. `TimeTool` also returns the answer and the error of the publish.
+
+**The contract runner.** `sdk/go/contract_test.go` reads every `sdk/contract/*.json` file.
+- `TestContract` runs each fake-mode case against an `httptest` server: 53 cases. No network leaves the machine.
+- `TestContractLive` runs the live file when `SDK_LIVE_URL` is set: 10 cases.
+- A case with `raiseErrors: false` means that the caller ignores the error. A failed call must then return a nil result, and the chain continues. This is owner decision 7 (the Go SDK always returns errors).
+- The runner checks each error text and each log record of each case for the key.
+- `TestMatch` proves the matcher itself.
+
+**CI.** New job `go-sdk` in `.github/workflows/ci.yml`: `gofmt`, `go vet`, `go test -race` with an 80 percent coverage gate, and the live run (`start-service.sh` with `TestContractLive`). No other job changes.
+
+**Database changes.** None. Java service: nothing.
+
+**APIs.** No service API changes. The public Go API is above.
+
+**Folders.**
+- New: `sdk/go/` (`go.mod`, `agentpulse.go`, `run.go`, `errors.go`, `contract_test.go`, `agentpulse_test.go`, `example_test.go`, `README.md`).
+- Changed: `.github/workflows/ci.yml`, `sdk/README.md`, `README.md`, `agents.md` (the CI jobs), `docs/architecture.md`, `docs/implementation-sync.md`, `docs/milestones/README.md`, `docs/CHANGELOG.md`.
+- `sdk/contract/` and `sdk/python/` do not change.
+
+**Tests.**
+- `go test ./...` in `sdk/go` (Windows 11, Go 1.24.4, no C compiler, so without `-race`): 17 test functions. 16 pass and `TestContractLive` is skipped without `SDK_LIVE_URL`. `TestContract` has 53 cases, all pass. The coverage is 99.0 percent.
+- 14 unit tests in `agentpulse_test.go` use a fake transport and an injected clock. They prove: the configuration checks and defaults, the caller's client (with a custom transport) without a redirect, the measured tool duration, the error of the tool given back when the publish fails, 40 concurrent steps chained in call order, no key in an error or a log record, `Retry-After`, the 300-character cut, `Fail`, an unknown step kind, a cancelled call and a timeout, empty and broken answers, and the ids.
+- Live run on the owner's machine: `bash ../contract/start-service.sh go test -count=1 -v -run TestContractLive ./...` gives 10 cases, all pass.
+- `gofmt -l .` gives no file and `go vet ./...` passes.
+- A check by hand: with a fault put in the SDK (no parent id, or a wrong timeout text), `TestContract` fails (8 cases and 3 cases). Then the fault was removed.
+
+**Decisions made in this phase (within the plan).**
+- `Traces(ctx, limit)` sends the limit as given. `DefaultTraceLimit` (30) is the usual value. Thus the contract case with `limit: 0` sends 0.
+- `RetryAfter` is a `time.Duration`. It is 0 when the header is absent or is not a whole number of seconds.
+- `Telemetry.Confidence` is a pointer, because 0 is a real confidence (contract file 01 sends it). The other zero values are not sent.
+- A tool call always sends `duration_ms`, also when it is 0.
+- `TimeTool` and `Fail` are additions to the sketch of the plan. `TimeTool` gives the answer of a timed tool call to the contract. `Fail` is the Go form of the Python run that fails.
+- A cancelled context gives the text `the call to AgentPulse was cancelled`. The contract does not pin this text.
+
+**Not done in this phase.**
+- `-race` did not run locally (no C compiler on the owner's machine). The CI job `go-sdk` runs it.
+- The module is not published and has no tag. The tag format is `sdk/go/vX.Y.Z`.
+- The `critical-invariant-guard` review is not recorded. This phase changes no pipeline code.
+
+## Review checklist (44c)
+- [ ] Every contract file passes in Go: 53 fake cases in `TestContract`, 10 live cases in `TestContractLive`.
+- [ ] The `go-sdk` job is green, with coverage at or above 80 percent and `-race`.
+- [ ] The service module is unchanged.
+- [ ] `example_test.go` shows a run and a notification.
+- [ ] The public API (`TimeTool`, `Fail`, `Traces` with an explicit limit, `RetryAfter` as a duration) is acceptable before a first tag.

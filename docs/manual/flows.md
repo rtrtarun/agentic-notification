@@ -456,7 +456,7 @@ sequenceDiagram
 2. Delete the events older than the cut-off, in all tenants.
 3. Log the number of deleted events.
 
-The loop runs only with PostgreSQL and a retention above zero. Keep the retention at 7 days or more when action links are on.
+The loop runs only with PostgreSQL and a retention above zero. The Go service and the Java service each run this loop. Keep the retention at 7 days or more when action links are on.
 
 ## 26. API reference
 
