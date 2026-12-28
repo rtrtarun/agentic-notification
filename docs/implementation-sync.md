@@ -36,7 +36,8 @@ The single place that says **what is built, what was proven, what is open and wh
 | Channels API (`GET /api/channels`, `POST /api/channels/{id}/test`) | Yes | Yes (41d, contract 29) | Tests run against loopback targets only; no real channel is verified (F9) |
 | Metrics (`GET /metrics`: decisions, budget, digests, inline and dispatcher deliveries, queue gauge, span export) | Yes (M42a, contract 30) | Yes (M42b, contract 30, fixture `providers/metrics-render.txt`) | [metrics.md](metrics.md), [milestones/milestone-42.md](milestones/milestone-42.md) |
 | Analytics (`/api/analytics`, `/api/activity`) | Yes | **No** (M42c) | |
-| Inbox, event retention | Yes | **No** (M43) | |
+| Event retention (`EVENT_RETENTION`, hourly purge) | Yes | Yes (M43a) | The same statement. No contract file, because it has no HTTP behaviour. [milestones/milestone-43.md](milestones/milestone-43.md) |
+| Inbox | Yes | **No** (M43) | |
 | Web console, 15 screens, demo mode | Talks to Go | Not wired: Java has no CORS, inbox or live stream; the Traces screen shows Java's runs when served from the same origin (39d) | [frontend.md](frontend.md) |
 | Live updates across replicas (Redis pub/sub, cues only) | Yes (M48f; needs `REDIS_URL`) | **No** (no live stream) | [milestones/milestone-48.md](milestones/milestone-48.md) |
 | Go SDK (`sdk/go`, 44c: steps, reads, `notify`) | Talks to Go. It passes every SDK contract file: the fake-mode files in CI job `go-sdk`, and the live file against the Go binary | No. The live run does not target Java (owner decision, 2026-12-05) | [../sdk/go/README.md](../sdk/go/README.md), [../sdk/contract/README.md](../sdk/contract/README.md) |
@@ -104,7 +105,7 @@ Coverage is below 80 percent locally in `db`, `event`, `feedback`, `inbox`, `mai
 6. **Digests for app users (milestone 40a-4).** Preferences have an API (40a-4a) and `/v1/notify` applies them (40a-4c); held events are marked `digest` or `budget_exceeded` and kept out of the workspace digest, but nothing builds or reads a tenant digest. Held `digest` items show in the in-app feed (40d-1, merged); scheduled email and Slack digests are tracked under milestone 47. Still open: confirm that is enough.
 7. **Two replicas, one idempotency key (milestone 40a-4c).** The keyed lock works inside one process only. Two replicas can receive the same key at the same moment. Both can then run the pipeline. For a critical event, this sends it twice. The unique event id stops the second save. Workspace events had the same check-then-act problem (F2). Go closes this in milestone 45a, because the reservation is a row in the shared database. Java closes it in 45b. A repeat whose first event is not yet visible answers 503, so a sender retries it.
 
-Answered or scheduled: two dispatchers (`DISPATCHER_ENABLED`, PR #13); Java retention and the F10 read window (milestone 43); rate limiting F1, the critical double send F2 and the trusted proxy F11 (milestone 45); per-person delivery, email verification and password reset (milestone 47); multi-tenancy (milestone 50). See [roadmap.md](roadmap.md).
+Answered or scheduled: two dispatchers (`DISPATCHER_ENABLED`, PR #13); Java retention (done in 43a) and the F10 read window (milestone 43); rate limiting F1, the critical double send F2 and the trusted proxy F11 (milestone 45); per-person delivery, email verification and password reset (milestone 47); multi-tenancy (milestone 50). See [roadmap.md](roadmap.md).
 
 ## 6. Audit findings
 First logged on 2026-11-07 by a reverse-engineering audit of the code (archived as [archived/design-notes/feature-flows.md](archived/design-notes/feature-flows.md), section 6). They were read from the code, not reproduced. An item is closed only when a milestone changes the code and a test proves it.
@@ -143,7 +144,7 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | F18 | High | "Mark all read" writes one statement for each event, with no transaction. It can reach the request timeout and return `500` with a part of the rows written (A02) | Open; milestone 46b candidate |
 | F19 | Medium | A failed write to the security audit trail is discarded with no log, in both services (A17) | Open; milestone 46b candidate |
 | F20 | Medium | A failed enqueue leaves a `standard` or `background` event `queued` with no delivery job. No metric counts it, and nothing tries again (A18) | Open; milestone 46b candidate, retry in milestone 48 |
-| F21 | Medium | Only `events` have retention, and only in Go. Delivery jobs, feedback, digests, audit rows and learning rows grow without a limit (A07) | Open; the owner decides the periods |
+| F21 | Medium | Only `events` have retention, in Go and in Java (43a). Delivery jobs, feedback, digests, audit rows and learning rows grow without a limit (A07) | Open; the owner decides the periods |
 | L2 | Low | Every list query for an unbounded `SELECT` | Audited in 46a; see the [findings table](milestones/milestone-46.md#findings) |
 | L3 | Low | Inbox and analytics queries for N+1 patterns | Audited in 46a; see the [findings table](milestones/milestone-46.md#findings) |
 | L4 | Low | Query plans of heavy queries | Audited in 46a; see the [findings table](milestones/milestone-46.md#findings) |
