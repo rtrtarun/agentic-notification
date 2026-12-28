@@ -35,6 +35,18 @@ public final class Ports {
     }
 
     /**
+     * What people did with the console workspace's events. Read only: the Go service is the only writer until
+     * milestone 43.
+     */
+    public interface InboxStateReader {
+        /** Every stored state, by event id. An event nobody touched has no entry. */
+        Map<String, InboxItems.State> all();
+
+        /** The newest actions across all events, newest first, at most {@code limit}. */
+        List<InboxItems.TrailRow> recentTrail(int limit);
+    }
+
+    /**
      * Deletes old events for the retention policy. Only the PostgreSQL store has it, as in Go.
      */
     public interface EventPurger {

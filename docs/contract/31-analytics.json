@@ -1,0 +1,728 @@
+{
+  "name": "analytics and activity: auth, method and query errors, the empty answers, the totals by level and outcome, the attention summary, the top lists and the timeline",
+  "steps": [
+    {
+      "name": "/api/analytics needs the key",
+      "request": {
+        "method": "GET",
+        "path": "/api/analytics"
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "/api/analytics answers only GET",
+      "request": {
+        "method": "POST",
+        "path": "/api/analytics",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 405,
+        "json": {
+          "error": "method not allowed"
+        },
+        "headers": {
+          "Allow": "GET"
+        }
+      }
+    },
+    {
+      "name": "/api/activity needs the key",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity"
+      },
+      "expect": {
+        "status": 401,
+        "json": {
+          "error": "missing or invalid api key"
+        }
+      }
+    },
+    {
+      "name": "/api/activity answers only GET",
+      "request": {
+        "method": "POST",
+        "path": "/api/activity",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 405,
+        "json": {
+          "error": "method not allowed"
+        },
+        "headers": {
+          "Allow": "GET"
+        }
+      }
+    },
+    {
+      "name": "a range other than 24h, 7d or 30d is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/analytics?range=1y",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "range must be 24h, 7d or 30d"
+        }
+      }
+    },
+    {
+      "name": "with no events the default range is 7d and every list is empty",
+      "request": {
+        "method": "GET",
+        "path": "/api/analytics",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "range": "7d",
+          "bucketSeconds": 86400,
+          "totals": {
+            "events": 0,
+            "unread": 0
+          },
+          "attention": {
+            "interruptions": 0,
+            "heldBack": 0,
+            "heldBackPercent": 0,
+            "medianReadSeconds": null,
+            "openCritical": 0
+          },
+          "topSources": [],
+          "topRepositories": [],
+          "topEvents": []
+        },
+        "present": [
+          "from",
+          "to",
+          "series"
+        ]
+      }
+    },
+    {
+      "name": "with no events the timeline is empty",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "entries": []
+        }
+      }
+    },
+    {
+      "name": "a pull request is standard",
+      "request": {
+        "method": "POST",
+        "path": "/webhooks/github",
+        "headers": {
+          "X-GitHub-Event": "pull_request",
+          "X-GitHub-Delivery": "an-1"
+        },
+        "body": {
+          "action": "opened",
+          "number": 42,
+          "repository": {
+            "full_name": "acme/api"
+          }
+        },
+        "sign": true
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "attentionClass": "standard",
+          "decisionState": {
+            "status": "queued"
+          }
+        }
+      }
+    },
+    {
+      "name": "the same pull request again is merged",
+      "request": {
+        "method": "POST",
+        "path": "/webhooks/github",
+        "headers": {
+          "X-GitHub-Event": "pull_request",
+          "X-GitHub-Delivery": "an-2"
+        },
+        "body": {
+          "action": "opened",
+          "number": 42,
+          "repository": {
+            "full_name": "acme/api"
+          }
+        },
+        "sign": true
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "attentionClass": "standard",
+          "decisionState": {
+            "status": "merged"
+          }
+        }
+      }
+    },
+    {
+      "name": "a security advisory is critical and sent",
+      "request": {
+        "method": "POST",
+        "path": "/webhooks/github",
+        "headers": {
+          "X-GitHub-Event": "security_advisory",
+          "X-GitHub-Delivery": "an-3"
+        },
+        "body": {
+          "action": "published",
+          "repository": {
+            "full_name": "acme/api"
+          }
+        },
+        "sign": true
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "attentionClass": "critical",
+          "decisionState": {
+            "status": "sent"
+          }
+        }
+      }
+    },
+    {
+      "name": "a star is background",
+      "request": {
+        "method": "POST",
+        "path": "/webhooks/github",
+        "headers": {
+          "X-GitHub-Event": "star",
+          "X-GitHub-Delivery": "an-4"
+        },
+        "body": {
+          "action": "created",
+          "repository": {
+            "full_name": "acme/api"
+          }
+        },
+        "sign": true
+      },
+      "expect": {
+        "status": 202,
+        "json": {
+          "attentionClass": "background",
+          "decisionState": {
+            "status": "digest"
+          }
+        }
+      }
+    },
+    {
+      "name": "the numbers for 24h",
+      "request": {
+        "method": "GET",
+        "path": "/api/analytics?range=24h",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "range": "24h",
+          "bucketSeconds": 3600,
+          "totals": {
+            "events": 4,
+            "critical": 1,
+            "high": 0,
+            "normal": 2,
+            "low": 1,
+            "delivered": 1,
+            "held": 2,
+            "suppressed": 0,
+            "merged": 1,
+            "recorded": 0,
+            "unread": 4
+          },
+          "attention": {
+            "interruptions": 1,
+            "heldBack": 3,
+            "heldBackPercent": 75,
+            "readCount": 0,
+            "medianReadSeconds": null,
+            "acknowledged": 0,
+            "resolved": 0,
+            "openCritical": 1
+          },
+          "topSources": [
+            {
+              "name": "github",
+              "count": 4
+            }
+          ],
+          "topRepositories": [
+            {
+              "name": "acme/api",
+              "count": 4
+            }
+          ],
+          "topEvents": [
+            {
+              "name": "pull_request",
+              "count": 2
+            },
+            {
+              "name": "security_advisory",
+              "count": 1
+            },
+            {
+              "name": "star",
+              "count": 1
+            }
+          ]
+        },
+        "present": [
+          "from",
+          "to",
+          "series"
+        ]
+      }
+    },
+    {
+      "name": "the numbers for 7d",
+      "request": {
+        "method": "GET",
+        "path": "/api/analytics?range=7d",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "range": "7d",
+          "bucketSeconds": 86400,
+          "totals": {
+            "events": 4,
+            "critical": 1,
+            "high": 0,
+            "normal": 2,
+            "low": 1,
+            "delivered": 1,
+            "held": 2,
+            "suppressed": 0,
+            "merged": 1,
+            "recorded": 0,
+            "unread": 4
+          },
+          "attention": {
+            "interruptions": 1,
+            "heldBack": 3,
+            "heldBackPercent": 75,
+            "readCount": 0,
+            "medianReadSeconds": null,
+            "acknowledged": 0,
+            "resolved": 0,
+            "openCritical": 1
+          },
+          "topSources": [
+            {
+              "name": "github",
+              "count": 4
+            }
+          ],
+          "topRepositories": [
+            {
+              "name": "acme/api",
+              "count": 4
+            }
+          ],
+          "topEvents": [
+            {
+              "name": "pull_request",
+              "count": 2
+            },
+            {
+              "name": "security_advisory",
+              "count": 1
+            },
+            {
+              "name": "star",
+              "count": 1
+            }
+          ]
+        },
+        "present": [
+          "from",
+          "to",
+          "series"
+        ]
+      }
+    },
+    {
+      "name": "the numbers for 30d",
+      "request": {
+        "method": "GET",
+        "path": "/api/analytics?range=30d",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "range": "30d",
+          "bucketSeconds": 86400,
+          "totals": {
+            "events": 4,
+            "critical": 1,
+            "high": 0,
+            "normal": 2,
+            "low": 1,
+            "delivered": 1,
+            "held": 2,
+            "suppressed": 0,
+            "merged": 1,
+            "recorded": 0,
+            "unread": 4
+          },
+          "attention": {
+            "interruptions": 1,
+            "heldBack": 3,
+            "heldBackPercent": 75,
+            "readCount": 0,
+            "medianReadSeconds": null,
+            "acknowledged": 0,
+            "resolved": 0,
+            "openCritical": 1
+          },
+          "topSources": [
+            {
+              "name": "github",
+              "count": 4
+            }
+          ],
+          "topRepositories": [
+            {
+              "name": "acme/api",
+              "count": 4
+            }
+          ],
+          "topEvents": [
+            {
+              "name": "pull_request",
+              "count": 2
+            },
+            {
+              "name": "security_advisory",
+              "count": 1
+            },
+            {
+              "name": "star",
+              "count": 1
+            }
+          ]
+        },
+        "present": [
+          "from",
+          "to",
+          "series"
+        ]
+      }
+    },
+    {
+      "name": "the timeline is newest first and stops at the limit",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity?limit=2",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "entries": [
+            {
+              "kind": "received",
+              "eventId": "github-star-an-4",
+              "source": "github",
+              "eventType": "star",
+              "repository": "acme/api",
+              "priority": "low",
+              "outcome": "held"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-security_advisory-an-3",
+              "source": "github",
+              "eventType": "security_advisory",
+              "repository": "acme/api",
+              "priority": "critical",
+              "outcome": "delivered",
+              "reason": "security vulnerability detected"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "limit 0 means the default",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity?limit=0",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "entries": [
+            {
+              "kind": "received",
+              "eventId": "github-star-an-4",
+              "source": "github",
+              "eventType": "star",
+              "repository": "acme/api",
+              "priority": "low",
+              "outcome": "held"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-security_advisory-an-3",
+              "source": "github",
+              "eventType": "security_advisory",
+              "repository": "acme/api",
+              "priority": "critical",
+              "outcome": "delivered",
+              "reason": "security vulnerability detected"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-pull_request-an-2",
+              "source": "github",
+              "eventType": "pull_request",
+              "repository": "acme/api",
+              "priority": "normal",
+              "outcome": "merged",
+              "reason": "duplicate of github-pull_request-an-1"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-pull_request-an-1",
+              "source": "github",
+              "eventType": "pull_request",
+              "repository": "acme/api",
+              "priority": "normal",
+              "outcome": "held",
+              "reason": "default routing"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "an empty limit means the default",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity?limit=",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "entries": [
+            {
+              "kind": "received",
+              "eventId": "github-star-an-4",
+              "source": "github",
+              "eventType": "star",
+              "repository": "acme/api",
+              "priority": "low",
+              "outcome": "held"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-security_advisory-an-3",
+              "source": "github",
+              "eventType": "security_advisory",
+              "repository": "acme/api",
+              "priority": "critical",
+              "outcome": "delivered",
+              "reason": "security vulnerability detected"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-pull_request-an-2",
+              "source": "github",
+              "eventType": "pull_request",
+              "repository": "acme/api",
+              "priority": "normal",
+              "outcome": "merged",
+              "reason": "duplicate of github-pull_request-an-1"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-pull_request-an-1",
+              "source": "github",
+              "eventType": "pull_request",
+              "repository": "acme/api",
+              "priority": "normal",
+              "outcome": "held",
+              "reason": "default routing"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the largest limit is 200",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity?limit=200",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "json": {
+          "entries": [
+            {
+              "kind": "received",
+              "eventId": "github-star-an-4",
+              "source": "github",
+              "eventType": "star",
+              "repository": "acme/api",
+              "priority": "low",
+              "outcome": "held"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-security_advisory-an-3",
+              "source": "github",
+              "eventType": "security_advisory",
+              "repository": "acme/api",
+              "priority": "critical",
+              "outcome": "delivered",
+              "reason": "security vulnerability detected"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-pull_request-an-2",
+              "source": "github",
+              "eventType": "pull_request",
+              "repository": "acme/api",
+              "priority": "normal",
+              "outcome": "merged",
+              "reason": "duplicate of github-pull_request-an-1"
+            },
+            {
+              "kind": "received",
+              "eventId": "github-pull_request-an-1",
+              "source": "github",
+              "eventType": "pull_request",
+              "repository": "acme/api",
+              "priority": "normal",
+              "outcome": "held",
+              "reason": "default routing"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a limit that is not a number is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity?limit=abc",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "limit must be a whole number from 1 to 200"
+        }
+      }
+    },
+    {
+      "name": "a limit too large for a number is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity?limit=99999999999999999999",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "limit must be a whole number from 1 to 200"
+        }
+      }
+    },
+    {
+      "name": "a limit over 200 is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity?limit=500",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "limit must be between 1 and 200"
+        }
+      }
+    },
+    {
+      "name": "a negative limit is refused",
+      "request": {
+        "method": "GET",
+        "path": "/api/activity?limit=-1",
+        "headers": {
+          "X-API-Key": "contract-key"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "limit must be between 1 and 200"
+        }
+      }
+    }
+  ]
+}
