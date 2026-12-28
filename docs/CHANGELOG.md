@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 44c: the Go SDK, held to the SDK contract (`feature/m44c-go-sdk`; record: [milestones/milestone-44.md](milestones/milestone-44.md#phase-44c-what-was-built)).
+  - New module `sdk/go` (`github.com/rtrtarun/agentic-notification/sdk/go`, package `agentpulse`, version `0.1.0`). It uses the standard library only. The service module does not change.
+  - It sends the steps of a run (`Plan`, `Tool`, `TimeTool`, `Retry`, `Reflect`, `NeedsApproval`, `Complete`, `Fail`, `Event`), and has `Publish`, `Notify`, `Traces`, `Trace` and `Explain`.
+  - Each call takes a context and returns an error: an `*agentpulse.Error` with `Status`, `RetryAfter` and `Message` when the service answered. The SDK never panics, never retries and never follows a redirect. It never uses `http.DefaultClient`. The key is never in an error or a log record.
+  - Concurrent steps of one run chain in call order.
+  - `contract_test.go` runs every SDK contract file: 53 fake cases against an `httptest` server, and 10 live cases against the real Go service.
+  - New CI job `go-sdk`: `gofmt`, `go vet`, `go test -race` with an 80 percent coverage gate, and the live run.
+  - The module is not published and has no tag yet. The tag format is `sdk/go/vX.Y.Z`.
+  - No database, API or Java change.
 - Fix (web console): the console no longer looks like a generic, generated dashboard (`fix/console-ui-slop`). Rules: [frontend.md](frontend.md#visual-rules-for-work-screens).
   - The inbox starts with a plain heading, the unread count as text and the **Mark all as read** button. The hero banner, the tagline and the bell art are removed.
   - The four metric cards, the "Quick stats" donut and the "Recent activity" rail are removed. They showed the same counts and events again. The priority tabs keep the counts and the filters, and the list now uses the full width.

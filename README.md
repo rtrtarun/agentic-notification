@@ -110,7 +110,7 @@ The console (`apps/web`) has 15 screens, five colour themes and nine languages. 
 **Agents (AgentPulse)**
 - `POST /api/events` for agent steps with `traceId`, `parentEventId` and telemetry; runs shown as traces
 - An **MCP server** (stdio and HTTP) with `publish_event`, `get_recent_events`, `notify_user`, `explain_decision`
-- A dependency-free **Python SDK**
+- A dependency-free **Python SDK**, and a **Go SDK** that uses only the standard library (milestone 44c, not published yet). Both pass one shared SDK test contract (`sdk/contract`)
 
 **Operate**
 - **Sign-in first:** email and password (and OpenID Connect in Go), server-side sessions, CSRF, roles; **sign-up with admin approval** (`AUTH_SIGNUP=approval`, off by default): a new account is pending and sees nothing until an admin approves it; the API key is for services and sits under "Advanced" in the console, and signing out really signs out
@@ -153,6 +153,8 @@ Dependencies are deliberately few: the Go module uses `lib/pq`, `go-redis`, `gol
 ├── apps/web/                         The console (React + TypeScript)
 │   └── src/{pages,features,components,lib,design}
 ├── sdk/python/                       AgentPulse Python helper, example and tests
+├── sdk/go/                           AgentPulse Go SDK (its own module), example and tests
+├── sdk/contract/                     The SDK test contract that every SDK passes
 ├── docs/                             Current documentation (start at docs/README.md); history in docs/archived/
 │   └── contract/                     HTTP contract both services must pass
 ├── deploy/  k8s/                     Local and Kubernetes deployment files
@@ -351,6 +353,9 @@ cd apps/web && npm test -- --run && npm run build
 # Python SDK
 cd sdk/python && python -m unittest
 
+# Go SDK (its own module; the contract runs in its tests)
+cd sdk/go && gofmt -l . && go vet ./... && go test -race ./...
+
 # Java service (no local JDK needed; from the repository root)
 docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notification-service \n  maven:3.9-eclipse-temurin-17 mvn clean verify
 
@@ -380,7 +385,7 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do, and is pub
 | Work on the console | [Frontend](docs/frontend.md) |
 | Work on the Java service | [Java service](docs/java-service.md), [HTTP contract](docs/contract/README.md) |
 | Integrate an app (tenant API: contacts, rules, notify, feedback, callbacks) | [App integration guide](docs/app-integration.md), [HTTP contract](docs/contract/README.md) |
-| Build an AI agent integration | [Python SDK](sdk/python/README.md), [API endpoints](docs/api-reference.md#agents), [MCP client set-up](docs/deployment.md), [Milestone 31](docs/archived/milestones/milestone-31.md) |
+| Build an AI agent integration | [Python SDK](sdk/python/README.md), [Go SDK](sdk/go/README.md), [API endpoints](docs/api-reference.md#agents), [MCP client set-up](docs/deployment.md), [Milestone 31](docs/archived/milestones/milestone-31.md) |
 | Contribute code | [CONTRIBUTING](CONTRIBUTING.md), [Coding standards](docs/rules/coding-standards.md) |
 
 ---
@@ -392,7 +397,7 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do, and is pub
 0. **Milestone 40, the tenant API for app integrations such as Taskify** ([record](docs/milestones/milestone-40.md)): every phase, 40a to 40d, is merged (2026-12-14); the owner's milestone review is open. App developers start at [docs/app-integration.md](docs/app-integration.md).
 1. **Milestone 39 review**: all four slices are built (39d checked Claude Code, the MCP Inspector and Jaeger against both services); the milestone awaits its final review.
 2. **Finish Java parity** (milestones 41 to 43): SMS, Novu and the channels API; metrics; the inbox, event retention and SQL read paths for everything that reads the newest 1000 events (F10).
-3. **SDKs** (milestone 44): TypeScript and Go first, hand-written, held to a shared test contract.
+3. **SDKs** (milestone 44): TypeScript and Go first, hand-written, held to a shared test contract. The contract (44a) is merged. The Go SDK (44c) is built and awaits review.
 4. **Security and resilience** (milestones 45 and 46): ingestion rate limits, the critical double send (F2), a trusted proxy, sessions on one site, Java SSRF at connect time, secrets; then the audit gaps.
 5. **Identity, console and scale** (milestones 47 and 48): email verification, password reset and single sign-on in Java; per-person delivery; console screens for the newer features; NATS if polling stops being enough.
 6. **Production readiness** (milestone 49) and the **hosted product** (milestone 50: multi-tenancy, billing, event replay, an agent registry).

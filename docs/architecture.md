@@ -409,7 +409,7 @@ The table lists the fifteen packages of the original pipeline. The service now h
 
 **Other deployables:** `apps/web` (the console, below), `java-server/notification-service` (parallel Java service), `deploy/`, `k8s/`, `docker-compose.yml`.
 
-**SDKs:** `sdk/python` (the Python SDK) and `sdk/contract` (the language-neutral SDK test contract, milestone 44a). Each SDK passes the contract against a fake server, and its CI job runs the live file against the real Go service. See [../sdk/README.md](../sdk/README.md).
+**SDKs:** `sdk/python` (the Python SDK), `sdk/go` (the Go SDK, milestone 44c) and `sdk/contract` (the language-neutral SDK test contract, milestone 44a). Each SDK passes the contract against a fake server, and its CI job runs the live file against the real Go service. See [../sdk/README.md](../sdk/README.md).
 
 ### 9.1 Web console (`apps/web`)
 
