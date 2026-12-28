@@ -59,7 +59,8 @@ type contractStep struct {
 		Absent       []string            `json:"absent"`
 		Present      []string            `json:"present"`
 		AbsentInEach map[string][]string `json:"absentInEach"`
-		// Headers are response headers that must have exactly these values.
+		// Headers are response headers that must have exactly these values; "*" means present
+		// with any value.
 		Headers map[string]string `json:"headers"`
 		// TextContains must each be a whole line of the body; TextAbsent must appear nowhere in
 		// it. They check answers that are not JSON.
@@ -197,7 +198,7 @@ func runContractFile(t *testing.T, file contractFile) {
 			t.Fatalf("%s: want no body, got %s", step.Name, answer)
 		}
 		for name, want := range step.Expect.Headers {
-			if got := rr.Header().Get(name); got != want {
+			if got := rr.Header().Get(name); got != want && (want != "*" || got == "") {
 				t.Fatalf("%s: header %s = %q, want %q", step.Name, name, got, want)
 			}
 		}

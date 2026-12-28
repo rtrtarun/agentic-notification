@@ -55,7 +55,6 @@
 }
 
 /* Numbers and percentages keep their reading order inside right-to-left text. */
-[dir='rtl'] .legend-value,
 [dir='rtl'] .stat-value,
 [dir='rtl'] .view-tab-count {
   direction: ltr;

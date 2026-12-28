@@ -39,7 +39,7 @@ This page is the selected OWASP Application Security Verification Standard (ASVS
 | V9.1 | TLS for all client connections | Operator | TLS ends at the proxy or the platform; HSTS is set there (S1) |
 | V9.2 | TLS to databases and outside services | Operator | `sslmode=require` and `rediss://` in production URLs ([deployment.md](../deployment.md)) |
 | V10.3 | Dependencies come from trusted sources and are checked | Pass | `govulncheck`, Trivy and `npm audit` in CI; pinned tool versions (S5 to S9) |
-| V11.1 | Business limits and anti-automation | Gap | No rate limit per caller on ingestion (F1) |
+| V11.1 | Business limits and anti-automation | Partial | Go limits each caller (45d). Java has no limit until 45e (F1) |
 | V12.6 | No SSRF through server-side requests | Pass | TM-07 |
 | V13.1 | API: no keys in URLs | Pass | The key goes in a header; the stream uses `fetch` |
 | V13.2 | REST: methods, content types and CORS are checked | Pass | `405` with `Allow`; CORS allow-list (TM-18) |
