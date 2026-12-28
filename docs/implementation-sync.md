@@ -140,7 +140,7 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | S10 | Low | `Secure` cookie flag follows `X-Forwarded-Proto` in `auto` mode | Open; production checklist |
 | S11 | Medium | Swagger UI on `/docs` bundles a vulnerable DOMPurify (found by ZAP) | Open; update Swagger UI |
 | S12 | Info | gitleaks: 8 test fixtures and examples in the history (and 1 on an open branch), no real secret | Accepted; `.gitleaksignore` |
-| L1 | Low | Local secrets are hardcoded in `docker-compose.yml` (`local-dev-key`, webhook secret, SMTP password), local use only | Milestone 45 (secret management) |
+| L1 | Low | Local secrets are hardcoded in `docker-compose.yml` (`local-dev-key`, webhook secret, SMTP password), local use only | **Fixed in 45g** (awaiting review): the Compose secrets are overridable local defaults, both services accept `<NAME>_FILE`, refuse `change-me` and warn on the local defaults |
 | F17 | High | Each inbox list, item, action, analytics and activity request reads every state row of the workspace (A01) | **Partly fixed in 43d** (Go, awaiting review): the inbox list, item and actions read only the rows that they need. Analytics and activity still read every row (43e) |
 | F18 | High | "Mark all read" writes one statement for each event, with no transaction. It can reach the request timeout and return `500` with a part of the rows written (A02) | **Fixed in 43d** (Go, awaiting review): one statement. The tests are the `mark all read` case of `storeContract` and `TestConsoleStoresNeverSeeTenantRows` |
 | F19 | Medium | A failed write to the security audit trail is discarded with no log, in both services (A17) | Open; milestone 46b candidate |

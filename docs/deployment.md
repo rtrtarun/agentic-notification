@@ -30,16 +30,42 @@ What is running, where, and how to check it. No secrets here: values live in the
 **What the live service is running.** `GET https://agentpulse-rpyb.onrender.com/health` returns the release in `version` once it runs `0.36.0` or later. Before that it returns no `version` field, which means a release older than milestone 36 (the one deployed on 2026-11-07 predates it). Webhooks are not connected to a repository yet.
 
 ## Secrets and variables
-Names only; values are never written in this repository. Where each one lives, so a change or a rotation touches every place.
+Names only. This repository holds no value. The first table lists each secret, where it lives and how to rotate it. A change or a rotation must touch each place.
+
+- **Local:** the Compose files have published defaults for local development only. Set your own values in your shell or in a `.env` file. `deploy/env.example` lists the names. Git ignores `.env` and `env.txt`.
+- **Render:** the **Environment** tab of the service. Render can also hold a secret file. Then set `<NAME>_FILE` to its path.
+- **Kubernetes:** the Secret `notification-service-secrets`. `k8s/secret.example.yaml` shows the command, and the `_FILE` mount alternative. The manifests pass `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `REDIS_URL` and `SMTP_PASSWORD`. For a different setting, add the key to the Secret and an `env` entry to the Deployment.
+- **Each secret** also accepts `<NAME>_FILE`. See [configuration.md](configuration.md#secrets-from-files-milestone-45g).
+
+| Name | Used by | Local | Render | GitHub | Kubernetes | How to rotate |
+|---|---|---|---|---|---|---|
+| `API_KEY` | Go, Java | `env.txt`; Compose default `local-dev-key` | yes | **secret** `API_KEY` (set 2026-11-07, no workflow uses it yet) | Secret key `API_KEY` | Make a new value with `openssl rand -hex 32`. Update the service and each caller. Restart |
+| `GITHUB_WEBHOOK_SECRET` | Go, Java | `env.txt`; Compose default `local-dev-webhook-secret` | yes | no | Secret key `GITHUB_WEBHOOK_SECRET` | Make a new value. Set it on the service and in each GitHub webhook. Restart |
+| `DATABASE_URL` | Go, Java, `cmd/migrate` | `env.txt`; Compose builds it from `POSTGRES_PASSWORD` | yes (Neon **direct** host, `sslmode=require`, `binary_parameters=yes`) | no | Secret key `DATABASE_URL` | Change the password of the database role. Update the URL. Restart |
+| `REDIS_URL` | Go, Java | Your shell or `.env` | not set | no | Secret key `REDIS_URL` | Change the password at the Redis provider. Update the URL. Restart |
+| `SMTP_PASSWORD` | Go, Java | Compose default `password` | not set | no | Secret key `SMTP_PASSWORD` | Make a new password at the mail provider. Update and restart. Delete the old one |
+| `NOVU_API_KEY` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new key in Novu. Update and restart. Revoke the old key |
+| `ANTHROPIC_API_KEY` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Make a new key in the Anthropic console. Update and restart. Delete the old key |
+| `AUTH_BOOTSTRAP_PASSWORD` | Go, Java | `env.txt` | yes | no | Secret, you add the key | The service uses it only when no account exists. Change the admin password in the console. Then remove the setting |
+| `AUTH_SECRET` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Set a new value on each replica. Restart. A single sign-on in progress fails |
+| `OIDC_CLIENT_SECRET` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Make a new client secret at the identity provider. Update and restart. Delete the old one |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new token at the collector. Update and restart. Revoke the old token |
+| `AWS_SECRET_ACCESS_KEY` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new access key in AWS IAM. Update it and `AWS_ACCESS_KEY_ID`. Restart. Delete the old key |
+| `AWS_SESSION_TOKEN` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | It is temporary. Set the new token with its new keys. Restart |
+| `SMS_HTTP_HEADERS` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new token at the SMS gateway. Update and restart. Revoke the old token |
+| `SLACK_WEBHOOK_URL` | Go, Java | `env.txt` | not set | no | Secret, you add the key | Make a new webhook in Slack. Update and restart. Delete the old webhook |
+| `TEAMS_WEBHOOK_URL` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new webhook in Teams. Update and restart. Delete the old webhook |
+| `SLACK_BOT_TOKEN` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Rotate the token in the Slack app. Update and restart |
+| `ACTIONS_SIGNING_SECRET` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Set a new value and restart. **Each open action link stops working** |
+| `ACTIONS_CALLBACK_SECRET` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Set the new value in the app and in the service together. Restart. The app rejects callbacks while the two differ |
+
+The other names that a deployment uses are not secrets, or are only public values:
 
 | Name | Render service (environment) | GitHub repository | Local `env.txt` (git-ignored) | Used for |
 |---|---|---|---|---|
-| `API_KEY` | yes | **secret** `API_KEY` (set 2026-11-07, no workflow uses it yet) | yes | Services and scripts calling the API; the console hides it under "Advanced" |
-| `GITHUB_WEBHOOK_SECRET` | yes | no (it is also typed into the GitHub webhook settings of each monitored repository) | yes | Verifying `X-Hub-Signature-256` on webhooks |
-| `DATABASE_URL` | yes (Neon **direct** host, `sslmode=require`, `binary_parameters=yes`) | no | yes (the old pooler string, to be updated) | PostgreSQL |
+| `AUTH_BOOTSTRAP_EMAIL` | yes | no | yes | The address of the first admin |
+| `NOTIFY_STANDARD_CHANNELS` | **not yet** | no | yes | Sending `standard` alerts to Slack |
 | `CORS_ALLOWED_ORIGINS` | yes (`https://rtrtarun.github.io`, a public value). After the move to one site (milestone 45h): `https://console.<domain>` | no | yes | Letting the console call the service |
-| `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | yes | no | yes | Creating the first admin once, when no account exists |
-| `SLACK_WEBHOOK_URL`, `NOTIFY_STANDARD_CHANNELS` | **not yet** | no | yes | Delivering alerts to Slack |
 | `AUTH_COOKIE_SAMESITE` | yes, `none` (checked 2026-11-07: the sign-in cookie is `SameSite=None; Secure`). After the move to one site (milestone 45h): `lax`, or remove it | no | yes | Letting a session cookie work between the console (`github.io`) and the service (`onrender.com`). With `none`, the service logs a warning at start-up. See "Console and API on one site" |
 | `AUTH_SIGNUP` | **not yet** (needs the milestone 36 release) | no | no | Sign-up with admin approval |
 | `BACKEND_URL` | no | **variable** `BACKEND_URL` (the service address, public) | no | Building the console with the service address |
@@ -47,8 +73,6 @@ Names only; values are never written in this repository. Where each one lives, s
 
 - **A GitHub secret can be used by a workflow**, for example a post-deploy smoke check (`/health` for the version, then an authenticated call). Nothing does that yet.
 - **Never put a secret in the console build.** Anything in a built bundle is public; the API key is typed in or, better, people sign in with an account.
-- **Rotating the API key:** generate a new one (`openssl rand -hex 32`), then update Render, the GitHub secret (`gh secret set API_KEY --repo rtrtarun/agentic-notification`) and `env.txt`, and redeploy. Anything else calling the API with the old key must be updated too.
-- **Rotating the database password:** reset the role's password in Neon, update `DATABASE_URL` on Render, redeploy.
 - **Secrets pasted into a chat or a log are exposed**: the Neon password and the Slack webhook were shared in conversation on 2026-11-07 and should be rotated.
 
 ## Deployment log

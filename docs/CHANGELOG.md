@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45g: secret management, finding L1, Go and Java (`feature/m45g-secret-management`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45g-secret-management-l1)).
+  - Each secret setting also accepts `<NAME>_FILE`, the path of a mounted file. `cmd/migrate` accepts `DATABASE_URL_FILE`.
+  - **Upgrade note:** a service now refuses to start on the value `change-me`, on a setting with both forms, and on a `DATABASE_URL` or `REDIS_URL` that does not parse.
+  - A service warns about a published local default and about an `API_KEY` with fewer than 32 characters. It still starts.
+  - A bad `SMS_HTTP_HEADERS` entry is no longer shown in the Go error.
+  - The Compose files take each secret from the shell or `.env`, with the same local defaults as before. New file `deploy/env.example`.
+  - [deployment.md](deployment.md#secrets-and-variables) lists each secret, where it lives and how to rotate it.
+  - No database or API change.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

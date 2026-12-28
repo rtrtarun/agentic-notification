@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/agentpulse/notification-service/pkg/config"
 	"github.com/agentpulse/notification-service/pkg/db"
 )
 
@@ -23,7 +24,10 @@ func main() {
 }
 
 func run() error {
-	url := os.Getenv("DATABASE_URL")
+	url, err := config.Secret("DATABASE_URL")
+	if err != nil {
+		return err
+	}
 	if url == "" {
 		return fmt.Errorf("DATABASE_URL is not set")
 	}

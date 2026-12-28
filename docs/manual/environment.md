@@ -40,6 +40,44 @@ All other variables have a safe default.
 | `OVERRIDES_ADMIN_ONLY` | `false` | Only admins can make "always" and "never" overrides. | In a team, to stop a person muting events for all. | |
 | `API_DOCS_ENABLED` | `false` | Serves the interactive API reference at `/docs` and the description at `/openapi.json`, with no key. | In development and test environments. | The reference shows all routes. It shows no data. |
 
+## Secrets from files (milestone 45g)
+
+Each secret setting also accepts `<NAME>_FILE`. Its value is the path of a file that holds the secret. This is the convention of Docker and Kubernetes secret mounts.
+
+| Setting | File form | Services |
+|---|---|---|
+| `ACTIONS_CALLBACK_SECRET` | `ACTIONS_CALLBACK_SECRET_FILE` | Go |
+| `ACTIONS_SIGNING_SECRET` | `ACTIONS_SIGNING_SECRET_FILE` | Go |
+| `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY_FILE` | Go |
+| `API_KEY` | `API_KEY_FILE` | Go and Java |
+| `AUTH_BOOTSTRAP_PASSWORD` | `AUTH_BOOTSTRAP_PASSWORD_FILE` | Go and Java |
+| `AUTH_SECRET` | `AUTH_SECRET_FILE` | Go |
+| `AWS_SECRET_ACCESS_KEY` | `AWS_SECRET_ACCESS_KEY_FILE` | Go and Java |
+| `AWS_SESSION_TOKEN` | `AWS_SESSION_TOKEN_FILE` | Go and Java |
+| `DATABASE_URL` | `DATABASE_URL_FILE` | Go and Java |
+| `GITHUB_WEBHOOK_SECRET` | `GITHUB_WEBHOOK_SECRET_FILE` | Go and Java |
+| `NOVU_API_KEY` | `NOVU_API_KEY_FILE` | Go and Java |
+| `OIDC_CLIENT_SECRET` | `OIDC_CLIENT_SECRET_FILE` | Go |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `OTEL_EXPORTER_OTLP_HEADERS_FILE` | Go and Java |
+| `REDIS_URL` | `REDIS_URL_FILE` | Go and Java |
+| `SLACK_BOT_TOKEN` | `SLACK_BOT_TOKEN_FILE` | Go |
+| `SLACK_WEBHOOK_URL` | `SLACK_WEBHOOK_URL_FILE` | Go and Java |
+| `SMS_HTTP_HEADERS` | `SMS_HTTP_HEADERS_FILE` | Go and Java |
+| `SMTP_PASSWORD` | `SMTP_PASSWORD_FILE` | Go and Java |
+| `TEAMS_WEBHOOK_URL` | `TEAMS_WEBHOOK_URL_FILE` | Go and Java |
+
+Rules:
+
+- The service removes one trailing newline from the content of the file.
+- The service refuses to start if you set a setting and its `_FILE` form. An empty variable counts as unset.
+- The service refuses to start if it cannot read the file, or if the file is empty or has only spaces.
+- The service refuses to start if a secret is `change-me`, the placeholder of the committed examples.
+- The service refuses to start if `DATABASE_URL` or `REDIS_URL` is a URL that does not parse.
+- The service logs a warning if `API_KEY` or `GITHUB_WEBHOOK_SECRET` is `local-dev-key`, `local-dev-webhook-secret` or `contract-key`.
+- The service logs a warning if `API_KEY` has fewer than 32 characters.
+- An error or a warning names the setting. It never shows a value or a path.
+- The service reads each file one time, at start-up. Restart the service after a change.
+
 ## Storage and scale
 
 | Variable | Default | Effect | When to set it | Risk |

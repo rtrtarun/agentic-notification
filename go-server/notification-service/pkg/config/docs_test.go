@@ -110,6 +110,11 @@ func TestEveryEnvironmentVariableIsDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan sources: %v", err)
 	}
+	// loadSecrets reads these names from a list, so the pattern does not find them.
+	for _, n := range secretSettings() {
+		names[n] = true
+		names[n+secretFileSuffix] = true
+	}
 	if len(names) < 50 {
 		t.Fatalf("found only %d variables; the scan pattern is probably broken", len(names))
 	}

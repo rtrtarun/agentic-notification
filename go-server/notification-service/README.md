@@ -17,6 +17,8 @@ The API fails closed: with no `API_KEY` every protected route returns 503. Set `
 - **Kubernetes:** the manifests are in [`k8s/go/`](../../k8s/README.md). They use the published image.
 - **How it works inside:** the [technical manual](../../docs/manual/README.md) (high-level and low-level design, every flow and feature, every setting) and the [architecture decision records](../../docs/adr/README.md).
 
+Each secret setting also accepts `<NAME>_FILE`, the path of a file that holds the value. The service refuses to start on `change-me`. See [Secrets from files](../../docs/configuration.md#secrets-from-files-milestone-45g).
+
 ## Testing
 
 ```bash

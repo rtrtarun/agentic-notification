@@ -87,6 +87,7 @@ flowchart LR
 | TM-26 | Two services on one database send a job through the wrong channels. | Accepted | Documentation: run one dispatcher, or configure both services alike. | `agents.md` section 4 | An operator error. |
 | TM-27 | Tenant data at rest in a shared database, for a hosted product. | Not applicable now | Per-tenant keys, billing and a tenant console are in milestone 50. | [roadmap](roadmap.md) | |
 | TM-28 | A compromised service changes or drops tables. | Mitigated | `MIGRATE_ON_START=false` and a runtime role without DDL rights (`deploy/postgres/runtime-role.sql`); the migrator runs as a one-off job (owner decision D5, milestone 49h). | `TestRuntimeRoleWithoutDDLRunsTheServiceOnlyWithMigrateOnStartOff` | The default is still `true`. Production uses the runtime role only after the owner applies it (S3). |
+| TM-29 | A secret is in the repository, in a manifest, or in a start-up log. A deployment runs with a published default. | Mitigated | The manifests take each secret from a Secret, or from a mounted file (`<NAME>_FILE`). Start-up refuses `change-me`, warns on the published local defaults, and names a setting without its value. gitleaks scans the history (milestone 45g). | `TestEverySecretSettingAcceptsAFile`, `TestSecretRefusesBadSettingsWithoutTheValue`, `TestNewServerWarnsOnLocalDefaultSecretsWithoutTheValue` | A published default only gives a warning (owner decision L1). The process environment holds a value that is not from a file. |
 
 ## How to update this page
 
