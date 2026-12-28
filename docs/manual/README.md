@@ -40,7 +40,7 @@ Every part of this manual obeys this rule. [ADR 0001](../adr/0001-critical-event
 
 ## Writing rules
 
-All documentation in this repository obeys these ASD-STE100 rules (owner decision, 2026-12-27; `agents.md` section 8). This includes the changelog, the milestone records, the package READMEs and the pull request descriptions. Existing text that does not obey the rules yet is converted when it is next changed.
+All text in this repository obeys these ASD-STE100 rules (owner decisions, 2026-12-27 and 2026-12-28; `agents.md` section 8). This includes the documentation, the changelog, the milestone records, the package READMEs, commit messages, pull request descriptions and code comments. The responses of agents to the owner and the reports of subagents also obey the rules. Existing text that does not obey the rules yet is converted when it is next changed.
 
 - A procedural sentence has a maximum of 20 words. A descriptive sentence has a maximum of 25 words.
 - An instruction contains one action. It starts with a verb, for example "Set `API_KEY`".
