@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 42c: Java analytics and activity (`feature/m42c-java-analytics`; record: [milestones/milestone-42.md](milestones/milestone-42.md)).
+  - The Java service now serves `GET /api/analytics?range=` and `GET /api/activity?limit=`. The answers, statuses and error texts agree with the Go service.
+  - The numbers come from the newest 1,000 events of the console workspace, as in Go.
+  - The Java service reads `notification_state` and `event_trail`. It does not write them. Rows of an app tenant are not read.
+  - New contract file [contract/31-analytics.json](contract/31-analytics.json) runs on both services. The Go service did not change.
+  - No database change.
 - Milestone 44b: the TypeScript SDK (`feature/m44b-typescript-sdk`; record: [milestones/milestone-44.md](milestones/milestone-44.md#phase-44b-what-was-built); README: [sdk/typescript](../sdk/typescript/README.md)).
   - New `sdk/typescript`: the SDK for Node.js 18 or later, server-side only, ESM with `.d.ts` types. It has no runtime dependencies.
   - It has the behaviour of the Python SDK: chained steps, timed tool calls, `withRun`, `notify`, `traces`, `trace` and `explain`.
