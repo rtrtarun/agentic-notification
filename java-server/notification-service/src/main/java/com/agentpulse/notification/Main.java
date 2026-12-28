@@ -17,6 +17,7 @@ import com.agentpulse.notification.application.MemoryDeduper;
 import com.agentpulse.notification.application.Notify;
 import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.PolicyEngine;
+import com.agentpulse.notification.application.Ports;
 import com.agentpulse.notification.application.Ports.Budget;
 import com.agentpulse.notification.application.Ports.DeliveryStore;
 import com.agentpulse.notification.application.Ports.EventRepository;
@@ -25,6 +26,7 @@ import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.application.Ports.RuleStore;
 import com.agentpulse.notification.application.Ports.SmsGateway;
 import com.agentpulse.notification.application.QueueOutbox;
+import com.agentpulse.notification.application.Retention;
 import com.agentpulse.notification.application.RulesLoader;
 import com.agentpulse.notification.application.RulesService;
 import com.agentpulse.notification.application.Targets;
@@ -233,6 +235,10 @@ public final class Main {
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()
                         .filter(e -> e.getId().equals(id)).findFirst(), config.attentionDigestEvery(), accounts)
                 .start(config.port());
+        // As in Go: only a store that can purge (PostgreSQL) gets retention, whatever DISPATCHER_ENABLED says.
+        Retention retention = new Retention(repository instanceof Ports.EventPurger purger ? purger : null,
+                config.eventRetention(), clock);
+        retention.start();
         digestScheduler.start();
         tuningBackground.start();
         if (config.dispatcherEnabled()) {
@@ -248,6 +254,7 @@ public final class Main {
             dispatcher.stop();
             digestScheduler.stop();
             tuningBackground.stop();
+            retention.stop();
             server.stop(SHUTDOWN_SECONDS);
             channels.close();
             if (spanExporter != null) {

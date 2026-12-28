@@ -208,6 +208,33 @@ jobs:
       - name: Live run against the Go service
         run: bash ../contract/start-service.sh python -m unittest -v test_contract.LiveContractTests
 
+  # Milestone 44c: the Go SDK (sdk/go, its own module, standard library only). Its tests run
+  # every fake-mode file of the SDK contract; the live file runs against the real Go service.
+  go-sdk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-server/notification-service/go.mod
+          cache-dependency-path: go-server/notification-service/go.sum
+      - name: Format
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt needed"; exit 1; }
+      - name: Vet
+        run: go vet ./...
+      - name: Test (race, contract, coverage)
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: Coverage gate
+        run: |
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')
+          echo "total coverage: ${total}%"
+          awk -v t="$total" 'BEGIN { exit (t >= 80) ? 0 : 1 }' || { echo "coverage below 80%"; exit 1; }
+      - name: Live run against the Go service
+        run: bash ../contract/start-service.sh go test -count=1 -v -run TestContractLive ./...
+
   k8s:
     runs-on: ubuntu-latest
     steps:

@@ -23,6 +23,9 @@ These methods read events of any age. They read the default workspace only. They
 - PostgreSQL refuses U+0000 and invalid UTF-8. For such an id or trace id, the methods find nothing.
 - `queryContract` (`query_contract_test.go`) holds the rules and runs on both stores.
 
+- `InMemoryRepository.ListAll` returns all events of the console workspace. The memory inbox store uses it (milestone 43d).
+- `Storable` tells if PostgreSQL can hold a text.
+
 `List` stays for the readers that milestone 43 moves later. Its order of equal times follows the database collation.
 
 **U+0000 (`strip_nul.go`).** PostgreSQL cannot store U+0000 in `TEXT` or `JSONB`. The service removes it before it stores text.

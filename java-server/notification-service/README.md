@@ -24,7 +24,7 @@ Accounts (milestone 36): `POST /api/auth/signup` (off unless `AUTH_SIGNUP=approv
 
 **Analytics (42c).** `GET /api/analytics` and `GET /api/activity` answer as in Go. The service reads the inbox state and does not write it.
 
-Not here yet (Go only): inbox, single sign-on, language-model Attention Intelligence and event retention. Agent steps and traces (`/api/events`, `/api/traces`) work as in Go (milestone 39a). The MCP server (`POST /api/mcp`) works in the same way (milestone 39b). Rule `payloadMatch` and `channels` work (milestone 37a).
+Not here yet (Go only): inbox, single sign-on, language-model Attention Intelligence. The service deletes events older than `EVENT_RETENTION` each hour (milestone 43a). Agent steps and traces (`/api/events`, `/api/traces`) work as in Go (milestone 39a). The MCP server (`POST /api/mcp`) works in the same way (milestone 39b). Rule `payloadMatch` and `channels` work (milestone 37a).
 
 **Two services on one database must be configured alike**: both run a dispatcher against `delivery_jobs`, and a queued job goes to whichever claims it first.
 

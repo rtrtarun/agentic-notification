@@ -68,6 +68,10 @@ The service does not change other identifiers, such as `id`, `traceId`, `userId`
 
 Rejected with `400`: non-`https` or non-allow-listed webhook hosts, recipients that are not plain addresses (or outside the allowed domains), titles with line breaks or over 200 characters, messages over 20,000 characters, more than 20 recipients or 10 webhooks. Every channel is attempted even if one fails.
 
+## Rate limits (Go only)
+
+The Go service limits these routes: `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `/api/traces/{id}`, `POST /v1/notify` and the other `/v1/` writes. Over the limit, the answer is `429` with `Retry-After` in seconds and the body `{"error":"rate limit exceeded"}`. The limit runs after authentication, so a wrong key gets `401`. A refused request is not stored or sent. See `RATE_LIMIT_PER_MINUTE` in [configuration.md](configuration.md).
+
 ## App integrations (`/v1/`)
 
 For an app (such as Taskify) that sends notifications for its own users. Tenant `default` is refused on every `/v1/` route, and an object of another tenant answers `404`, the same as an unknown id. The guide for app developers is [app-integration.md](app-integration.md).

@@ -133,6 +133,13 @@ func TestAuditQueryPlans(t *testing.T) {
 			_, err := event.NewPostgresRepository(e).DeleteOlderThan(ctx, month.Add(time.Hour))
 			return err
 		}},
+		{"inbox.Page", func(e explainer) error {
+			_, err := inbox.NewPostgresStore(e).Page(ctx, inbox.Query{})
+			return err
+		}},
+		{"inbox.Counts", func(e explainer) error { _, err := inbox.NewPostgresStore(e).Counts(ctx, now); return err }},
+		{"inbox.Get", func(e explainer) error { _, err := inbox.NewPostgresStore(e).Get(ctx, "e3"); return err }},
+		{"inbox.MarkAllRead", func(e explainer) error { _, err := inbox.NewPostgresStore(e).MarkAllRead(ctx, now); return err }},
 		{"inbox.All", func(e explainer) error { _, err := inbox.NewPostgresRepository(e).All(ctx); return err }},
 		{"inbox.Trail", func(e explainer) error { _, err := inbox.NewPostgresRepository(e).Trail(ctx, "e3"); return err }},
 		{"inbox.RecentTrail", func(e explainer) error { _, err := inbox.NewPostgresRepository(e).RecentTrail(ctx, 50); return err }},

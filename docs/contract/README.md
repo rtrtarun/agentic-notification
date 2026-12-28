@@ -24,7 +24,9 @@ Files 28 to 31 (milestones 41 and 42) run on both services:
   - It checks the key, 405 with `Allow: GET`, and each query error text.
   - It checks the totals, the attention summary, the top lists and the timeline after a standard, a repeated, a critical and a background webhook. It does not compare times.
 
-Milestone 40 is complete. A new contract file takes the next number, 32.
+`33-rate-limits.json` (milestone 45d) is **Go only** until milestone 45e. It sets `RATE_LIMIT_PER_MINUTE=2`. It checks `429` with `Retry-After` on each limited route group, `401` before `429`, no limit on `/health`, and a critical webhook that is `sent` while `/api/events` is over its limit.
+
+Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. A new contract file takes the next number, 34.
 
 ## Environment both services run with
 
@@ -88,7 +90,7 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 - `bodyEmpty: true` requires an answer with no body at all (a JSON-RPC notification's 202).
 - `textJson` parses the MCP tool result text, `result.content[0].text`, as JSON and subset-matches it like `json` (the text holds timestamps, and Go escapes `< > &` in it, so it is not compared as a string).
 - `traceparent` checks the response's W3C header: `present` (false means no header at all), and when present a valid header with `traceId`, not `notTraceId`, a span other than `notSpanId`, and `sampled`.
-- `headers` checks response headers. Each value must match exactly. Header names can use any letter case.
+- `headers` checks response headers. Each value must match exactly. The value `"*"` means that the header is present with any value (Go runner only until milestone 45e). Header names can use any letter case.
 - `textContains` lists lines that the body must hold exactly. Each entry is one whole line. `textAbsent` lists text that must appear nowhere in the body. Use both for bodies that are not JSON, such as `/metrics`. Both runners apply `headers`, `textContains` and `textAbsent`.
 - A `path` may be an absolute URL (for example an action link saved from an earlier answer); Go's runner sends its path and query, since the in-process service has no host.
 - `save` keeps a value of the answer by dotted path (`"rules.0.id"`; a number selects an array element); later `path` values and request bodies may use `{{variable}}`.
@@ -99,9 +101,9 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 Milestone 40 is Go only by the owner's decision, so its contract files cannot pass Java's build. A file with `"goOnly": true` is read by both runners, but:
 
 - Go's `TestContract` ignores the key and replays the file.
-- Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (`ContractTest`: 31 tests run, 10 skipped: 9 files and 1 step), never as passed and never silently absent.
+- Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (`ContractTest`: 32 tests run, 11 skipped: 10 files and 1 step), never as passed and never silently absent.
 
-Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. They are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. `33-rate-limits.json` is also Go only, until milestone 45e. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
 
 ## Shared fixtures
 

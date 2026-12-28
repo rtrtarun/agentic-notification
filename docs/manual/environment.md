@@ -35,6 +35,7 @@ All other variables have a safe default.
 | `NOTIFY_ALLOWED_WEBHOOK_HOSTS` | Slack and Teams hosts | The hosts that a caller can name in `/notify`. `*.example.com` is permitted. | Change it only to add a trusted host. | An empty value refuses all caller webhooks. A wide value can send data to the wrong host. |
 | `NOTIFY_ALLOWED_EMAIL_DOMAINS` | empty (all) | The domains that `/notify` can send email to. | Set it to stop email to outside domains. | |
 | `MAX_BODY_BYTES` | `1048576` | The maximum request body on each route. | Increase it only for large agent payloads. | A large value uses more memory for each request. |
+| `RATE_LIMIT_PER_MINUTE` | `600` | Go only. The maximum requests in one minute for one caller and one route group. Over the limit, the answer is `429` with `Retry-After`. `0` turns the limit off. | Increase it for a busy sender. | With several replicas, each replica has its own count. |
 | `REQUEST_TIMEOUT` | `25s` | The deadline of each request, with queries and `/notify` sends. | Decrease it if callers have a short timeout. | It does not stop a critical send. That send has its own 60-second deadline. |
 | `OVERRIDES_ADMIN_ONLY` | `false` | Only admins can make "always" and "never" overrides. | In a team, to stop a person muting events for all. | |
 | `API_DOCS_ENABLED` | `false` | Serves the interactive API reference at `/docs` and the description at `/openapi.json`, with no key. | In development and test environments. | The reference shows all routes. It shows no data. |
@@ -47,7 +48,7 @@ All other variables have a safe default.
 | `DB_MAX_OPEN_CONNS` | `25` | The maximum open connections. | Change it to match the database limit and the number of replicas. | Replicas times this value must be less than the database limit. |
 | `DB_MAX_IDLE_CONNS` | `5` | The idle connections kept open. | Rarely. | |
 | `DB_CONN_MAX_LIFETIME` | `30m` | The service closes a connection after this time. | Behind a proxy that closes old connections. | |
-| `EVENT_RETENTION` | `2160h` (90 days) | The service deletes older events each hour. `0` stops retention. | To meet your data policy. | Keep 7 days or more when action links are on. |
+| `EVENT_RETENTION` | `2160h` (90 days) | The service deletes older events each hour. `0` stops retention. On a shared database, the shorter value of Go and Java wins. | To meet your data policy. | Keep 7 days or more when action links are on. |
 | `REDIS_URL` (**secret**) | none | Shares the dedup window, the budget and (Go only) live updates across replicas. | With two or more replicas. | If it is set but unreachable, the start fails. At run time, an outage lets events through. |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate. | Increase it for noisy sources. | A long window merges more events. It never merges a critical event. |
 | `RULES_PATH` | built-in rules | A YAML rules file. The service checks the attention classes. | To start with your own rules. | After the first start, the stored rules win. |

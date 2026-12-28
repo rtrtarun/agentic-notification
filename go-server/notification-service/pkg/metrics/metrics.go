@@ -167,6 +167,7 @@ func (r *Registry) WritePrometheus(ctx context.Context, w io.Writer) error {
 		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q,code=%q} %s\n", k.route, k.class, strconv.FormatFloat(st.sumSecs, 'f', -1, 64))
 		fmt.Fprintf(w, "http_request_duration_seconds_count{route=%q,code=%q} %d\n", k.route, k.class, st.count)
 	}
+	r.in.writeRateLimited(w)
 	return r.writeInstruments(ctx, w)
 }
 

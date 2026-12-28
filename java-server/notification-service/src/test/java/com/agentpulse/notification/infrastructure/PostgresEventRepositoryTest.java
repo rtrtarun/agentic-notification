@@ -8,8 +8,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +66,42 @@ class PostgresEventRepositoryTest {
         e.setDedupKey("github:acme/api:42|pull_request|opened|");
         e.setThreadId("github:acme/api:42");
         return e;
+    }
+
+    /** Milestone 43a. The dates are far in the past, so the purge reaches no row of another test. */
+    @Test
+    void retentionDeletesOldEventsOfEveryTenantAndTheirInboxRows() throws Exception {
+        String old = "java-test-" + run + "-old";
+        String theirs = "java-test-" + run + "-old-tenant";
+        String kept = "java-test-" + run + "-kept";
+        try (Connection c = source.getConnection(); Statement s = c.createStatement()) {
+            s.execute("INSERT INTO events (id, source, event_type, created_at) VALUES ('" + old
+                    + "','github','push','2000-01-01T00:00:00Z'), ('" + kept + "','github','push','2002-01-01T00:00:00Z')");
+            s.execute("INSERT INTO events (id, source, event_type, tenant_id, created_at) VALUES ('" + theirs
+                    + "','taskify','task.created','acme','2000-01-01T00:00:00Z')");
+            s.execute("INSERT INTO notification_state (event_id) VALUES ('" + old + "'), ('" + kept + "')");
+            s.execute("INSERT INTO event_trail (event_id, step) VALUES ('" + old + "','read'), ('" + kept + "','read')");
+        }
+        Instant cutoff = Instant.parse("2001-01-01T00:00:00Z");
+
+        assertTrue(repo.deleteOlderThan(cutoff) >= 2);
+
+        assertFalse(repo.exists(old));
+        assertFalse(repo.exists(theirs), "retention covers every tenant, as in Go");
+        assertTrue(repo.exists(kept));
+        for (String table : new String[] {"notification_state", "event_trail"}) {
+            assertEquals(0, rows(table, old), table + " goes with its event");
+            assertEquals(1, rows(table, kept), table);
+        }
+        assertEquals(0, repo.deleteOlderThan(cutoff), "a second purge, as by a second service, finds nothing");
+    }
+
+    private static int rows(String table, String eventId) throws Exception {
+        try (Connection c = source.getConnection(); Statement s = c.createStatement();
+             ResultSet rs = s.executeQuery("SELECT count(*) FROM " + table + " WHERE event_id = '" + eventId + "'")) {
+            rs.next();
+            return rs.getInt(1);
+        }
     }
 
     @Test
