@@ -5,14 +5,32 @@ import (
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/event"
+	"github.com/agentpulse/notification-service/pkg/schedule"
 )
 
-const retentionInterval = time.Hour
+const (
+	retentionInterval = time.Hour
+	// retentionLease is longer than the time for a purge. It applies only if a replica stops during a purge.
+	retentionLease = 30 * time.Minute
+)
 
 // runRetention deletes events older than the retention period until ctx is
-// cancelled. It runs once at start-up and then hourly.
+// cancelled. It reads the lease at start and then at short intervals. One replica purges in each hour.
 func (s *Server) runRetention(ctx context.Context, purger event.Purger) {
 	purge := func() {
+		release, taken, err := schedule.Take(ctx, s.leases, schedule.Retention, retentionLease, retentionInterval)
+		if err != nil {
+			s.logFor(ctx).Error("event retention purge skipped", "error", err)
+			return
+		}
+		if !taken {
+			return
+		}
+		defer func() {
+			if err := release(); err != nil {
+				s.logFor(ctx).Warn("releasing the retention lease failed; it ends by itself", "error", err)
+			}
+		}()
 		cutoff := time.Now().Add(-s.cfg.EventRetention)
 		deleted, err := purger.DeleteOlderThan(ctx, cutoff)
 		switch {
@@ -24,7 +42,7 @@ func (s *Server) runRetention(ctx context.Context, purger event.Purger) {
 	}
 
 	purge()
-	ticker := time.NewTicker(retentionInterval)
+	ticker := time.NewTicker(schedule.PollEvery(retentionInterval))
 	defer ticker.Stop()
 	for {
 		select {

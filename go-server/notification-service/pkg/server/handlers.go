@@ -163,7 +163,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}()
 		go func() {
 			defer background.Done()
-			s.tuner.Schedule(ctx, s.cfg.LearningTrainEvery)
+			s.tuner.Schedule(ctx, s.leases, s.cfg.LearningTrainEvery)
 		}()
 	}
 

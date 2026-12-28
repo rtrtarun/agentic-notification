@@ -200,6 +200,7 @@ The manifests are in one directory, [`k8s/`](../k8s/README.md). This directory w
 4. Optionally apply the Java manifests: `kubectl apply -f k8s/java/`.
    - The Java service never migrates. It waits up to 60 seconds for the schema, then exits. Kubernetes restarts it until the Go service has migrated.
    - The Java ConfigMap sets `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. So only the Go service claims queued deliveries, makes digests on a schedule and trains.
+   - The two services share the digest, learning and retention schedules through the database. Only the digest setting is still necessary if Go sends digests, because Java does not send them.
    - The Java service refuses a bare `0` for a duration. Write `0s` instead.
 5. Check `/health` on each Service. For example, run `kubectl port-forward service/notification-service 8080:80`.
 

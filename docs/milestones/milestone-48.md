@@ -5,6 +5,7 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 | Phase | Scope | Status |
 |---|---|---|
 | 48c | Configuration refresh across replicas (Go and Java) | merged (PR #93) |
+| 48d | One schedule per cluster (Go and Java) | built, in review |
 | 48f | Live updates across replicas (Go) | merged |
 
 ## Phase 48c: what was built
@@ -121,3 +122,49 @@ New tests from the review:
 - [ ] Critical events are inline, and they do not wait for Redis.
 - [ ] A cue has no notification content, and the logs have none.
 - [ ] The integration tests pass in CI against Redis.
+
+## Phase 48d: what was built
+
+**Behaviour.** The workspace digest, the scheduled learning run and the event retention run one time in each interval. This applies to all replicas of both services on one database.
+
+- Each schedule has a lease row: `digest:workspace`, `learning:train` or `retention`.
+- One statement takes the lease. It succeeds only if no replica holds the lease and the last run started one interval ago or more.
+- The holder releases the lease when the job ends. If the holder stops first, the lease ends by itself: digest 5 minutes, learning 10 minutes, retention 30 minutes.
+- All times come from the database clock.
+- A replica looks at the lease at one tenth of the interval, and at least one time each minute.
+- `POST /api/digests/generate` takes `digest:workspace` with a zero interval. It answers `409` `a digest is being made; try again in a minute` while the lease is held.
+- Personal digests (`?scope=me`) do not use the lease.
+- Without a database, each process has its own leases.
+
+**Critical events.** No critical path uses a lease. A lease store that fails skips one run. Ingestion and critical delivery continue.
+
+**Code.** Go: `pkg/schedule`; `pkg/attention/digest.go`; `pkg/learning/tuning.go`; `pkg/server/retention.go`; `pkg/server/server.go`. Java: `application/Leases`, `infrastructure/ScheduleLeases`, `Digests`, `Tuning.Background`, `Retention`, `AttentionApi`, `Database`, `Main`.
+
+**Database changes.** `pkg/db/migrate.go` adds the table `schedule_leases` (`name`, `holder`, `lease_until`, `last_run_at`, `updated_at`). It has no tenant column. The Java service has no schema change. It waits for the table when it starts.
+
+**API changes.** `POST /api/digests/generate` can answer `409`. No contract file changed, because one file cannot send two requests at the same time.
+
+**Changes in behaviour.**
+
+- The first scheduled digest or learning run on a new database starts in one minute or less. Before, it started one interval after start. A restart does not start a run again.
+- A digest on request starts the interval of the scheduled digest again.
+- A run that fails uses its interval. The next run is one interval later.
+- Retention no longer purges at each start. It purges at start only if no replica purged in the last hour.
+
+**Differences from the plan.**
+
+- The SQL uses `NOW()` for all times, as the risk table of the plan says, not the parameters `$4` and `$5`.
+- The memory store obeys the same lease rules. It does not always give the lease.
+- The Java lease interface and memory store are in `application/Leases`. `infrastructure/ScheduleLeases` has the PostgreSQL store.
+- No automated test runs the Go and Java schedulers together. Phase 48g does that. The Go integration test runs three Go schedulers on one database.
+
+**Open questions for the owner.**
+
+1. The Java service stores a digest but does not send it (an older gap). If Java takes the digest lease, no email or message goes out for that digest. Until Java can send digests, keep `ATTENTION_DIGEST_EVERY=0s` on Java when `NOTIFY_DIGEST_CHANNELS` is set on Go. Thus the plan criterion "no setting needed on the others" is met only for learning and retention in that case.
+2. The replica that takes a lease uses its own settings. Set the same `EVENT_RETENTION`, `ATTENTION_DIGEST_EVERY` and `LEARNING_TRAIN_EVERY` on the replicas that run these jobs.
+
+## Review checklist (48d)
+
+- [ ] Two replicas do not make two digests in one interval.
+- [ ] A lease store failure does not affect ingestion or critical delivery.
+- [ ] The integration tests pass in CI.

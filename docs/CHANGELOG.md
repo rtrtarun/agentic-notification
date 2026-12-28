@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 48d: one schedule for each cluster, Go and Java (`feature/m48d-one-schedule`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - The workspace digest, the scheduled learning run and the event retention now run one time in each interval, across all replicas of both services.
+  - `POST /api/digests/generate` answers `409` while a digest is being made.
+  - New table `schedule_leases`. The Java service needs it. Upgrade the Go service first.
+  - Learning runs and retention no longer need a setting on the second service. Java stores a digest but does not send it. Thus keep `ATTENTION_DIGEST_EVERY=0s` on Java if Go sends digests.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

@@ -112,7 +112,7 @@ All other variables have a safe default.
 | `LEARNING_LOOKBACK` | `720h` | How far back the service reads feedback. | | |
 | `LEARNING_HALF_LIFE` | `336h` | After this time, a signal counts half. | | |
 | `LEARNING_MAX_ADJUSTMENT` | `20` | The largest score change, in points. The hard limit is 50. | | |
-| `LEARNING_TRAIN_EVERY` | `0` | How often a learning run starts. `0` means only on request. | To run learning by schedule. | With two services on one database, set `0` on one. |
+| `LEARNING_TRAIN_EVERY` | `0` | How often a learning run starts. `0` means only on request. | To run learning by schedule. | All replicas on one database share one schedule. |
 
 ## Accounts and sign-in
 

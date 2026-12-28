@@ -396,6 +396,15 @@ func Migrate(ctx context.Context, db Execer) error {
 		`CREATE INDEX IF NOT EXISTS events_trace_steps_idx ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS events_held_idx ON events (tenant_id, created_at) WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical'`,
 		`CREATE INDEX IF NOT EXISTS events_source_idx ON events (tenant_id, source, created_at DESC)`,
+
+		// One run in each interval for all replicas of the two services (milestone 48d). See pkg/schedule.
+		`CREATE TABLE IF NOT EXISTS schedule_leases (
+			name        TEXT PRIMARY KEY,
+			holder      TEXT NOT NULL DEFAULT '',
+			lease_until TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			last_run_at TIMESTAMPTZ NOT NULL DEFAULT 'epoch',
+			updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

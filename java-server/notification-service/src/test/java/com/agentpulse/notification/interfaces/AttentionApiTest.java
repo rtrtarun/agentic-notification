@@ -50,6 +50,8 @@ class AttentionApiTest {
     private final HttpClient client = HttpClient.newHttpClient();
     private HttpServer server;
     private String base;
+    private final com.agentpulse.notification.application.Leases leases =
+            new com.agentpulse.notification.application.Leases.Memory(Clock.systemUTC());
 
     @AfterEach
     void stop() {
@@ -71,7 +73,7 @@ class AttentionApiTest {
         if (withAttention) {
             Heuristic h = new Heuristic();
             Digests.Store store = new DigestStores.Memory();
-            Digests.Generator generator = new Digests.Generator(() -> repo.listRecent(1000), store, h, h, Clock.systemUTC());
+            Digests.Generator generator = new Digests.Generator(() -> repo.listRecent(1000), store, h, h, Clock.systemUTC()).withLeases(leases);
             api.withAttention(generator, store, id -> repo.listRecent(1000).stream().filter(e -> e.getId().equals(id)).findFirst(), every, accounts);
         }
         server = api.start(0);
@@ -192,5 +194,17 @@ class AttentionApiTest {
         star("b1");
         assertEquals(201, call("POST", "/api/digests/generate", "", KEY).statusCode());
         assertEquals(false, json(call("POST", "/api/digests/generate", "", KEY)).get("generated").asBoolean());
+    }
+
+    @Test
+    void aRequestAnswers409WhileADigestIsBeingMade() throws Exception {
+        start(true, Duration.ZERO);
+        Runnable release = com.agentpulse.notification.application.Leases.take(leases,
+                com.agentpulse.notification.application.Leases.DIGEST_WORKSPACE, Duration.ofMinutes(1), Duration.ZERO).orElseThrow();
+        HttpResponse<String> busy = call("POST", "/api/digests/generate", "", KEY);
+        assertEquals(409, busy.statusCode(), busy.body());
+        assertEquals("a digest is being made; try again in a minute", json(busy).get("error").asText());
+        release.run();
+        assertEquals(200, call("POST", "/api/digests/generate", "", KEY).statusCode());
     }
 }

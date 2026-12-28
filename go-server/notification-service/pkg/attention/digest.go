@@ -13,15 +13,21 @@ import (
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/event"
+	"github.com/agentpulse/notification-service/pkg/schedule"
 )
 
 // ErrDigestNotFound is returned for an unknown digest id.
 var ErrDigestNotFound = errors.New("digest not found")
 
+// ErrDigestInProgress tells the caller that a different caller holds the workspace digest lease.
+var ErrDigestInProgress = errors.New("a digest is being made; try again in a minute")
+
 const (
 	// maxDigestEvents bounds one digest; the rest wait for the next.
 	maxDigestEvents = 500
-	maxHighlights   = 3
+	// digestLease is longer than the time for one digest. It also limits the time of the run.
+	digestLease   = 5 * time.Minute
+	maxHighlights = 3
 	// maxMessageChars keeps the delivered text readable in an email or a chat message.
 	maxMessageChars = 1800
 )
@@ -99,6 +105,7 @@ type Generator struct {
 	recorder   DigestRecorder
 	now        func() time.Time
 	logger     *slog.Logger
+	leases     schedule.Store
 	mu         sync.Mutex // one digest at a time, so two triggers cannot cover the same events
 }
 
@@ -108,12 +115,19 @@ func NewGenerator(events Events, store DigestStore, c Classifier, s Summarizer, 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Generator{events: events, store: store, classifier: Guarded(c), summarizer: s, notifier: n, now: time.Now, logger: logger}
+	return &Generator{events: events, store: store, classifier: Guarded(c), summarizer: s, notifier: n, now: time.Now, logger: logger, leases: schedule.NewMemoryStore()}
 }
 
 // WithRecorder counts stored digests. A nil recorder counts nothing.
 func (g *Generator) WithRecorder(r DigestRecorder) *Generator {
 	g.recorder = r
+	return g
+}
+
+// WithLeases shares the workspace digest lease with other replicas. Then only one replica makes each
+// digest. Without this call, the lease applies only to this process.
+func (g *Generator) WithLeases(leases schedule.Store) *Generator {
+	g.leases = leases
 	return g
 }
 
@@ -127,8 +141,35 @@ func (g *Generator) WithClock(now func() time.Time) *Generator {
 // outcome is digest, delayed or budget_exceeded, never critical ones and never merged repeats. It
 // returns false and stores nothing when there is nothing to report. A failure to
 // hand the digest to delivery is logged; the digest is already stored and can be read.
+// It returns ErrDigestInProgress if this replica or a different replica makes a workspace digest.
 func (g *Generator) Generate(ctx context.Context, actor string) (Digest, bool, error) {
-	return g.generate(ctx, actor, "", nil)
+	d, made, taken, err := g.leased(ctx, actor, 0)
+	if err == nil && !taken {
+		err = ErrDigestInProgress
+	}
+	return d, made, err
+}
+
+// leased makes the workspace digest with its lease. taken is false if a caller holds the lease, or if
+// the last run started less than minGap ago. Then leased makes nothing.
+func (g *Generator) leased(ctx context.Context, actor string, minGap time.Duration) (d Digest, made, taken bool, err error) {
+	release, taken, err := schedule.Take(ctx, g.leases, schedule.DigestWorkspace, digestLease, minGap)
+	if err != nil {
+		return Digest{}, false, false, fmt.Errorf("take the digest lease: %w", err)
+	}
+	if !taken {
+		return Digest{}, false, false, nil
+	}
+	defer func() {
+		if err := release(); err != nil {
+			g.logger.Warn("releasing the digest lease failed; it ends by itself", "error", err)
+		}
+	}()
+	// The run stops before the lease ends. Thus two replicas do not write the same time window.
+	runCtx, cancel := context.WithTimeout(ctx, digestLease)
+	defer cancel()
+	d, made, err = g.generate(runCtx, actor, "", nil)
+	return d, made, true, err
 }
 
 // GenerateFor makes a digest for one person: the same held events, minus the ones
@@ -300,19 +341,20 @@ func NewScheduler(g *Generator, every time.Duration, logger *slog.Logger) *Sched
 	return &Scheduler{gen: g, every: every, logger: logger}
 }
 
-// Run generates a digest every interval until ctx is cancelled.
+// Run makes a digest in each interval until ctx stops. All replicas that share the lease make only
+// one digest in each interval.
 func (s *Scheduler) Run(ctx context.Context) {
 	if s.every <= 0 {
 		return
 	}
-	t := time.NewTicker(s.every)
+	t := time.NewTicker(schedule.PollEvery(s.every))
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if d, made, err := s.gen.Generate(ctx, "schedule"); err != nil {
+			if d, made, _, err := s.gen.leased(ctx, "schedule", s.every); err != nil {
 				s.logger.Error("scheduled digest failed", "error", err)
 			} else if made {
 				s.logger.Info("digest generated", "digest", d.ID, "events", d.Count)

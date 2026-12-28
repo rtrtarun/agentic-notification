@@ -71,7 +71,20 @@ public final class Digests {
         Digest get(String id);
     }
 
-    /** Writes digests from the events that were held back. One digest at a time, so two triggers cannot overlap. */
+    /** A different caller holds the workspace digest lease. */
+    public static final class InProgressException extends RuntimeException {
+        public InProgressException() {
+            super("a digest is being made; try again in a minute");
+        }
+    }
+
+    /** This time is longer than the time for one digest. */
+    private static final Duration LEASE = Duration.ofMinutes(5);
+
+    /**
+     * Writes digests from the events that the pipeline holds. All replicas that share the lease make one digest at a
+     * time.
+     */
     public static final class Generator {
         private final Supplier<List<Event>> events;
         private final Store store;
@@ -79,6 +92,13 @@ public final class Digests {
         private final Heuristic summarizer;
         private final Clock clock;
         private Recorder recorder = Recorder.NONE;
+        private Leases leases;
+
+        /** Shares the digest lease with other replicas. Without this call, the lease applies only to this process. */
+        public Generator withLeases(Leases leases) {
+            this.leases = leases;
+            return this;
+        }
 
         /** Counts stored digests. It observes only. */
         public Generator withRecorder(Recorder recorder) {
@@ -93,14 +113,43 @@ public final class Digests {
             this.classifier = GuardedClassifier.of(classifier);
             this.summarizer = summarizer;
             this.clock = clock;
+            this.leases = new Leases.Memory(Clock.systemUTC());
         }
 
         /**
          * Covers everything held back since the previous digest: events whose outcome is digest, delayed or
          * budget_exceeded, never critical ones and never merged repeats. Returns the digest, or null (and stores
          * nothing) when there is nothing to report.
+         *
+         * @throws InProgressException if this replica or a different replica makes a digest
          */
-        public synchronized Digest generate(String actor) {
+        public Digest generate(String actor) {
+            Runnable release = Leases.take(leases, Leases.DIGEST_WORKSPACE, LEASE, Duration.ZERO)
+                    .orElseThrow(InProgressException::new);
+            try {
+                return write(actor);
+            } finally {
+                release.run();
+            }
+        }
+
+        /**
+         * Operates as {@link #generate}. It returns null if a caller holds the lease, or if the last run started less
+         * than {@code every} ago.
+         */
+        Digest generateScheduled(String actor, Duration every) {
+            Runnable release = Leases.take(leases, Leases.DIGEST_WORKSPACE, LEASE, every).orElse(null);
+            if (release == null) {
+                return null;
+            }
+            try {
+                return write(actor);
+            } finally {
+                release.run();
+            }
+        }
+
+        private synchronized Digest write(String actor) {
             List<Digest> latest = store.list(1);
             Instant from = latest.isEmpty() ? BEGINNING : latest.get(0).to();
             Instant to = clock.instant();
@@ -165,7 +214,10 @@ public final class Digests {
         }
     }
 
-    /** Generates a digest on a fixed interval. With a zero interval it never runs. */
+    /**
+     * Makes a digest in each interval. With a zero interval it does not run. All replicas that share the lease make
+     * only one digest in each interval.
+     */
     public static final class Scheduler {
         private static final Logger LOG = LoggerFactory.getLogger(Scheduler.class);
 
@@ -187,13 +239,14 @@ public final class Digests {
                 t.setDaemon(true);
                 return t;
             });
-            executor.scheduleWithFixedDelay(this::runOnce, every.toMillis(), every.toMillis(), TimeUnit.MILLISECONDS);
+            long poll = Leases.pollEvery(every).toMillis();
+            executor.scheduleWithFixedDelay(this::runOnce, poll, poll, TimeUnit.MILLISECONDS);
         }
 
         /** One scheduled pass; a failure is logged and never stops the schedule. */
         void runOnce() {
             try {
-                Digest d = generator.generate("schedule");
+                Digest d = generator.generateScheduled("schedule", every);
                 if (d != null) {
                     LOG.info("digest generated digest={} events={}", d.id(), d.count());
                 }

@@ -104,7 +104,7 @@ What the web console reads and changes.
 | `GET`/`PUT /api/preferences` | key to read, admin to change | Workspace quiet hours and mutes |
 | `GET`/`PUT /api/me/preferences` | signed-in person | Personal preferences with workspace fallback |
 | `GET`/`POST`/`DELETE /api/overrides` | key | Always and never notify choices |
-| `GET /api/digests`, `GET /api/digests/{id}`, `POST /api/digests/generate` | key; admin to generate | Workspace digests; `?scope=me` for the signed-in person's own (any person may make theirs) |
+| `GET /api/digests`, `GET /api/digests/{id}`, `POST /api/digests/generate` | key; admin to generate | Workspace digests (generate answers 409 while a digest is being made); `?scope=me` for the signed-in person's own (any person may make theirs) |
 | `GET /api/explain/{eventId}` | key | Plain-language reason for a decision, labelled heuristic or model |
 | `GET /api/attention/status` | admin | Which engine is active, breaker state, fallbacks |
 | `GET /api/learning/suggestions`, `POST .../{id}/apply`, `POST .../{id}/dismiss` | key to read, admin to resolve | Suggestions from feedback |

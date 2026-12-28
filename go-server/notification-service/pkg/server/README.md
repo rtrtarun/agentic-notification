@@ -55,3 +55,7 @@ For app backends only: the API key as `X-API-Key` or `Authorization: Bearer`; a 
 
 **Event reads (milestone 43b).** `eventsHandler` and the MCP backend read one `event.Repository.Page`. `lookupEvent` (feedback, `explainHandler`, MCP `explain_decision`) uses `event.Repository.Get`. Thus they reach events of any age.
 
+
+## Schedules (milestone 48d)
+
+The digest scheduler, the learning schedule and `runRetention` each take a lease of `pkg/schedule` first. One replica of all that share the database runs each job in each interval. `initScheduleStore` uses memory without a database. If the lease store fails, the run is skipped. Ingestion does not use it.

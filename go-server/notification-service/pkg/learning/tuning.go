@@ -17,6 +17,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/feedback"
 	"github.com/agentpulse/notification-service/pkg/policy"
+	"github.com/agentpulse/notification-service/pkg/schedule"
 )
 
 // RuleReader reads the rules, to find the protected ones. *rules.Service satisfies it.
@@ -190,23 +191,42 @@ func (t *Tuner) finish(ctx context.Context, run Run) Run {
 }
 
 // Schedule makes a run every interval until ctx is cancelled. With a zero interval it does nothing.
-func (t *Tuner) Schedule(ctx context.Context, every time.Duration) {
+// All replicas that share the leases make only one run in each interval.
+func (t *Tuner) Schedule(ctx context.Context, leases schedule.Store, every time.Duration) {
 	if every <= 0 {
 		return
 	}
-	tick := time.NewTicker(every)
+	tick := time.NewTicker(schedule.PollEvery(every))
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if run, err := t.RunNow(ctx); err != nil {
-				t.logger.Info("scheduled learning run skipped", "reason", err.Error())
-			} else {
-				t.logger.Info("learning run finished", "run", run.ID, "status", run.Status, "proposals", run.ProposalsMade)
-			}
+			t.scheduledRun(ctx, leases, every)
 		}
+	}
+}
+
+// scheduledRun makes one run if the interval is over and no other replica holds the lease.
+func (t *Tuner) scheduledRun(ctx context.Context, leases schedule.Store, every time.Duration) {
+	release, taken, err := schedule.Take(ctx, leases, schedule.LearningTrain, StaleRunAfter, every)
+	if err != nil {
+		t.logger.Warn("scheduled learning run skipped", "error", err)
+		return
+	}
+	if !taken {
+		return
+	}
+	defer func() {
+		if err := release(); err != nil {
+			t.logger.Warn("releasing the learning lease failed; it ends by itself", "error", err)
+		}
+	}()
+	if run, err := t.RunNow(ctx); err != nil {
+		t.logger.Info("scheduled learning run skipped", "reason", err.Error())
+	} else {
+		t.logger.Info("learning run finished", "run", run.ID, "status", run.Status, "proposals", run.ProposalsMade)
 	}
 }
 

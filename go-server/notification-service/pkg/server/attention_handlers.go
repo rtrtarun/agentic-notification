@@ -50,7 +50,7 @@ func (s *Server) initAttention(outbox *delivery.Outbox) {
 		classifier, summarizer, s.explainer = m, m, m
 	}
 	s.classifier = attention.Guarded(classifier)
-	s.digests = attention.NewGenerator(s.eventRepo, store, s.classifier, summarizer, digestNotifier{outbox}, s.logger).WithRecorder(s.metrics)
+	s.digests = attention.NewGenerator(s.eventRepo, store, s.classifier, summarizer, digestNotifier{outbox}, s.logger).WithRecorder(s.metrics).WithLeases(s.leases)
 	s.digestScheduler = attention.NewScheduler(s.digests, s.cfg.AttentionDigestEvery, s.logger)
 }
 
@@ -198,6 +198,8 @@ func (s *Server) explainHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) attentionFailure(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, attention.ErrDigestInProgress):
+		util.WriteJSON(w, http.StatusConflict, util.ErrorResponse{Error: err.Error()})
 	case errors.Is(err, attention.ErrDigestNotFound):
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: err.Error()})
 	case errors.Is(err, feedback.ErrEventNotFound):
