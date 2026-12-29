@@ -35,7 +35,7 @@ func Open(t testing.TB) *sql.DB {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := db.MigrateLocked(ctx, conn); err != nil {
+	if err := db.MigrateAll(ctx, conn); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return conn

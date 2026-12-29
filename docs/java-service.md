@@ -63,6 +63,8 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 ## What it does not do yet (Go only)
 The interactive API reference (`/docs`, `/openapi.json`), the inbox, single sign-on, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
+Password reset and email verification (milestone 47a) are Go only until phase 47b. A sign-up in Java counts as verified. On a shared database with `AUTH_EMAIL_VERIFICATION=required` in Go, set `AUTH_SIGNUP=off` in Java.
+
 ## Open items
 
 - **No inbound rate limit (milestone 45e).** The Go service answers `429` over `RATE_LIMIT_PER_MINUTE`. The Java service does not read this setting. Contract file 33 is Go only until then.
@@ -87,6 +89,7 @@ com.agentpulse.notification
 - The ports (`EventRepository`, `NotificationProvider`, `Classifier`, `Preferences`, `Budget`, `Outbox`, `Deduper`) are interfaces. `Preferences` has no Java implementation yet; the invariant is still tested against it.
 - **The Go service owns the schema.** Java never creates or alters a table; it waits up to 60 seconds for `events`. `go run ./cmd/migrate` (in the Go module) creates the schema on its own, and the Go service migrates on start.
 - Redis keys are Go's (`dedup:` plus the dedup key; the budget key and script), so an event seen by one service is a duplicate for the other and both count one budget.
+- A `rediss://` address uses TLS. The service checks the certificate and that it names the host, as the Go service does (milestone 49a).
 - Where Go's encoding rules leak into answers, Java copies them: JSON keys match without regard to case, whole-number floats are written without `.0`, ids from Go's `json.RawMessage` are echoed byte for byte, and lists break ties as Go's do.
 
 ## Configuration

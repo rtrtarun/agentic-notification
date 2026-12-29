@@ -332,7 +332,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `CORS_ALLOWED_ORIGINS` | `https://rtrtarun.github.io` (origin only, no path, no trailing slash) |
 | | `ALLOW_UNAUTHENTICATED_API`, `ALLOW_UNSIGNED_WEBHOOKS` | Leave unset |
 | | `RATE_LIMIT_PER_MINUTE` | Go only. Keep the default `600`. After an upgrade, the limit is on. A sender that needs more gets `429` |
-| Data | `DATABASE_URL` | `postgres://user:pass@host:5432/db?sslmode=require` |
+| Data | `DATABASE_URL` | `postgres://user:pass@host:5432/db?sslmode=verify-full`. Java needs one more parameter; see [Managed PostgreSQL and Redis](#managed-postgresql-and-redis-milestone-49a) |
 | | `REDIS_URL` | `rediss://default:pass@host:6379`; shared deduplication across replicas |
 | | `EVENT_RETENTION` | For example `2160h` (90 days) |
 | | `DEDUP_WINDOW` | `10m` |
@@ -425,6 +425,50 @@ Claude Desktop, Cursor and other clients take the usual JSON:
 - `GET https://<service>/api/attention/status` with the API key shows the provider and a closed breaker.
 - `GET https://<service>/metrics` with the API key answers 200. The answer holds `# TYPE delivery_queue_jobs gauge`. If the `delivery_queue_jobs` line is missing, the queue read failed. See the runbook.
 
+### Managed PostgreSQL and Redis (milestone 49a)
+The repository holds the settings and the checks. Nobody has run them against a managed service yet. The [milestone record](milestones/milestone-49.md#phase-49a-managed-postgresql-and-redis) lists the owner actions.
+
+**PostgreSQL connection**
+
+1. Use the direct host, not the pooled host. On Neon, the pooled host has `-pooler` in its name.
+2. Set `sslmode=verify-full`. With `sslmode=require`, the client encrypts but does not check who answers.
+3. For Java, also set `sslrootcert=/etc/ssl/certs/ca-certificates.crt`. The Go service accepts the same parameter in its image, so one `DATABASE_URL` works for both.
+4. Remove `channel_binding` if the provider's string has it. The check script gives only `sslmode` and its own parameters to the drivers.
+
+Do not use a transaction pooler for the Go service now. The pooler needs `binary_parameters=yes`, and finding MS5 shows that this parameter makes `JSONB` writes fail. The affected writes are rules, preferences, digests and learning. A new database does not start at all.
+
+Do not set `binary_parameters=yes` on the direct host. The direct host does not need it.
+
+For the Java service, a pooled host needs `prepareThreshold=0`. This is not proven either. Each parameter is for one service only. The Go driver sends a parameter that it does not know to the server, and the server refuses the connection. The migration lock is transaction scoped, so transaction pooling allows it.
+
+**Redis connection**
+
+1. Use `rediss://default:<password>@<host>:<port>`. Both services check the certificate and the host name.
+2. Use a provider that supports Lua scripts (`EVAL`). The attention budget needs them. Without them, the budget fails open: it holds nothing and the service logs a warning.
+
+**Indexes on large tables**
+
+A plain `CREATE INDEX` blocks writes to its table, `critical` events included. The indexes of the large tables are built with `CREATE INDEX CONCURRENTLY` after the migration transaction. Writes continue during the build.
+
+- On a test machine, a plain build blocked writes for 46 seconds to more than 2 minutes (1 to 10 million events). A concurrent build made one write wait for 3 seconds at most. See the [milestone record](milestones/milestone-49.md#lock-time-measurements).
+- The service builds the missing indexes before it listens. A large table makes the first start after an upgrade slow.
+- With more than 1 million events, run `./migrate` as a one-off job before the rollout. The old version continues to serve during the build.
+- A platform health check must allow for the build time. `k8s/go/deployment.yaml` has a startup probe of 30 minutes.
+- If a build fails, the service starts without that index and logs `index build failed`. The next start builds it again.
+
+**Check the managed services**
+
+Run `scripts/verify_managed_db.sh` against a separate database project or branch and a separate Redis. The tests delete rows. The script stops at the production host.
+
+```bash
+PRODUCTION_DATABASE_HOST=<production host> \
+LIVE_DATABASE_URL='postgres://user:pass@host/db?sslmode=verify-full' \
+LIVE_REDIS_URL='rediss://default:pass@host:6379' \
+  sh scripts/verify_managed_db.sh
+```
+
+Then run it again with the pooled host and `LIVE_POOLED=1`. This second run fails until finding MS5 is fixed.
+
 ### Backups (milestone 49g)
 - **Self-hosted:** schedule `scripts/backup_postgres.sh` nightly. Keep the backups 14 days, on encrypted storage, with a copy away from the database host (owner decision D9).
 - **Managed PostgreSQL (Neon, RDS):** turn on point-in-time recovery. The target RPO is 5 minutes.
@@ -448,18 +492,84 @@ With `MIGRATE_ON_START=true` (the default) and the runtime role, the service doe
 - The workflow `zap-baseline.yml` runs an OWASP ZAP baseline scan of the Compose stack each night and on demand. It is report only.
 - The findings and their states are in the [security review](security/review.md).
 
+### Language models (milestone 49b, Go only)
+Real Ollama and Claude are not verified yet. The checks are in the repository, and the owner runs them.
+
+**Settings.** `ATTENTION_PROVIDER` chooses the provider. `OLLAMA_MODEL` or `ATTENTION_MODEL` chooses the model.
+
+| Provider | Model setting | Choice |
+|---|---|---|
+| `ollama` | `OLLAMA_MODEL` (default `llama3.2`) | For a CPU check, use `llama3.2:1b`. Pull the model before you start the service |
+| `claude` | `ATTENTION_MODEL` (default `claude-haiku-5-5`) | Use `claude-haiku-5-5`. The client disables thinking, and `claude-sonnet-5-6` and `claude-opus-5-6` reject that with HTTP 400. With them, the heuristic answers each event |
+
+**Timeout.** `ATTENTION_TIMEOUT` is `5s` by default. A standard event waits for the model during the request, unless `ATTENTION_ASYNC=true`. A critical event never waits. A CPU server can need more than 5 seconds, and its first call also loads the model. If `fallbacks` in `GET /api/attention/status` increases, do one of these:
+- Increase `ATTENTION_TIMEOUT`.
+- Set `ATTENTION_ASYNC=true`.
+- Use a smaller model.
+
+**Spend.** `ATTENTION_MAX_CALLS_PER_MIN` (default `60`) limits the calls of one replica per minute. It is not a money limit. Set a spend limit in the Anthropic Console also. For the check run, set the value to `20` (owner decision D1: a maximum of 200 calls per run).
+
+**Check Ollama.**
+1. Start the services with the model:
+   ```bash
+   export ATTENTION_PROVIDER=ollama OLLAMA_URL=http://ollama:11434 OLLAMA_MODEL=llama3.2:1b
+   docker compose --profile verification up -d --build postgres redis go-notification-service ollama ollama-pull
+   ```
+2. Wait until `docker compose logs ollama-pull` shows `success`.
+3. Run `python scripts/verify_models.py --provider ollama --breaker`.
+4. Run the live tests from `go-server/notification-service`:
+   ```bash
+   LIVE_OLLAMA_URL=http://localhost:11434 LIVE_OLLAMA_MODEL=llama3.2:1b \
+     go test -tags live -count=1 -v -run Live ./pkg/attention/llm/ ./pkg/ollama/
+   ```
+
+**Check Claude.** This check costs money.
+1. Set `ANTHROPIC_API_KEY` in your shell. Do not put it in a file of the repository.
+2. Start the services:
+   ```bash
+   export ATTENTION_PROVIDER=claude ATTENTION_MAX_CALLS_PER_MIN=20
+   docker compose up -d --build postgres redis go-notification-service
+   ```
+3. Run `python scripts/verify_models.py --provider claude`.
+4. Run the live tests from `go-server/notification-service`:
+   ```bash
+   LIVE_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+     go test -tags live -count=1 -v -run Live ./pkg/attention/llm/ ./pkg/claude/
+   ```
+
+The live tests also read `LIVE_ATTENTION_MODEL` and `LIVE_ATTENTION_TIMEOUT`. They skip a provider that has no `LIVE_*` variable. CI does not run them.
+### Password reset and email verification (milestone 47a)
+
+1. Set `CONSOLE_URL` to the console address.
+2. Set an email provider: `SMTP_HOST` and `SMTP_SENDER`, or `NOVU_API_KEY`.
+3. To verify new sign-ups, set `AUTH_EMAIL_VERIFICATION=required`.
+
+With Novu, the Novu workflow gets the link in the message. Thus Novu can read the link.
+
+A Java service on the same database does not verify its sign-ups (phase 47b). Set `AUTH_SIGNUP=off` on Java before you set `required` on Go.
+
+The limit for each client address uses the connecting address. Behind a proxy, all people share the limit of the proxy.
+
+To test the mail on your computer, start Mailpit:
+
+```bash
+SMTP_HOST=mailpit SMTP_PORT=1025 CONSOLE_URL=http://localhost:5173 docker compose --profile mail up -d --build
+```
+
+Read the mail at http://localhost:8025.
+
 ## Worked example: Render and Neon
 One concrete path through "Order of work". Dashboard labels change; match by meaning. Not tested on these providers.
 
 1. **Secrets:** run `openssl rand -hex 32` twice: the first is `API_KEY`, the second `GITHUB_WEBHOOK_SECRET`. Keep them in a password manager; never commit them.
-2. **Database (Neon):** create a project and copy the connection string (`postgres://user:pass@host/db?sslmode=require`) as `DATABASE_URL`. The service creates its tables at start-up.
+2. **Database (Neon):** create a project and copy the connection string (`postgres://user:pass@host/db?sslmode=require`) as `DATABASE_URL`. For a stronger check, use `sslmode=verify-full` (see "Managed PostgreSQL and Redis"). The service creates its tables at start-up.
 3. **Service (Render):** New, Web Service, deploy an existing image: `ghcr.io/rtrtarun/agentic-notification/notification-service:0.36.0` (public; use a version tag so restarts do not pick up a new build, or `:latest` to follow releases). Use a plan that stays running (a sleeping service can miss GitHub's webhook timeout). Health check path `/health`. Variables:
 
 | Variable | Value |
 |---|---|
 | `PORT` | `8080` |
 | `API_KEY`, `GITHUB_WEBHOOK_SECRET` | the two secrets |
-| `DATABASE_URL` | the Neon **direct** string (host without `-pooler`) with `?sslmode=require&binary_parameters=yes` (see the Neon note below) |
+| `DATABASE_URL` | the Neon **direct** string (host without `-pooler`) with `?sslmode=require` (see the Neon note and the warning below) |
 | `CORS_ALLOWED_ORIGINS` | `https://console.<domain>` when the console and the service are on one site (see "Console and API on one site"). `https://rtrtarun.github.io` without a custom domain |
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | creates the first admin once |
 | `AUTH_COOKIE_SAMESITE` | Leave it unset (`lax`) when the console and the service are on one site. Use `none` only when they are on different sites, for example `github.io` and `onrender.com`. `none` forces `Secure`, Safari can still block the cookie, and the service logs a warning at start-up |
@@ -473,6 +583,8 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 6. **Webhook:** in the monitored repository add `https://<service>/webhooks/github`, `application/json`, the same secret. The ping shows 202; Redeliver answers 200 `duplicate`.
 
 **Neon note (found deploying 2026-11-07).** With a `-pooler` host the service logged `bind message has 15 result formats but query has 18 columns` (the delivery dispatcher) and `bind message supplies 1 parameters, but prepared statement "" requires 3` (the retention purge) every few seconds. Neon's pooler is PgBouncer in transaction mode: the Go driver's two-step queries from two background workers (the dispatcher's 15-column job query and the attention worker's 18-column event query) landed on one backend connection and clashed. The fix that worked: the direct host and `binary_parameters=yes` on `DATABASE_URL`; after the redeploy the start-up log was clean. Not tested: the direct host alone, or `binary_parameters=yes` alone. The service also takes a lock while migrating, which a pooler can break.
+
+**Warning (finding MS5, milestone 49a).** With `binary_parameters=yes`, the Go service cannot write `JSONB` values. Rules, preferences, digests and learning fail to save. Use the direct host without this parameter.
 
 If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). The Go service limits inbound requests with `RATE_LIMIT_PER_MINUTE` (default 600 for each caller and route group). The Java service has no limit yet (milestone 45e). Keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
 

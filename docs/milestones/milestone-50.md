@@ -30,7 +30,7 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 The Go migration makes these changes. Each one is additive. The Java service does not change.
 
 - New table `agents`, with the primary key `(tenant_id, name)`.
-- New index `events_agent_idx` on `events (tenant_id, agent_name, created_at DESC)` for rows with an agent name. Writes wait while it builds. The [runbook](../runbook.md#deploying) tells you how to build it first.
+- New index `events_agent_idx` on `events (tenant_id, agent_name, created_at DESC)` for rows with an agent name. It is in `largeTableIndexes`, so the service builds it with `CREATE INDEX CONCURRENTLY` and writes continue (milestone 49a). See the [runbook](../runbook.md#deploying).
 
 ### Owner decisions for the pull request (2026-12-28)
 
@@ -74,6 +74,6 @@ The planner selects the scan. It uses the index for the last time when agent eve
 ### Tests
 
 - Unit: validation, the merge of registered and discovered agents, the routes, the roles and CSRF.
-- Contract: [34-agents.json](../contract/34-agents.json), Go only.
+- Contract: [37-agents.json](../contract/37-agents.json), Go only.
 - Integration (CI): the store contract, the activity contract and two tenant isolation tests with rows from plain SQL.
 - Console: the client, demo mode and one screen test.

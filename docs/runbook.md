@@ -74,7 +74,10 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 - **Tool calls are refused in `claude -p`:** allow them with `--allowedTools mcp__<name>__publish_event,...` (the server name you gave `claude mcp add`).
 
 ### Logs show `bind message has N result formats but query has M columns` or `prepared statement "" requires N`
-The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host and add `binary_parameters=yes` to `DATABASE_URL`, then redeploy.
+The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host, then redeploy. Do not add `binary_parameters=yes`: with it, `JSONB` writes fail (next section).
+
+### Saving rules or preferences fails with `unsupported jsonb version number` (finding MS5)
+`DATABASE_URL` has `binary_parameters=yes`. Remove the parameter and redeploy. Use the direct host.
 
 ### Callbacks are not arriving (tenant apps, milestone 40b-2)
 - **Nothing is sent:** `ACTIONS_CALLBACK_SECRET` is unset (no sender is registered) or this process has `DISPATCHER_ENABLED=false` (the start-up log warns). Callbacks run only on the Go dispatcher.
@@ -149,6 +152,21 @@ Start-up fails if `REDIS_URL` is set and unreachable. At runtime the service kee
 
 A Redis that hangs can slow `standard` and `background` events for some seconds. The dedup check does not delay a `critical` event for more than 250 ms. This applies to `redis://` and to `rediss://` (TLS). The service then writes the same warn log and sends the event.
 
+### The database restarts or fails over
+Requests fail for a short time with `500` or `503`. The dispatcher and the attention worker try again, and queued jobs stay in the database. A `critical` event is sent inline, or the sender gets a `5xx` and must send it again. Delivery of a `critical` event is at least once.
+
+### Start-up is slow or waits after an upgrade (milestone 49a)
+The service builds the missing indexes of the large tables before it listens. A second replica waits for the first one. A start also waits while any index build runs in the database. Look at the progress:
+
+```sql
+SELECT pid, phase, blocks_done, blocks_total FROM pg_stat_progress_create_index WHERE datname = current_database();
+```
+
+A build waits for transactions that started before it. Find a long one in `pg_stat_activity` (`xact_start`). Do not use `CREATE INDEX` without `CONCURRENTLY` on a live table.
+
+### Log shows `index build failed`
+The service runs, but some queries are slower. The next start removes the invalid index and builds it again. You can also run `./migrate`. A `statement_timeout` on the database role stops a long build; remove it for the role that migrates.
+
 ### Database is full or slow
 Retention deletes events older than `EVENT_RETENTION` (default 90 days) every hour. Lower it, or investigate with `pg_stat_activity`.
 
@@ -190,6 +208,19 @@ Check `NOTIFY_STANDARD_CHANNELS` (empty means standard events are only recorded)
 
 ### Signing in and accounts
 Set `AUTH_BOOTSTRAP_EMAIL` and `AUTH_BOOTSTRAP_PASSWORD` once to create the first admin (nothing happens if an account already exists). People then sign in at the console; admins add others under Users & Access. A person who is locked out waits fifteen minutes; an admin can reset their password. If the only admin is lost, add a new database row or start a fresh service with the bootstrap settings and an empty `users` table. List the console's origin in `CORS_ALLOWED_ORIGINS`. Put the console and the service on one site, so the default `AUTH_COOKIE_SAMESITE=lax` works ([one site](deployment.md#console-and-api-on-one-site)). `none` is only for two sites; it forces `Secure` and the service logs a warning at start-up.
+
+### Reset or verification emails do not arrive (milestone 47a)
+1. Read `GET /api/auth/status`. If `passwordReset` is `false`, set `CONSOLE_URL` and an email provider.
+2. Search the logs for `account mail failed`. The line shows the `stage` and, for SMTP, the `smtp_code`.
+3. Search the logs for `account mail dropped`. It shows that too many mails wait.
+4. Examine the SMTP or Novu settings. Send a test on the Channels screen.
+5. Tell the person to wait one hour. An account gets a maximum of three reset mails and three verification mails in one hour.
+
+The service sends no mail to a disabled or rejected account. It sends no reset mail to a single sign-on account. The request answers `202` in all these cases.
+
+A person can find that a different person made an account with their address. Tell the person to use "Forgot your password?". The reset gives the account to the owner of the mailbox. Examine the request before you approve it.
+
+With `AUTH_EMAIL_VERIFICATION=required`, a person without the mail stays `unverified`. Set the value to `off` to let approved people sign in.
 
 ### Single sign-on (Microsoft Entra ID)
 Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the service log, never in the address.
@@ -237,86 +268,14 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
      - Both services read the same Secret.
 5. Verify: `/health` is 200, then send a signed test webhook.
 
-**Upgrade to milestone 43b.** The migration builds the index `events_tenant_created_id_idx`.
+**Upgrade across milestones 40b, 43b, 43c and 43d (from 49a).** The service builds the eight indexes of these milestones with `CREATE INDEX CONCURRENTLY`. Writes continue during the build. You do not have to build them by hand.
 
-- The migration is one transaction. Its `ALTER TABLE events` statements lock the table until the commit.
-- Thus all reads and writes of `events` wait, not only writes. This includes the duplicate check of a critical event on an old replica.
-- The wait lasts for the full migration. The index build adds about 0.7 seconds for each 100,000 events (measured on a test machine). The build occurs one time.
-- A waiting request can reach its time limit and fail. GitHub does not send a failed webhook again automatically.
+- The service builds them before it listens. With more than 1 million events, run `./migrate` as a one-off job before the rollout. The old version continues to serve during the build.
+- The migration transaction before the build is short. Its `ALTER TABLE` statements lock the table until the commit.
+- The [milestone record](milestones/milestone-49.md#lock-time-measurements) gives the measured times.
+- If a build fails, see "Log shows `index build failed`".
 
-To prevent the long wait, build the index before the upgrade. The old version continues to work during this build.
-
-1. Run this statement outside a transaction. Do not change the definition:
-
-   ```sql
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_tenant_created_id_idx
-     ON events (tenant_id, created_at DESC, id COLLATE "C" DESC);
-   ```
-
-2. Make sure that the index is valid. The result must be `t`:
-
-   ```sql
-   SELECT indisvalid FROM pg_index WHERE indexrelid = 'events_tenant_created_id_idx'::regclass;
-   ```
-
-3. If the result is `f`, the build failed. Run `DROP INDEX CONCURRENTLY events_tenant_created_id_idx;` and do step 1 again. The migration does not repair an invalid index.
-4. Upgrade the service. The migration finds the index and does not build it again. The short lock of each migration stays.
-
-**Upgrade to milestone 43d.** The migration builds three smaller indexes in the same transaction. On a test machine with 100,000 events, the two indexes of `events` took 0.25 seconds. For a large database, build them before the upgrade. Run each statement outside a transaction:
-
-```sql
-CREATE INDEX CONCURRENTLY IF NOT EXISTS events_merged_into_idx ON events (merged_into) WHERE merged_into IS NOT NULL;
-CREATE INDEX CONCURRENTLY IF NOT EXISTS events_repository_idx ON events (tenant_id, repository, created_at DESC);
-CREATE INDEX CONCURRENTLY IF NOT EXISTS event_trail_at_idx ON event_trail (at DESC);
-```
-
-Then make sure that each index is valid, as in step 2 above.
-
-**Upgrade to milestone 43c.** The migration builds the indexes `events_trace_steps_idx`, `events_held_idx` and `events_source_idx`.
-
-- The wait is as for milestone 43b. The three builds add about 1.8 seconds for each 100,000 events (measured on a test machine).
-
-To prevent the long wait, build the indexes before the upgrade.
-
-1. Run each statement outside a transaction. Do not change the definitions:
-
-   ```sql
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_trace_steps_idx
-     ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL;
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_held_idx
-     ON events (tenant_id, created_at)
-     WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical';
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_source_idx
-     ON events (tenant_id, source, created_at DESC);
-   ```
-
-2. Make sure that each index is valid. Each result must be `t`:
-
-   ```sql
-   SELECT indexrelid::regclass, indisvalid FROM pg_index
-    WHERE indexrelid::regclass::text IN ('events_trace_steps_idx', 'events_held_idx', 'events_source_idx');
-   ```
-
-3. If a result is `f`, run `DROP INDEX CONCURRENTLY` for that index. Then do step 1 again.
-4. Upgrade the service.
-
-**Upgrade to milestone 50b.** The migration builds the index `events_agent_idx`. Writes wait while it builds. To prevent the long wait, build the index before the upgrade.
-
-1. Run this statement outside a transaction. Do not change the definition:
-
-   ```sql
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_agent_idx
-     ON events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL;
-   ```
-
-2. Make sure that the index is valid. The result must be `t`:
-
-   ```sql
-   SELECT indisvalid FROM pg_index WHERE indexrelid = 'events_agent_idx'::regclass;
-   ```
-
-3. If the result is `f`, run `DROP INDEX CONCURRENTLY events_agent_idx`. Then do step 1 again.
-4. Upgrade the service.
+**Upgrade to milestone 50b.** The service builds the index `events_agent_idx` with `CREATE INDEX CONCURRENTLY`, as the indexes above. Writes continue during the build. You do not have to build it by hand. With more than 1 million events, run `./migrate` as a one-off job before the rollout.
 
 ## Backup and recovery
 

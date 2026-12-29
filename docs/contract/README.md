@@ -24,11 +24,13 @@ Files 28 to 31 (milestones 41 and 42) run on both services:
   - It checks the key, 405 with `Allow: GET`, and each query error text.
   - It checks the totals, the attention summary, the top lists and the timeline after a standard, a repeated, a critical and a background webhook. It does not compare times.
 
-`34-agents.json` (milestone 50b) is **Go only**. It checks the agent registry: discovery without registration, registration, the statuses and the errors.
+`37-agents.json` (milestone 50b) is **Go only**. It checks the agent registry: discovery without registration, registration, the statuses and the errors.
 
 `33-rate-limits.json` (milestone 45d) is **Go only** until milestone 45e. It sets `RATE_LIMIT_PER_MINUTE=2`. It checks `429` with `Retry-After` on each limited route group, `401` before `429`, no limit on `/health`, and a critical webhook that is `sent` while `/api/events` is over its limit.
 
-Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. A new contract file takes the next number, 34.
+Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. Files `34-password-reset.json` and `35-password-reset-off.json` (milestone 47a) are **Go only** until phase 47b. They check the refusals, the same `202` answer for each email, the `503` answers and the new `status` fields. Each service tests the successful path with a false mailer.
+
+A new contract file takes the next number, 36.
 
 ## Environment both services run with
 
@@ -105,7 +107,7 @@ Milestone 40 is Go only by the owner's decision, so its contract files cannot pa
 - Go's `TestContract` ignores the key and replays the file.
 - Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (`ContractTest`: 32 tests run, 11 skipped: 10 files and 1 step), never as passed and never silently absent.
 
-Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`, `34-agents.json`. `33-rate-limits.json` is also Go only, until milestone 45e. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`, `37-agents.json`. `33-rate-limits.json` is also Go only, until milestone 45e. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
 
 ## Shared fixtures
 

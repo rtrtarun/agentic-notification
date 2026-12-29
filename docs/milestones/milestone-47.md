@@ -2,18 +2,18 @@
 
 Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each phase is one PR. The PR targets `master`. Work stops after each phase for review.
 
-**State (2026-12-27): phase 47g is merged. Phase 47h is built and waits for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
+**State (2026-12-28): phases 47g and 47h are merged. Phase 47a is built and waits for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
 
 | Phase | Scope | Services | Status |
 |---|---|---|---|
-| 47a | Password reset and email verification | Go, console | not started |
+| 47a | Password reset and email verification | Go, console | built. Waits for review (branch `feature/m47a-password-reset`) |
 | 47b | The same in Java | Java | not started |
 | 47c | Single sign-on in Java | Java | not started |
 | 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | not started. Needs the Slack app scope (owner action D2) |
 | 47e | Personal digests on each person's schedule | Go | not started |
 | 47f | App users' preferences and digests | Go | waits for Taskify (D6) |
 | 47g | Component test harness for the console | console | merged |
-| 47h | Rule predicates and per-rule channels on the Rules screen | console | built. Waits for review (branch `feature/m47h-rule-predicates-ui`) |
+| 47h | Rule predicates and per-rule channels on the Rules screen | console | merged |
 | 47i | My preferences, my digest, channels | console | not started |
 | 47j | Translations for the screens added since milestone 16 | console | not started |
 
@@ -107,6 +107,71 @@ Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each ph
 
 ---
 
+## Phase 47a: what was built
+
+### Goals
+- A person who forgot the password gets a link by email and sets a new password. All sessions of the person end.
+- With `AUTH_EMAIL_VERIFICATION=required`, a self sign-up verifies its address before sign-in.
+- No answer and no log shows if an email has an account.
+
+### What was built
+- **Go:** `pkg/auth/tokens.go` (the four operations), `pkg/auth/mailer.go` (the sender), four routes and the new `status` fields.
+- **Console:** the "Forgot your password?" form, the reset screen, the verification screen, the `unverified` sign-in state and a badge for unverified users.
+- **Contract:** files `34-password-reset.json` and `35-password-reset-off.json` (Go only until 47b).
+- **Local tools:** an optional Compose profile `mail` with Mailpit (owner decision Q10).
+
+### Database changes
+The changes are additive and you can run them again.
+- `users.email_verified BOOLEAN NOT NULL DEFAULT TRUE`. Current rows and Java rows are verified.
+- New table `auth_tokens` (token hash, user, purpose, expiry, use time) with an index.
+- The retention loop deletes tokens that were used or expired more than seven days ago. It does this also when event retention is off.
+
+### Decisions made while building
+- **Pending accounts get mail.** The plan says that they get no mail. A new sign-up is pending, so it must get the verification link. It can also get a reset link (decision C1).
+- **The account search runs after the answer.** The plan moves only the send. This change also makes the answer time the same.
+- **Two new store operations change one field each.** `SetPassword` and `SetEmailVerified` prevent a lost update from an admin edit. `UpdateUser` does not change `email_verified`.
+- **The mail limit is in the database.** It holds with more than one replica. It counts the reset mails and the verification mails separately (decision C1).
+- **The service ignores `required` without mail settings.** The plan says that both features are off. The service writes a warning at start-up.
+- **Account mail has no agent footer** in SMTP messages.
+- **The console shows a badge** "Email not verified" on the Users screen.
+
+### Tests
+- Go: unit tests for tokens, limits, account states, the sender and the routes. The store contract runs on the memory store and on PostgreSQL.
+- A test stops the mail sender and then sends a critical webhook. The service sends the event immediately.
+- A test reads the logs and finds no token, address or password.
+- Web: tests for `lib/auth`, the two link screens and the sign-in states.
+
+Results on 2026-12-28:
+- `go test ./...` passes and `golangci-lint` reports 0 issues. `-race` did not run, because this computer has no C compiler.
+- `go test -tags integration ./...` ran on PostgreSQL 16. One `pipeline` test had a query cancel. The package passed on the second run.
+- `npm test`: 293 tests in 32 files pass. `npm run build` passes.
+- A test with the service, PostgreSQL and Mailpit passed: reset, second use, old session, verification and logs.
+- Coverage: `auth` 89.6% (with PostgreSQL), `server` 86.6%, `delivery` 83.0%, `config` 95.3%.
+- `govulncheck` and the Java tests did not run.
+
+### Not done in this phase
+- The Java service (phase 47b).
+- Translations of the new text (phase 47j).
+
+### Owner decisions (2026-12-28)
+- **C1: no more protection against a sign-up with the address of a different person now.** The condition: the owner of the mailbox can take the account back with a password reset.
+  - The first build did not do this. A pending account got no reset mail, and a reset did not verify the address.
+  - Now a pending account can reset its password. A reset marks the address as verified, stops the old password and ends all sessions.
+  - Disabled and rejected accounts cannot reset.
+  - Each purpose now has its own limit of three mails in one hour. Thus requests for verification links cannot stop a reset mail.
+  - Tests: `TestResetGivesASquattedAccountBackToTheMailboxOwner` and `TestResetEndsTheSessionOfASquatter`.
+- **C2: an admin approval does not verify the address.** This is correct. No change.
+- **C3: the limits for each client address.** After this phase and phase 45c (trusted proxy, PR #104) are merged, the 47a limits use the client address from 45c. This is not built yet. Until then, all people behind a proxy share one limit.
+
+### Review checklist
+- [ ] With Mailpit, a reset link sets a new password and ends old sessions.
+- [ ] A second use of the link gets `400`.
+- [ ] With `required`, a new sign-up cannot sign in before the link.
+- [ ] Sign up with an address, then reset its password. The first password does not work.
+- [ ] An unknown email and a known email get the same answer.
+
+---
+
 ## Milestone 47 phases not yet built
 
-47a to 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.
+47b to 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.

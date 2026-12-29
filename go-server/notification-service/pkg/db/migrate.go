@@ -39,7 +39,7 @@ func Connect(ctx context.Context, databaseURL string, pool PoolConfig) (*sql.DB,
 }
 
 // migrationLockID is an arbitrary application-wide key for the migration advisory lock.
-const migrationLockID = 727274
+const migrationLockID = "727274"
 
 // Beginner starts a transaction; *sql.DB satisfies it.
 type Beginner interface {
@@ -49,15 +49,20 @@ type Beginner interface {
 // MigrateLocked runs Migrate in one transaction holding a Postgres advisory lock,
 // so replicas starting together migrate one at a time and a failure rolls back
 // instead of leaving a half-applied schema (Postgres DDL is transactional).
+//
+// It also waits until no index build runs in this database. A schema statement queued behind
+// a concurrent index build would block every new write to that table. The wait polls: a
+// statement that blocks on the lock keeps a snapshot, and the index build would wait for it.
+// The advisory lock is transaction scoped, so a transaction-mode connection pooler allows it.
 func MigrateLocked(ctx context.Context, db Beginner) error {
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return fmt.Errorf("begin migration: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLockID); err != nil {
-		return fmt.Errorf("acquire migration lock: %w", err)
+	if err := pollLock(ctx, tx, tryMigrationLockNoBuild); err != nil {
+		return err
 	}
 	if err := Migrate(ctx, tx); err != nil {
 		return err
@@ -194,6 +199,18 @@ func Migrate(ctx context.Context, db Execer) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id)`,
+		// Account email links (milestone 47a). See pkg/auth. Current rows are verified. Rows that Java
+		// adds without the column are also verified. The table holds only the SHA-256 of a token.
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE`,
+		`CREATE TABLE IF NOT EXISTS auth_tokens (
+			token_hash TEXT PRIMARY KEY,
+			user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			purpose    TEXT NOT NULL CHECK (purpose IN ('verify_email','reset_password','invite')),
+			expires_at TIMESTAMPTZ NOT NULL,
+			used_at    TIMESTAMPTZ,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE INDEX IF NOT EXISTS auth_tokens_user_idx ON auth_tokens (user_id, purpose, created_at DESC)`,
 		// What people said about notifications, and the always/never choices that came from it.
 		// See pkg/feedback and pkg/overrides.
 		`CREATE TABLE IF NOT EXISTS feedback (
@@ -347,9 +364,6 @@ func Migrate(ctx context.Context, db Execer) error {
 		// tenant_id, user_id and action; the Java service does not name these columns.
 		`ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''`,
-		// The attribution lookup of POST /v1/feedback (latest notification of a person for a task),
-		// owned by pkg/event.
-		`CREATE INDEX IF NOT EXISTS events_tenant_task_idx ON events (tenant_id, recipient_id, (payload->>'taskId'), created_at DESC) WHERE recipient_id IS NOT NULL`,
 
 		// One callback URL per tenant (milestone 40b-2), owned by pkg/callbacks. The signing
 		// secret is a deployment setting, never stored here.
@@ -381,22 +395,6 @@ func Migrate(ctx context.Context, db Execer) error {
 		// no CHECK constraint, so the new value needs none; the Java service does not name the column.
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ`,
 
-		// The keyset order of the console's event pages (milestone 43b), owned by pkg/event. Ids
-		// compare byte-wise (COLLATE "C"), so every database collation and the memory store give one
-		// order. The index is built inside the migration transaction: writes wait while it builds.
-		`CREATE INDEX IF NOT EXISTS events_tenant_created_id_idx ON events (tenant_id, created_at DESC, id COLLATE "C" DESC)`,
-
-		// The inbox in SQL (milestone 43d), owned by pkg/inbox: the repeat count of an original, the
-		// related events of one repository, and the newest user actions.
-		`CREATE INDEX IF NOT EXISTS events_merged_into_idx ON events (merged_into) WHERE merged_into IS NOT NULL`,
-		`CREATE INDEX IF NOT EXISTS events_repository_idx ON events (tenant_id, repository, created_at DESC)`,
-		`CREATE INDEX IF NOT EXISTS event_trail_at_idx ON event_trail (at DESC)`,
-		// Traces, digests and integrations (milestone 43c), owned by pkg/event. All three are
-		// built inside the migration transaction: writes wait while they build.
-		`CREATE INDEX IF NOT EXISTS events_trace_steps_idx ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL`,
-		`CREATE INDEX IF NOT EXISTS events_held_idx ON events (tenant_id, created_at) WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical'`,
-		`CREATE INDEX IF NOT EXISTS events_source_idx ON events (tenant_id, source, created_at DESC)`,
-
 		// Registered agents per tenant (milestone 50b), owned by pkg/agents. The list is only
 		// descriptive: ingestion does not read it. The Java service does not name this table.
 		`CREATE TABLE IF NOT EXISTS agents (
@@ -412,9 +410,6 @@ func Migrate(ctx context.Context, db Execer) error {
 			updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			PRIMARY KEY (tenant_id, name)
 		)`,
-		// The activity of the discovered agents, read by pkg/event. It is built inside the
-		// migration transaction: writes wait while it builds.
-		`CREATE INDEX IF NOT EXISTS events_agent_idx ON events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

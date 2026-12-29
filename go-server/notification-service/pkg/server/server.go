@@ -82,12 +82,14 @@ type Server struct {
 	dispatcher      *delivery.Dispatcher
 	smsGateway      sms.Gateway
 	auth            *auth.Service
-	oidc            *auth.OIDC
-	authSecret      []byte
-	eventRepo       event.Repository
-	sqlDB           *sql.DB
-	inbox           *inbox.Service
-	insights        *insights.Service
+	// mailSender sends password reset and verification links. It is nil if the two features are off.
+	mailSender *auth.MailSender
+	oidc       *auth.OIDC
+	authSecret []byte
+	eventRepo  event.Repository
+	sqlDB      *sql.DB
+	inbox      *inbox.Service
+	insights   *insights.Service
 	// agents is the agent registry. It only describes agents; the pipeline does not read it.
 	agents        *agents.Service
 	rules         *rules.Service
@@ -417,10 +419,16 @@ func (s *Server) initEventRepository(ctx context.Context) (event.Repository, err
 		s.logger.Info("connected to PostgreSQL; migrations skipped (MIGRATE_ON_START=false)")
 		return event.NewPostgresRepository(sqlDB), nil
 	}
-	if err := migrate(ctx, sqlDB); err != nil {
+	s.logger.Info("connected to PostgreSQL; running migrations")
+	if err := db.MigrateLocked(ctx, sqlDB); err != nil {
 		return nil, err
 	}
-	s.logger.Info("connected to PostgreSQL and ran migrations")
+	// The indexes make queries faster and nothing needs them to be correct, so a failed build
+	// does not stop the service.
+	if err := db.BuildIndexes(ctx, sqlDB); err != nil {
+		s.logger.Warn("index build failed; the next start tries again", "error", err)
+	}
+	s.logger.Info("ran migrations")
 	return event.NewPostgresRepository(sqlDB), nil
 }
 
@@ -483,10 +491,6 @@ func (s *Server) initTenantRuleStore() rules.TenantStore {
 		return rules.NewMemoryTenantStore()
 	}
 	return rules.NewPostgresTenantStore(s.sqlDB)
-}
-
-func migrate(ctx context.Context, sqlDB *sql.DB) error {
-	return db.MigrateLocked(ctx, sqlDB)
 }
 
 // connectRedis opens the shared Redis client once, for every feature that needs it
@@ -595,6 +599,7 @@ func (s *Server) drainBackground() {
 // closeAll releases the resources opened by NewServer, joining any errors.
 func (s *Server) closeAll() error {
 	s.drainBackground()
+	s.drainMail()
 	var errs []error
 	for _, closeFn := range s.closers {
 		errs = append(errs, closeFn())

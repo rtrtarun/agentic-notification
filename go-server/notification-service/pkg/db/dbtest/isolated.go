@@ -55,7 +55,7 @@ func OpenIsolatedURL(t testing.TB) (*sql.DB, string) {
 		t.Fatalf("connect to test database: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := db.MigrateLocked(ctx, conn); err != nil {
+	if err := db.MigrateAll(ctx, conn); err != nil {
 		t.Fatalf("migrate test database: %v", err)
 	}
 	return conn, address.String()

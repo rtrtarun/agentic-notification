@@ -3,6 +3,7 @@ import { useApp } from '../app/AppState'
 import { loginFailureKey, ssoOutcome, type AuthClient, type AuthStatus, type Identity, type LoginFailure } from '../lib/auth'
 import { useI18n } from '../lib/i18n/I18nContext'
 import { Appearance } from './Appearance'
+import { ForgotPasswordForm } from './ForgotPasswordForm'
 import { SignUpForm } from './SignUpForm'
 
 interface LoginPageProps {
@@ -23,11 +24,12 @@ function hostOf(url: string): string {
 export function LoginPage({ client, onSignedIn }: LoginPageProps) {
   const { t } = useI18n()
   const { settings, openSettings } = useApp()
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin')
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<LoginFailure | null>(null)
+  const [resent, setResent] = useState(false)
   const [status, setStatus] = useState<AuthStatus | null>(null)
   const ssoProblem = ssoOutcome(window.location.search)
 
@@ -45,6 +47,7 @@ export function LoginPage({ client, onSignedIn }: LoginPageProps) {
     if (busy) return
     setBusy(true)
     setError(null)
+    setResent(false)
     try {
       onSignedIn(await client.login(email.trim(), password))
     } catch (err) {
@@ -52,6 +55,15 @@ export function LoginPage({ client, onSignedIn }: LoginPageProps) {
       setPassword('')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const resend = async () => {
+    try {
+      await client.resendVerification(email.trim())
+      setResent(true)
+    } catch (err) {
+      setError(loginFailureKey(err))
     }
   }
 
@@ -66,7 +78,9 @@ export function LoginPage({ client, onSignedIn }: LoginPageProps) {
       </header>
       <main className="welcome auth-card" aria-labelledby="login-title">
         {mode === 'signup' ? (
-          <SignUpForm client={client} onBack={() => setMode('signin')} />
+          <SignUpForm client={client} onBack={() => setMode('signin')} verify={status?.emailVerification === 'required'} />
+        ) : mode === 'forgot' ? (
+          <ForgotPasswordForm client={client} initialEmail={email} onBack={() => setMode('signin')} />
         ) : (
           <>
             <h1 id="login-title" className="welcome-title">
@@ -103,6 +117,17 @@ export function LoginPage({ client, onSignedIn }: LoginPageProps) {
                   {t(`auth.error.${error}`)}
                 </p>
               )}
+              {error === 'unverified' && (
+                <p className="hint span-all" role="status">
+                  {resent ? (
+                    t('auth.resent')
+                  ) : (
+                    <button type="button" className="link-button" onClick={() => void resend()}>
+                      {t('auth.resend')}
+                    </button>
+                  )}
+                </p>
+              )}
               <div className="form-actions span-all">
                 <button type="submit" className="button button-primary" disabled={busy || email.trim() === '' || password === ''}>
                   {busy ? t('auth.signingIn') : t('auth.signIn')}
@@ -110,6 +135,13 @@ export function LoginPage({ client, onSignedIn }: LoginPageProps) {
               </div>
             </form>
 
+            {status?.passwordReset && (
+              <p className="hint">
+                <button type="button" className="link-button" onClick={() => setMode('forgot')}>
+                  {t('auth.forgot')}
+                </button>
+              </p>
+            )}
             {signupOn && (
               <p className="hint">
                 {t('signup.prompt')}{' '}

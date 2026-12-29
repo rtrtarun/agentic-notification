@@ -28,12 +28,12 @@ This page is the full list for the Go service. Production values are in the [dep
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | none (in memory) | PostgreSQL connection string. Migrations run at start under an advisory lock. Without it everything is lost on restart |
+| `DATABASE_URL` | none (in memory) | PostgreSQL connection string. Migrations run at start under an advisory lock; the Go service then builds the indexes of the large tables with `CREATE INDEX CONCURRENTLY`. For a managed database use `sslmode=verify-full` (see [deployment](deployment.md#managed-postgresql-and-redis-milestone-49a)). Without it everything is lost on restart |
 | `MIGRATE_ON_START` | `true` | The Go service creates or updates the schema when it starts. Set `false` when the service runs with a database role without DDL rights. Then run `cmd/migrate` with the owner role before each rollout (Go first). See [deployment.md](deployment.md#least-privilege-database-roles-milestone-49h) |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size |
 | `DB_CONN_MAX_LIFETIME` | `30m` | Recycle connections after this long |
 | `EVENT_RETENTION` | `2160h` (90 days) | Events older than this are deleted hourly. `0` disables retention. Keep it at 7 days or more when action links are on. Go and Java both delete (Java since 43a). On a shared database, set the same value on both |
-| `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
+| `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open. `rediss://` uses TLS; both services check the certificate and the host name |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate |
 | `RULES_PATH` | built-in rules | YAML policy rules (attention classes are validated) |
 | `CONFIG_REFRESH_INTERVAL` | `10s` | How often a replica reloads the rules, the overrides and (Go only) the workspace preferences from the store. `0` turns the reload off; then a change on one replica reaches the others at their restart. Minimum `1s`. Both services |
@@ -74,12 +74,14 @@ This page is the full list for the Go service. Production values are in the [dep
 | `ATTENTION_PROVIDER` | `heuristic` | `heuristic`, `ollama` or `claude`. A model that fails falls back to the heuristic; see `GET /api/attention/status`. Tenant (`/v1/`) events always use the heuristic |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | none | When the provider is `ollama` |
 | `ANTHROPIC_API_KEY` | none | Required when the provider is `claude` |
-| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name |
+| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name. The model must accept disabled thinking; see [Language models](deployment.md#language-models-milestone-49b-go-only) |
 | `ATTENTION_TIMEOUT` | `5s` | Deadline for one model call |
 | `ATTENTION_MAX_CALLS_PER_MIN` | `60` | Rate cap on model calls |
 | `ATTENTION_BUDGET_PER_HOUR` | `10` | Standard interruptions per rolling hour; `0` turns the budget off. Events over it are held for the digest, never dropped |
 | `ATTENTION_ASYNC` | `false` | Move the attention step to a background worker, off the ingest path |
 | `ATTENTION_WORKER_INTERVAL` | `2s` | How often that worker polls |
+
+Docker Compose gives these model settings from your shell to the Go service: `ATTENTION_PROVIDER`, `OLLAMA_URL`, `OLLAMA_MODEL`, `ANTHROPIC_API_KEY`, `ATTENTION_MODEL`, `ATTENTION_TIMEOUT` and `ATTENTION_MAX_CALLS_PER_MIN`. An empty value gives the default. [Language models](deployment.md#language-models-milestone-49b-go-only) gives the model choice, the timeout, the spend limit and the live checks.
 
 ### Learning
 
@@ -102,12 +104,13 @@ The API key keeps working alongside accounts.
 |---|---|---|
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | none | Creates the first admin, together, only when no account exists |
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. A sign-up gets no session or data until an admin approves it |
+| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address before sign-in. It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. Go only |
 | `AUTH_SESSION_TTL` | `12h` | Session length |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false` |
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Put the console and the service on one site and keep `lax` ([one site](deployment.md#console-and-api-on-one-site)). Use `none` only when they are on different sites. `none` forces `Secure`, Safari can still block the cookie, and Go and Java log a warning at start-up |
 | `AUTH_SECRET` | random at each start | Signs single sign-on state. Set it when single sign-on is on, or a sign-in in progress fails across a restart or between replicas |
 | `PUBLIC_URL` | none | The service's own address, for single sign-on redirects |
-| `CONSOLE_URL` | none | Where single sign-on returns the person to |
+| `CONSOLE_URL` | none | The console address. Single sign-on returns the person to it. Password reset and verification links open it. Without it and an email provider, password reset is off |
 | `ENTRA_TENANT_ID` or `OIDC_ISSUER` | none | Single sign-on with Microsoft Entra ID or any OpenID Connect provider |
 | `OIDC_NAME`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_DOMAINS` | none | The provider's label, client, secret and the email domains allowed in |
 
@@ -153,3 +156,6 @@ The stdio MCP server is a separate binary that calls the service over HTTP.
 |---|---|
 | `TEST_DATABASE_URL` | PostgreSQL for `go test -tags integration`; integration tests skip without it |
 | `TEST_REDIS_URL` | Redis for the integration tests that need it |
+| `CONTRACT_ON_DATABASE` | With any value, the Go contract suite uses PostgreSQL: one new database on the `TEST_DATABASE_URL` server for each contract file |
+| `MIGRATION_LOCK_ROWS` | Row counts, for example `1000000,5000000`, that turn on `TestMigrationLockTime` |
+| `LIVE_DATABASE_URL`, `LIVE_REDIS_URL`, `LIVE_POOLED`, `PRODUCTION_DATABASE_HOST`, `PRODUCTION_REDIS_HOST`, `LIVE_CHECK_ONLY`, `SKIP_JAVA` | Settings of `scripts/verify_managed_db.sh`; the top of the script explains each one |
