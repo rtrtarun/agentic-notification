@@ -31,6 +31,8 @@ tags:
     description: Agent runs, traces and the Model Context Protocol.
   - name: Accounts
     description: Sign-in, sessions, users and the audit log.
+  - name: Workspaces
+    description: Hosted workspaces and their API keys (milestone 50, MVP path). Go only. A workspace key (`ak_...`) reaches only `GET /api/workspace` now. Each other route answers 403 to it.
 
 security:
   - apiKey: []
@@ -1325,6 +1327,104 @@ paths:
       responses:
         '204': {description: The password is changed.}
         '400': {$ref: '#/components/responses/BadRequest'}
+  /api/workspace:
+    get:
+      tags: [Workspaces]
+      summary: The workspace of the caller
+      description: '`hosted` is false for the deployment''s own workspace (`orgId` `default`).'
+      responses:
+        '200': {description: '`{orgId, name, hosted}`.'}
+  /api/orgs:
+    get:
+      tags: [Workspaces]
+      summary: Every hosted organisation (operator)
+      description: An operator is the service key or an admin of the deployment's own workspace.
+      responses:
+        '200': {description: '`{orgs: [...]}`, newest first.'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Workspaces]
+      summary: Make a hosted organisation and its workspace (operator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, maxLength: 100}
+      responses:
+        '201': {description: The organisation.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: '`hosted mode is off`. Set `HOSTED_MODE=on`.', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/orgs/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [Workspaces]
+      summary: One organisation (operator)
+      responses:
+        '200': {description: The organisation.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Workspaces]
+      summary: Change the name or status of an organisation (operator)
+      description: The keys of a `suspended` organisation stop at once. They work again when the status is `active`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string, maxLength: 100}
+                status: {type: string, enum: [active, suspended]}
+      responses:
+        '200': {description: The organisation.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/orgs/{id}/keys:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [Workspaces]
+      summary: The keys of an organisation, with no secrets (operator)
+      responses:
+        '200': {description: '`{keys: [...]}`, newest first.'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [Workspaces]
+      summary: Make a key for the workspace (operator)
+      description: The answer holds the key one time. The service keeps only its SHA-256.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, maxLength: 100}
+      responses:
+        '201': {description: '`{id, prefix, name, key}`.'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/orgs/{id}/keys/{keyId}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: keyId, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Workspaces]
+      summary: Revoke a key (operator)
+      description: The key stops at once. A key of another organisation answers 404.
+      responses:
+        '204': {description: The key is revoked.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/users:
     get:
       tags: [Accounts]

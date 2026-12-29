@@ -8,12 +8,51 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 |---|---|---|---|
 | 50a | Event replay | Go, console | not started |
 | 50b | Agent registry | Go, console | built, awaiting review |
-| 50c | Hosted tenancy foundation | Go; Java refusal | not started |
+| 50c | Hosted tenancy foundation | Go; Java refusal | 50c-lite built, awaiting review |
 | 50d | Workspace console, reads | Go | not started |
 | 50e | Channels and secrets for each workspace | Go | not started |
 | 50f | Workspace console, writes | Go | not started |
 | 50g | Organisation lifecycle, usage metering, soft plan limits | Go | not started |
 | 50h | Billing provider | Go | not started |
+
+## MVP path for hosted sign-up (owner decisions, 2026-12-29)
+
+The owner wants people to sign up and use the hosted service with their own data. The MVP path does this in four pull requests. Each one stops for review. See the owner decisions of 2026-12-29 at the end of the [plan](milestone-50-plan.md#owner-decisions-2026-12-29-mvp-path).
+
+| Step | Scope | Plan phase | Status |
+|---|---|---|---|
+| 1 | Workspaces and a key for each workspace | 50c-lite | built, awaiting review |
+| 2 | Console reads for the workspace of the caller | 50d | not started |
+| 3 | Open sign-up with Google; each new account gets a workspace; account cap | 50d, 50g | not started |
+| 4 | Inbox actions and the pipeline for a hosted workspace | 50f | not started |
+
+## Phase 50c-lite: workspaces and a key for each workspace
+
+### What was built
+
+- **Package `pkg/orgs`.** It has the service, the `Store` interface, a memory store, a PostgreSQL store and one store contract.
+- **Workspaces.** An operator makes a workspace with `POST /api/orgs`. The service makes its console tenant in the same transaction. The workspace id is `org_` and 26 base32 characters. The tenant id is `~` and 26 base32 characters. A `~` id is never a valid external tenant id and is never `default`.
+- **Keys.** A key is `ak_`, 8 characters, `_` and the secret. The service shows the key one time. It keeps only the SHA-256 hash and the prefix. A key is bound to the console tenant of its workspace. The service writes `last_used_at` a maximum of one time in each minute.
+- **Isolation by construction.** A workspace key gets a principal with its workspace and tenant. The principal reaches only the routes in `workspaceRoutes`. In this step that is only `GET /api/workspace`. Each other route answers `403 not available for hosted workspaces yet`. A test walks all the routes in the OpenAPI file with a workspace key. Each later step adds routes to `workspaceRoutes` with isolation tests.
+- **Never an admin.** A workspace principal is never an admin or an operator of the deployment. Its audit actor is `api-key:<keyId>`. It has its own rate limit bucket.
+- **`HOSTED_MODE`.** While it is `off`, `POST /api/orgs` answers `409 hosted mode is off`. The behaviour does not change.
+
+### Database changes
+
+The Go migration adds the tables `orgs`, `tenants` and `api_keys`, and the index `api_keys_org_idx`, at the end of the migration. Each change is additive. The tables are as in the plan, with one difference: the migration does not insert an `orgs` row for `default`. Each statement of the migration must contain `IF NOT EXISTS` (the idempotency test), and the service does not need the row. The deployment's own workspace stays implicit.
+
+### Differences from the plan for 50c
+
+- Keys for a single tenant (`tenantId` in `POST /api/orgs/{id}/keys`) are not in this step. A key is for the console tenant of its workspace.
+- The `/v1` routes do not accept a workspace key yet. They answer `403`. The mapping of external tenant ids for each workspace comes later.
+- The Java start-up refusal is not in this step. Do not run Java on a database that has hosted organisations. `docs/configuration.md` says this.
+- The status `deleted` is in the table but the API accepts only `active` and `suspended`. Deletion comes with 50g.
+
+### Tests
+
+- Unit: ids, names, key creation, hashing, authentication, revocation, suspension, the throttle for `last_used_at`, and hosted mode off.
+- Server: the routes, the operator check, the walk of all routes with a workspace key, keys without `API_KEY`, the rate limit bucket, and that a workspace principal is never an admin.
+- Integration (CI): the store contract on PostgreSQL, isolation with rows from plain SQL, and the schema constraints.
 
 ## Phase 50b: agent registry
 

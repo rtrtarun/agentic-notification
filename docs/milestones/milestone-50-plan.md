@@ -558,3 +558,14 @@ New `pkg/billing` (interface, the chosen provider, store, README), `pkg/server`,
 All recommendations in the open questions above were accepted, with these explicit choices.
 
 - **Accepted as recommended:** D1 replay is a dry run of decisions plus an optional bulk retry of dead letters, never re-sending delivered messages; D2 the agent registry is descriptive and never gates ingestion; D3 organisation containing tenants; D4 hosted features are Go only, Java stays the single-workspace self-hosted implementation; D5 a merchant of record (Paddle or Lemon Squeezy), soft downgrade to free limits, manual suspension; D6 soft plan limits that never refuse ingestion or touch critical events; D7 AES-GCM key from the environment now, KMS later; D8 the launch prerequisites (AWS production, terms, privacy policy, data processing agreement, data residency, pricing page) are the owner's; D9 invite-only organisations first, 7-day deletion grace period; Q10 per-agent keys later; Q11 measure cross-tenant dispatcher fairness in 49f first.
+
+## Owner decisions (2026-12-29): MVP path
+The owner wants people to sign up and use the hosted service with their own data now. These choices change the plan for the MVP path.
+
+- **Open sign-up, not invite-only.** This replaces D9 for the MVP. Anyone can sign up. A setting limits the number of accounts (default 100). The owner can change it.
+- **Sign-in with Google.** Sign-up and sign-in use the existing OIDC support with the owner's own Google OAuth client. The service accepts only an email that Google verified.
+- **Alerts in the app only.** For a hosted workspace, the MVP sends alerts to the in-app inbox only, and urgent alerts too. The inbox is the critical channel for a hosted workspace. Slack and email for each workspace come later (50e).
+- **Deployment rules, read-only.** A new workspace uses the rules of the deployment. The locked critical rules come first. A workspace cannot change rules in the MVP.
+- **Order.** Four pull requests: 50c-lite (workspaces and keys), 50d (reads for the workspace of the caller), sign-up (50d and 50g), then inbox actions and the pipeline for a hosted workspace (50f). See the record in [milestone-50.md](milestone-50.md).
+- **Live service.** A deploy or a migration of the live service is the owner's step. The agent asks first.
+

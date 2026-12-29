@@ -114,6 +114,20 @@ What the web console reads and changes.
 | `GET /api/learning/runs`, `POST /api/learning/runs` (`?wait=true` waits) | key to read, admin to start | Learning runs (milestone 38b) |
 | `GET /api/stream` | key | Server-sent events for live updates |
 
+## Workspaces (milestone 50c-lite, Go only)
+
+| Method and path | Auth | Purpose |
+|---|---|---|
+| `GET /api/workspace` | key, workspace key | `{orgId, name, hosted}`. The deployment's own workspace answers `{"orgId":"default","name":"This deployment","hosted":false}` |
+| `POST /api/orgs` | operator, CSRF | `{name}`: makes a workspace and its console tenant. 201 `{id, name, status, plan, createdAt}`, 400, 403, 409 `hosted mode is off` |
+| `GET /api/orgs` | operator | `{orgs:[...]}`, newest first. 403 |
+| `GET /api/orgs/{id}`, `PATCH /api/orgs/{id}` | operator, CSRF to change | One workspace. `PATCH` takes `{name?, status?}`, with `status` `active` or `suspended`. 400, 403, 404 |
+| `POST /api/orgs/{id}/keys` | operator, CSRF | `{name}`. 201 `{id, name, prefix, key}`. The service shows `key` one time and keeps only its hash. 400, 403, 404 |
+| `GET /api/orgs/{id}/keys` | operator | `{keys:[...]}` with no secrets. 403, 404 |
+| `DELETE /api/orgs/{id}/keys/{keyId}` | operator, CSRF | Revokes the key at once. 204, 403, 404 |
+
+An operator is the `API_KEY` of the environment or an admin of the deployment. A workspace key (`ak_...`) reaches only `GET /api/workspace` now. Each other route answers `403 not available for hosted workspaces yet`.
+
 ## Agents
 
 | Method and path | Auth | Purpose |

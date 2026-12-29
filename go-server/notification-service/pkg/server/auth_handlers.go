@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/auth"
+	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/util"
 )
 
@@ -28,17 +29,48 @@ const (
 
 type principalKey struct{}
 
-// principal is who made a request: a signed-in person, or a service holding the API key.
+// principal is who made a request: a signed-in person, a service holding the API key, or a
+// service holding the key of a hosted workspace.
 type principal struct {
 	user    auth.User
 	session auth.Session
 	service bool
+	// workspace is set only for a hosted workspace (milestone 50, MVP path). Such a principal
+	// reaches only the routes in workspaceRoutes, and only its own workspace's rows.
+	workspace *workspacePrincipal
 }
 
-func (p principal) admin() bool { return p.service || p.user.Role == auth.RoleAdmin }
+// workspacePrincipal is the hosted workspace that a request acts for.
+type workspacePrincipal struct {
+	orgID    string
+	tenantID string
+	keyID    string
+}
+
+// admin reports whether the caller may change the configuration of the deployment's own workspace.
+// A hosted workspace is never an admin of it.
+func (p principal) admin() bool {
+	return p.workspace == nil && (p.service || p.user.Role == auth.RoleAdmin)
+}
+
+// operator reports whether the caller runs the deployment: the env API key, or an admin of the
+// deployment's own workspace. Only an operator manages hosted organisations.
+func (p principal) operator() bool { return p.admin() }
+
+// tenantID is the workspace whose rows the caller may read: its hosted workspace, or the
+// deployment's own workspace.
+func (p principal) tenantID() string {
+	if p.workspace != nil {
+		return p.workspace.tenantID
+	}
+	return event.DefaultTenant
+}
 
 // actor names the caller in the audit trail.
 func (p principal) actor() string {
+	if p.workspace != nil {
+		return apiKeyLabel + ":" + p.workspace.keyID
+	}
 	if p.service {
 		return apiKeyLabel
 	}

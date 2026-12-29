@@ -128,7 +128,7 @@ func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[(len(exec.statements)-scheduleStatements)-7-tenantLearningStatements-reservationStatements-registryStatements]
+	last := exec.statements[(len(exec.statements)-workspaceStatements-scheduleStatements)-7-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
 		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
@@ -153,7 +153,7 @@ func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := (len(exec.statements) - scheduleStatements) - 4 - tenantLearningStatements - reservationStatements - registryStatements // the 40b-1 columns, the 40b-2 and 40b-3 tables and the later statements follow
+	n := (len(exec.statements) - workspaceStatements - scheduleStatements) - 4 - tenantLearningStatements - reservationStatements - registryStatements // the 40b-1 columns, the 40b-2 and 40b-3 tables and the later statements follow
 	want := []string{
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''",
@@ -175,7 +175,7 @@ func TestMigrateAppendsTenantFeedbackStatementsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := (len(exec.statements) - scheduleStatements) - 2 - tenantLearningStatements - reservationStatements - registryStatements // the 40b-2 and 40b-3 tables and the later statements follow
+	n := (len(exec.statements) - workspaceStatements - scheduleStatements) - 2 - tenantLearningStatements - reservationStatements - registryStatements // the 40b-2 and 40b-3 tables and the later statements follow
 	want := []string{
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''",
@@ -194,7 +194,7 @@ func TestMigrateAppendsTenantCallbacksSecondToLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[(len(exec.statements)-scheduleStatements)-2-tenantLearningStatements-reservationStatements-registryStatements]
+	last := exec.statements[(len(exec.statements)-workspaceStatements-scheduleStatements)-2-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_callbacks (",
 		"tenant_id  TEXT PRIMARY KEY",
@@ -225,6 +225,10 @@ const registryStatements = 1
 // scheduleStatements is the number of statements that milestone 48d adds after those.
 const scheduleStatements = 1
 
+// workspaceStatements is the number of statements that the hosted workspaces (milestone 50, MVP
+// path) add after those.
+const workspaceStatements = 4
+
 // TestMigrateAppendsActionTokensUsedLast guards milestone 40b-3: action_tokens_used is the last
 // statement before the 40c-2 ones, keyed by the token's hash, additive and idempotent, and holds no token column.
 func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
@@ -232,7 +236,7 @@ func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[(len(exec.statements)-scheduleStatements)-1-tenantLearningStatements-reservationStatements-registryStatements]
+	last := exec.statements[(len(exec.statements)-workspaceStatements-scheduleStatements)-1-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS action_tokens_used (",
 		"token_hash TEXT PRIMARY KEY",
@@ -256,7 +260,7 @@ func TestMigrateAppendsTenantLearningLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := (len(exec.statements) - scheduleStatements) - reservationStatements - registryStatements
+	n := (len(exec.statements) - workspaceStatements - scheduleStatements) - reservationStatements - registryStatements
 	got := exec.statements[n-tenantLearningStatements : n]
 	want := []string{
 		"ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'learned' CHECK (origin IN ('learned','app'))",
@@ -281,7 +285,7 @@ func TestMigrateAppendsReservationLeaseLast(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	const want = "ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ"
-	if got := exec.statements[(len(exec.statements)-scheduleStatements)-1-registryStatements]; got != want {
+	if got := exec.statements[(len(exec.statements)-workspaceStatements-scheduleStatements)-1-registryStatements]; got != want {
 		t.Errorf("last statement = %q, want %q", got, want)
 	}
 	if strings.Contains(strings.Join(exec.statements, "\n"), "CHECK (decision_status") {
@@ -343,7 +347,7 @@ func TestMigrateAppendsAgentRegistryLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	got := exec.statements[(len(exec.statements)-scheduleStatements)-registryStatements]
+	got := exec.statements[(len(exec.statements)-workspaceStatements-scheduleStatements)-registryStatements]
 	for _, want := range []string{"CREATE TABLE IF NOT EXISTS agents (", "PRIMARY KEY (tenant_id, name)", "CHECK (status IN ('active','retired'))"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the agents statement lacks %q:\n%s", want, got)
@@ -358,7 +362,7 @@ func TestMigrateAppendsScheduleLeasesLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-scheduleStatements]
+	last := exec.statements[len(exec.statements)-workspaceStatements-scheduleStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS schedule_leases (",
 		"name        TEXT PRIMARY KEY",
@@ -367,6 +371,34 @@ func TestMigrateAppendsScheduleLeasesLast(t *testing.T) {
 	} {
 		if !strings.Contains(last, want) {
 			t.Errorf("the schedule_leases statement lacks %q:\n%s", want, last)
+		}
+	}
+}
+
+// TestMigrateAppendsWorkspacesLast guards the hosted workspaces (milestone 50, MVP path): three
+// tables and one index at the end. Each statement is additive.
+func TestMigrateAppendsWorkspacesLast(t *testing.T) {
+	exec := &recordingExecer{}
+	if err := Migrate(context.Background(), exec); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	got := exec.statements[len(exec.statements)-workspaceStatements:]
+	wants := [][]string{
+		{"CREATE TABLE IF NOT EXISTS orgs (", "CHECK (status IN ('active','suspended','deleted'))"},
+		{"CREATE TABLE IF NOT EXISTS tenants (", "REFERENCES orgs(id)", "UNIQUE (org_id, external_id)", "CHECK (kind IN ('console','app'))"},
+		{"CREATE TABLE IF NOT EXISTS api_keys (", "key_hash     TEXT NOT NULL UNIQUE", "revoked_at   TIMESTAMPTZ"},
+		{"CREATE INDEX IF NOT EXISTS api_keys_org_idx ON api_keys (org_id, created_at DESC)"},
+	}
+	for i, want := range wants {
+		for _, part := range want {
+			if !strings.Contains(got[i], part) {
+				t.Errorf("statement %d lacks %q:\n%s", i, part, got[i])
+			}
+		}
+		for _, bad := range []string{"DROP ", "ALTER TABLE"} {
+			if strings.Contains(got[i], bad) {
+				t.Errorf("statement %d is not additive:\n%s", i, got[i])
+			}
 		}
 	}
 }
