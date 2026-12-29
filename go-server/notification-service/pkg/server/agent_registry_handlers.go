@@ -16,10 +16,11 @@ const agentsPrefix = "/api/agents"
 //
 //	GET    /api/agents          registered and discovered agents
 //	GET    /api/agents/{name}   one agent
-//	PUT    /api/agents/{name}   register or change (admin)
+//	PATCH  /api/agents/{name}   register or change the fields in the body (admin)
 //	DELETE /api/agents/{name}   remove the registration (admin)
 //
-// A name can contain "/", so all the text after the prefix is the name.
+// The name of a discovered agent can contain "/", so all the text after the prefix is the name.
+// Handler sends these paths here before the mux, which would redirect "." and "..".
 func (s *Server) agentsHandler(w http.ResponseWriter, r *http.Request) {
 	name, item := strings.CutPrefix(r.URL.Path, agentsPrefix+"/")
 	if !item || name == "" {
@@ -43,8 +44,8 @@ func (s *Server) agentsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		util.WriteJSON(w, http.StatusOK, agent)
-	case http.MethodPut:
-		s.putAgent(w, r, name)
+	case http.MethodPatch:
+		s.patchAgent(w, r, name)
 	case http.MethodDelete:
 		if !s.requireAdmin(w, r) {
 			return
@@ -55,11 +56,11 @@ func (s *Server) agentsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		methodNotAllowed(w, "GET, PUT, DELETE")
+		methodNotAllowed(w, "GET, PATCH, DELETE")
 	}
 }
 
-func (s *Server) putAgent(w http.ResponseWriter, r *http.Request, name string) {
+func (s *Server) patchAgent(w http.ResponseWriter, r *http.Request, name string) {
 	if !s.requireAdmin(w, r) {
 		return
 	}

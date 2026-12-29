@@ -718,10 +718,10 @@ paths:
       responses:
         '200': {description: The agent.}
         '404': {$ref: '#/components/responses/NotFound'}
-    put:
+    patch:
       tags: [Agents]
       summary: Register or change an agent (admin)
-      description: A field that is not in the body keeps its value. A registration does not change how the service handles events.
+      description: 'A partial update. A field that is not in the body keeps its value, and an empty text clears it. The name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`. A registration does not change how the service handles events.'
       requestBody:
         required: true
         content:

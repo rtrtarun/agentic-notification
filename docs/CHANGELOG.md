@@ -4,7 +4,8 @@ Every change to this repository is recorded here, newest first. Milestone-level 
 
 ## Unreleased
 - Milestone 50b: agent registry, Go and console (`feature/m50b-agent-registry`; record: [milestones/milestone-50.md](milestones/milestone-50.md)).
-  - New routes `GET /api/agents` and `GET`, `PUT` and `DELETE /api/agents/{name}`. `PUT` and `DELETE` need an admin.
+  - New routes `GET /api/agents` and `GET`, `PATCH` and `DELETE /api/agents/{name}`. `PATCH` and `DELETE` need an admin. `PATCH` is a partial update.
+  - A name in a registration has 1 to 100 ASCII letters, digits, `.`, `_` or `-`, with a letter or digit first. Other names get `400`.
   - The list has the registered agents and the agents that the events name. Each agent has its last time and the step count, failure count and worst class of the last 24 hours.
   - The registry is only descriptive. It does not change how the service handles an event (owner decision D2). `critical` events do not change.
   - New table `agents` and new index `events_agent_idx`. See [the runbook](runbook.md#deploying) before you upgrade a large database.

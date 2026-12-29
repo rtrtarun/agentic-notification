@@ -33,7 +33,7 @@ For app backends only: the API key as `X-API-Key` or `Authorization: Bearer`; a 
 
 ## Agent registry (milestone 50b)
 
-`agent_registry_handlers.go` serves `/api/agents` and `/api/agents/{name}` (`pkg/agents`). `GET` needs a key or a session. `PUT` and `DELETE` need an admin, and a session also needs CSRF. All the text after the prefix is the name, because a name can contain `/`. The metric label is `/api/agents`. The pipeline does not read the registry.
+`agent_registry_handlers.go` serves `/api/agents` and `/api/agents/{name}` (`pkg/agents`). `GET` needs a key or a session. `PATCH` and `DELETE` need an admin, and a session also needs CSRF. All the text after the prefix is the name, because the name of a discovered agent can contain `/`. `Handler` sends `/api/agents/...` to the handler before the mux, so the mux does not redirect `.` or `..`. The metric label is `/api/agents`. The pipeline does not read the registry.
 
 ## Action links (milestone 40b-3)
 

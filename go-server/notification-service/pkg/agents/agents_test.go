@@ -98,10 +98,6 @@ func TestRegisterValidation(t *testing.T) {
 		name, agent, field string
 		changes            Changes
 	}{
-		{"empty name", "", "name", Changes{}},
-		{"only U+0000", "\x00", "name", Changes{}},
-		{"long name", long, "name", Changes{}},
-		{"bad UTF-8", "\xff", "name", Changes{}},
 		{"display name", "a", "displayName", Changes{DisplayName: &long}},
 		{"owner", "a", "owner", Changes{Owner: &long}},
 		{"team", "a", "team", Changes{Team: &long}},
@@ -118,11 +114,31 @@ func TestRegisterValidation(t *testing.T) {
 	}
 }
 
+func TestRegisterAllowsOnlyTheNamePattern(t *testing.T) {
+	for _, name := range []string{"a", "7", "research-agent", "Bot_2.v1", "a..b", strings.Repeat("a", 100)} {
+		if _, _, err := newService(&fakeActivity{}).Register(context.Background(), "default", name, Changes{}, "a"); err != nil {
+			t.Errorf("%q is refused: %v", name, err)
+		}
+	}
+	for _, name := range []string{
+		"", ".", "..", ".hidden", "-a", "_a", "a/b", "/", "a\\b", "a b", " a", "a:b", "a%2F", "é",
+		"a\x00", "a\x00b", "a\n", "a\tb", "a\x7f", "\xff", strings.Repeat("a", 101),
+	} {
+		s := newService(&fakeActivity{})
+		_, _, err := s.Register(context.Background(), "default", name, Changes{}, "a")
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), ": name must") {
+			t.Errorf("%q: err = %v, want ErrInvalid naming name", name, err)
+		}
+		if list, _ := s.List(context.Background(), "default"); len(list) != 0 {
+			t.Errorf("%q was stored", name)
+		}
+	}
+}
+
 func TestRegisterAcceptsTheLimitsAndRemovesNUL(t *testing.T) {
-	s := newService(&fakeActivity{})
-	name := strings.Repeat("é", 100)
-	d, _, err := s.Register(context.Background(), "default", name+"\x00", Changes{Owner: text("s\x00am"), Description: text(strings.Repeat("x", 500))}, "a")
-	if err != nil || d.Name != name || d.Owner != "sam" {
+	d, _, err := newService(&fakeActivity{}).Register(context.Background(), "default", "a",
+		Changes{Owner: text("s\x00am"), Team: text(strings.Repeat("é", 100)), Description: text(strings.Repeat("x", 500))}, "a")
+	if err != nil || d.Owner != "sam" {
 		t.Fatalf("detail = %+v, %v", d, err)
 	}
 }

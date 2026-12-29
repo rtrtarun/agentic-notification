@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -27,10 +28,16 @@ const (
 const ActivityWindow = 24 * time.Hour
 
 const (
-	// maxName is the limit of /api/events for agentName.
+	// maxName is the limit of /api/events for agentName, and of the short text fields.
 	maxName        = 100
 	maxDescription = 500
 )
+
+// namePattern is the allow-list for the name of a registration: ASCII letters, digits, ".", "_"
+// and "-", with a letter or digit first, and at most maxName characters (owner decision I3,
+// 2026-12-28). /api/events accepts more names. Such an agent stays in the list, but it cannot be
+// registered.
+var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 
 var (
 	// ErrNotFound means the agent is not known.
@@ -149,7 +156,6 @@ func (s *Service) Get(ctx context.Context, tenantID, name string) (Detail, error
 // Register creates or changes a registration, and reports whether it is new. A name or a field
 // that is not correct gives an error that wraps ErrInvalid.
 func (s *Service) Register(ctx context.Context, tenantID, name string, c Changes, actor string) (Detail, bool, error) {
-	name = event.StripNULString(name)
 	if err := validate(name, &c); err != nil {
 		return Detail{}, false, err
 	}
@@ -215,8 +221,8 @@ func storable(name string) bool {
 
 // validate checks the name and the fields, and removes U+0000 from the fields.
 func validate(name string, c *Changes) error {
-	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxName {
-		return fmt.Errorf("%w: name must have 1 to %d characters", ErrInvalid, maxName)
+	if !namePattern.MatchString(name) {
+		return fmt.Errorf("%w: name must have 1 to %d letters, digits, '.', '_' or '-', with a letter or digit first", ErrInvalid, maxName)
 	}
 	for _, f := range []struct {
 		field string

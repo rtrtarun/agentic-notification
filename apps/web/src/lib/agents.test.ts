@@ -52,7 +52,7 @@ describe('the service registry', () => {
     expect(fetchMock.mock.calls.map(([url, init]) => [init?.method ?? 'GET', url])).toEqual([
       ['GET', 'http://svc/api/agents'],
       ['GET', 'http://svc/api/agents/team%2Fbot'],
-      ['PUT', 'http://svc/api/agents/team%2Fbot'],
+      ['PATCH', 'http://svc/api/agents/team%2Fbot'],
       ['DELETE', 'http://svc/api/agents/team%2Fbot'],
     ])
     expect(JSON.parse(fetchMock.mock.calls[2][1]?.body as string)).toEqual(fields)

@@ -28,17 +28,17 @@
     },
     {
       "name": "registration adds the owner and the team",
-      "request": { "method": "PUT", "path": "/api/agents/research-agent", "headers": { "X-API-Key": "contract-key" }, "body": { "displayName": "Research", "owner": "sam", "team": "platform", "description": "reads papers" } },
+      "request": { "method": "PATCH", "path": "/api/agents/research-agent", "headers": { "X-API-Key": "contract-key" }, "body": { "displayName": "Research", "owner": "sam", "team": "platform", "description": "reads papers" } },
       "expect": { "status": 201, "json": { "name": "research-agent", "registered": true, "displayName": "Research", "owner": "sam", "team": "platform", "description": "reads papers", "status": "active", "steps24h": 1 }, "present": ["lastSeenAt"] }
     },
     {
-      "name": "a second PUT changes only the fields that it names",
-      "request": { "method": "PUT", "path": "/api/agents/research-agent", "headers": { "X-API-Key": "contract-key" }, "body": { "status": "retired" } },
+      "name": "PATCH is a partial update: a second PATCH changes only the fields in its body",
+      "request": { "method": "PATCH", "path": "/api/agents/research-agent", "headers": { "X-API-Key": "contract-key" }, "body": { "status": "retired" } },
       "expect": { "status": 200, "json": { "owner": "sam", "team": "platform", "status": "retired" } }
     },
     {
       "name": "an agent can be registered before its first event",
-      "request": { "method": "PUT", "path": "/api/agents/planned-agent", "headers": { "X-API-Key": "contract-key" }, "body": {} },
+      "request": { "method": "PATCH", "path": "/api/agents/planned-agent", "headers": { "X-API-Key": "contract-key" }, "body": {} },
       "expect": { "status": 201, "json": { "name": "planned-agent", "registered": true, "status": "active", "steps24h": 0, "failures24h": 0 }, "absent": ["lastSeenAt", "worstClass24h"] }
     },
     {
@@ -48,8 +48,23 @@
     },
     {
       "name": "a status that is not known is refused",
-      "request": { "method": "PUT", "path": "/api/agents/research-agent", "headers": { "X-API-Key": "contract-key" }, "body": { "status": "paused" } },
+      "request": { "method": "PATCH", "path": "/api/agents/research-agent", "headers": { "X-API-Key": "contract-key" }, "body": { "status": "paused" } },
       "expect": { "status": 400, "json": { "error": "invalid agent: status must be active or retired" } }
+    },
+    {
+      "name": "a name outside the allow-list is refused",
+      "request": { "method": "PATCH", "path": "/api/agents/bad%20name", "headers": { "X-API-Key": "contract-key" }, "body": {} },
+      "expect": { "status": 400, "json": { "error": "invalid agent: name must have 1 to 100 letters, digits, '.', '_' or '-', with a letter or digit first" } }
+    },
+    {
+      "name": "the name .. is refused, not redirected",
+      "request": { "method": "PATCH", "path": "/api/agents/..", "headers": { "X-API-Key": "contract-key" }, "body": {} },
+      "expect": { "status": 400 }
+    },
+    {
+      "name": "PUT is not a method of an agent",
+      "request": { "method": "PUT", "path": "/api/agents/research-agent", "headers": { "X-API-Key": "contract-key" }, "body": {} },
+      "expect": { "status": 405, "json": { "error": "method not allowed" }, "headers": { "Allow": "GET, PATCH, DELETE" } }
     },
     {
       "name": "removing a registration keeps the discovered agent",

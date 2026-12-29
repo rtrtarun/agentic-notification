@@ -113,7 +113,7 @@ export function httpAgents(settings: Settings): AgentsClient {
       return (await (await request(settings, path(name), { signal })).json()) as AgentDetail
     },
     async save(name, fields) {
-      return (await (await request(settings, path(name), { method: 'PUT', body: JSON.stringify(fields) })).json()) as AgentDetail
+      return (await (await request(settings, path(name), { method: 'PATCH', body: JSON.stringify(fields) })).json()) as AgentDetail
     },
     async remove(name) {
       await request(settings, path(name), { method: 'DELETE' })
