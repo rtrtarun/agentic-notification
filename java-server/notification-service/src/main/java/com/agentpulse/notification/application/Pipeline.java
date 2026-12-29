@@ -196,13 +196,30 @@ public final class Pipeline {
     }
 
     private Event handleTraced(Event incoming, Telemetry.SpanContext ctx, Event[] working) {
-        boolean stale = checkRedelivery(incoming.getId());
+        boolean stale = false;
+        RuntimeException readError = null;
+        try {
+            stale = checkRedelivery(incoming.getId());
+        } catch (DuplicateDeliveryException | DeliveryInProgressException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            readError = e; // the class decides what happens, so policy runs first
+        }
 
         Event event = incoming.copy();
-        working[0] = event;
         Telemetry.Span policySpan = Telemetry.start(tracer, ctx, "policy.Evaluate");
         boolean adaptive = applyPolicy(event);
         policySpan.end();
+        // Before dedup: an event that is refused here must leave no dedup entry.
+        if (readError != null) {
+            if (!event.isCritical()) {
+                throw readError;
+            }
+            // A failed read does not stop a critical event: the reservation refuses a repeat while the store accepts
+            // writes. The id only: a store error can quote the event.
+            LOG.warn("duplicate read failed; continuing to the critical reservation event_id={}", event.getId());
+        }
+        working[0] = event;
         Telemetry.Span dedupSpan = Telemetry.start(tracer, ctx, "dedup.Check");
         boolean duplicate = applyDedup(event);
         dedupSpan.end();

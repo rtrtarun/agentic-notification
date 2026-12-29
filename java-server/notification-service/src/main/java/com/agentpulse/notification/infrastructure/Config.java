@@ -3,7 +3,15 @@ package com.agentpulse.notification.infrastructure;
 import com.agentpulse.notification.application.Notify;
 import com.agentpulse.notification.application.Targets;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -124,8 +132,77 @@ public record Config(
         }
     }
 
+    /** The secret settings this service reads. Each one also accepts {@code <NAME>_FILE} (milestone 45g). */
+    static final List<String> SECRET_SETTINGS = List.of("API_KEY", "AUTH_BOOTSTRAP_PASSWORD", "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN", "DATABASE_URL", "GITHUB_WEBHOOK_SECRET", "NOVU_API_KEY", "OTEL_EXPORTER_OTLP_HEADERS",
+            "REDIS_URL", "SLACK_WEBHOOK_URL", "SMS_HTTP_HEADERS", "SMTP_PASSWORD", "TEAMS_WEBHOOK_URL");
+
+    private static final String FILE_SUFFIX = "_FILE";
+    private static final int MAX_SECRET_FILE_BYTES = 64 << 10;
+    private static final String PLACEHOLDER = "change-me";
+    private static final int MIN_API_KEY_LENGTH = 32;
+    private static final List<String> PUBLISHED_DEFAULTS = List.of("local-dev-key", "local-dev-webhook-secret", "contract-key");
+
+    /**
+     * Returns a copy of the settings in which each secret given as {@code <NAME>_FILE} holds the content of that
+     * file, without one trailing newline. The {@code _FILE} names are removed, so a second call changes nothing.
+     * Refuses both forms together, a file that cannot be read, an empty file, the placeholder {@code change-me}
+     * and a database or Redis URL that does not parse. A message names the setting, never a value or a path.
+     */
+    public static Map<String, String> resolveSecrets(Map<String, String> env) {
+        Map<String, String> out = new java.util.HashMap<>(env);
+        for (String name : SECRET_SETTINGS) {
+            String value = env.getOrDefault(name, "");
+            String path = out.remove(name + FILE_SUFFIX);
+            if (path != null && !path.isEmpty()) {
+                if (!value.isEmpty()) {
+                    throw new InvalidConfigException("set " + name + " or " + name + FILE_SUFFIX + ", not both");
+                }
+                value = readSecretFile(name + FILE_SUFFIX, path);
+                out.put(name, value);
+            }
+            if (value.trim().equals(PLACEHOLDER)) {
+                throw new InvalidConfigException(name + " is the placeholder \"" + PLACEHOLDER + "\"; set a real value");
+            }
+            // The URL parser of a driver quotes a bad URL, with its password, in the error. Stop first.
+            if (name.equals("DATABASE_URL") || name.equals("REDIS_URL")) {
+                try {
+                    URI.create(value.trim());
+                } catch (IllegalArgumentException e) {
+                    throw new InvalidConfigException(name + " is not a valid URL");
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String readSecretFile(String setting, String path) {
+        byte[] raw;
+        try (InputStream in = Files.newInputStream(Path.of(path))) {
+            raw = in.readNBytes(MAX_SECRET_FILE_BYTES + 1);
+        } catch (IOException | InvalidPathException e) {
+            // The cause is left out on purpose: its message holds the path, which can be a misplaced value.
+            String reason = e instanceof NoSuchFileException ? "no such file"
+                    : e instanceof AccessDeniedException ? "permission denied" : e.getClass().getSimpleName();
+            throw new InvalidConfigException(setting + " names a file that cannot be read: " + reason);
+        }
+        if (raw.length > MAX_SECRET_FILE_BYTES) {
+            throw new InvalidConfigException(setting + " names a file larger than " + MAX_SECRET_FILE_BYTES + " bytes");
+        }
+        String value = new String(raw, StandardCharsets.UTF_8);
+        if (value.endsWith("\n")) {
+            value = value.substring(0, value.length() - (value.endsWith("\r\n") ? 2 : 1));
+        }
+        if (value.isBlank()) {
+            throw new InvalidConfigException(setting + " names an empty file");
+        }
+        return value;
+    }
+
     /** Reads the settings from a map, normally {@code System.getenv()}. */
-    public static Config load(Map<String, String> env) {
+    public static Config load(Map<String, String> source) {
+        Map<String, String> env = resolveSecrets(source);
         String provider = choice(env, "ATTENTION_PROVIDER", "heuristic", "heuristic", "ollama", "claude");
         if (!provider.equals("heuristic")) {
             throw new InvalidConfigException("ATTENTION_PROVIDER=" + provider
@@ -196,6 +273,18 @@ public record Config(
         List<String> out = new ArrayList<>();
         if ("none".equals(authCookieSameSite)) {
             out.add(CROSS_SITE_COOKIE_WARNING);
+        }
+        if (PUBLISHED_DEFAULTS.contains(apiKey)) {
+            out.add("API_KEY is a published local default; use it only on your own computer");
+        }
+        if (PUBLISHED_DEFAULTS.contains(githubWebhookSecret)) {
+            out.add("GITHUB_WEBHOOK_SECRET is a published local default; use it only on your own computer");
+        }
+        if ("password".equals(smtpPassword)) {
+            out.add("SMTP_PASSWORD is a published local default; use it only on your own computer");
+        }
+        if (!apiKey.isEmpty() && apiKey.length() < MIN_API_KEY_LENGTH) {
+            out.add("API_KEY is shorter than " + MIN_API_KEY_LENGTH + " characters; use a long random value");
         }
         return List.copyOf(out);
     }

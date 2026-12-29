@@ -35,6 +35,12 @@
     {"name": "an open bracket", "trusted": "10.0.0.1", "peer": "10.0.0.1", "forwardedFor": ["[2001:db8::7"], "expected": "10.0.0.1"},
     {"name": "a zone in the header is not an address", "trusted": "10.0.0.1", "peer": "10.0.0.1", "forwardedFor": ["fe80::1%eth0"], "expected": "10.0.0.1"}
   ],
+  "trustAllSettings": [
+    {"value": "0.0.0.0/0", "entry": 1},
+    {"value": "::/0", "entry": 1},
+    {"value": "10.0.0.1,10.1.2.3/0", "entry": 2},
+    {"value": "10.0.0.0/8,::/0", "entry": 2}
+  ],
   "invalidSettings": [
     {"value": "proxy.example.com", "entry": 1},
     {"value": "10.0.0.1,10.0.0.0/33", "entry": 2},

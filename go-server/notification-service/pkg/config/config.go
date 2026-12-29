@@ -1,4 +1,5 @@
-// Package config loads service configuration from environment variables.
+// Package config loads service configuration from environment variables. A secret setting can
+// also come from a file (see Secret).
 package config
 
 import (
@@ -88,9 +89,15 @@ type Config struct {
 	// AppVersion is the release this build belongs to (APP_VERSION, set by the image build). It is
 	// reported by /health so a running service can be identified without a commit hash.
 	AppVersion string
+	// PersonalDelivery is true when PERSONAL_DELIVERY is on. The service can then create personal jobs
+	// for console people.
+	PersonalDelivery bool
 	// AuthSignup is "off" (default) or "approval": people may ask for an account and
 	// an admin must approve it before it can sign in.
 	AuthSignup string
+	// AuthEmailVerification is "off" (default) or "required". With "required", a self sign-up must
+	// verify its email address. This needs CONSOLE_URL and an email provider.
+	AuthEmailVerification string
 	// AuthSecret signs the short-lived sign-in state. Set it when running several replicas.
 	AuthSecret string
 	// PublicURL is this service's own public address, used to build the identity provider callback.
@@ -204,6 +211,11 @@ func LoadConfig() (*Config, error) {
 		err error
 	)
 
+	secrets, err := loadSecrets()
+	if err != nil {
+		return nil, err
+	}
+
 	port, err := envInt("PORT", DefaultPort, 1, 65535)
 	if err != nil {
 		return nil, err
@@ -275,18 +287,18 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 	cfg.MigrateOnStartDisabled = !migrateOn
-	if err = loadOTLP(&cfg); err != nil {
+	if err = loadOTLP(&cfg, secrets["OTEL_EXPORTER_OTLP_HEADERS"]); err != nil {
 		return nil, err
 	}
 
-	cfg.APIKey = os.Getenv("API_KEY")
-	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
-	cfg.RedisURL = os.Getenv("REDIS_URL")
+	cfg.APIKey = secrets["API_KEY"]
+	cfg.DatabaseURL = secrets["DATABASE_URL"]
+	cfg.RedisURL = secrets["REDIS_URL"]
 	cfg.RulesPath = os.Getenv("RULES_PATH")
 	cfg.DefaultNotifyEmail = os.Getenv("DEFAULT_NOTIFY_EMAIL")
 	cfg.SMTPHost = os.Getenv("SMTP_HOST")
 	cfg.SMTPUsername = os.Getenv("SMTP_USERNAME")
-	cfg.NovuAPIKey = os.Getenv("NOVU_API_KEY")
+	cfg.NovuAPIKey = secrets["NOVU_API_KEY"]
 	cfg.NovuAPIURL = strings.TrimSpace(os.Getenv("NOVU_API_URL"))
 	cfg.NovuWorkflowID = strings.TrimSpace(os.Getenv("NOVU_WORKFLOW_ID"))
 	if cfg.NovuAPIURL != "" {
@@ -299,14 +311,14 @@ func LoadConfig() (*Config, error) {
 			return nil, err
 		}
 	}
-	cfg.SMTPPassword = os.Getenv("SMTP_PASSWORD")
+	cfg.SMTPPassword = secrets["SMTP_PASSWORD"]
 	cfg.SMTPSender = os.Getenv("SMTP_SENDER")
-	cfg.SlackWebhookURL = os.Getenv("SLACK_WEBHOOK_URL")
-	cfg.TeamsWebhookURL = os.Getenv("TEAMS_WEBHOOK_URL")
-	cfg.GitHubWebhookSecret = os.Getenv("GITHUB_WEBHOOK_SECRET")
+	cfg.SlackWebhookURL = secrets["SLACK_WEBHOOK_URL"]
+	cfg.TeamsWebhookURL = secrets["TEAMS_WEBHOOK_URL"]
+	cfg.GitHubWebhookSecret = secrets["GITHUB_WEBHOOK_SECRET"]
 
 	cfg.AuthBootstrapEmail = strings.TrimSpace(os.Getenv("AUTH_BOOTSTRAP_EMAIL"))
-	cfg.AuthBootstrapPassword = os.Getenv("AUTH_BOOTSTRAP_PASSWORD")
+	cfg.AuthBootstrapPassword = secrets["AUTH_BOOTSTRAP_PASSWORD"]
 	if (cfg.AuthBootstrapEmail == "") != (cfg.AuthBootstrapPassword == "") {
 		return nil, errors.New("AUTH_BOOTSTRAP_EMAIL and AUTH_BOOTSTRAP_PASSWORD must be set together")
 	}
@@ -324,13 +336,26 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("invalid AUTH_COOKIE_SAMESITE: %q (use lax, strict or none)", cfg.AuthCookieSameSite)
 	}
 	cfg.AppVersion = envDefault("APP_VERSION", "dev")
+	switch v := strings.ToLower(strings.TrimSpace(envDefault("PERSONAL_DELIVERY", "off"))); v {
+	case "off":
+	case "on":
+		cfg.PersonalDelivery = true
+	default:
+		return nil, fmt.Errorf("invalid PERSONAL_DELIVERY: %q (use off or on)", v)
+	}
 	cfg.AuthSignup = strings.ToLower(strings.TrimSpace(envDefault("AUTH_SIGNUP", "off")))
 	switch cfg.AuthSignup {
 	case "off", "approval":
 	default:
 		return nil, fmt.Errorf("invalid AUTH_SIGNUP: %q (use off or approval)", cfg.AuthSignup)
 	}
-	cfg.AuthSecret = os.Getenv("AUTH_SECRET")
+	cfg.AuthEmailVerification = strings.ToLower(strings.TrimSpace(envDefault("AUTH_EMAIL_VERIFICATION", "off")))
+	switch cfg.AuthEmailVerification {
+	case "off", "required":
+	default:
+		return nil, fmt.Errorf("invalid AUTH_EMAIL_VERIFICATION: %q (use off or required)", cfg.AuthEmailVerification)
+	}
+	cfg.AuthSecret = secrets["AUTH_SECRET"]
 	if cfg.OverridesAdminOnly, err = envBool("OVERRIDES_ADMIN_ONLY"); err != nil {
 		return nil, err
 	}
@@ -340,7 +365,7 @@ func LoadConfig() (*Config, error) {
 	cfg.OIDCIssuer = strings.TrimSpace(os.Getenv("OIDC_ISSUER"))
 	cfg.OIDCName = strings.TrimSpace(os.Getenv("OIDC_NAME"))
 	cfg.OIDCClientID = strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID"))
-	cfg.OIDCClientSecret = os.Getenv("OIDC_CLIENT_SECRET")
+	cfg.OIDCClientSecret = secrets["OIDC_CLIENT_SECRET"]
 	cfg.OIDCAllowedDomains = envList("OIDC_ALLOWED_DOMAINS", "")
 
 	cfg.SMSGateway = strings.ToLower(strings.TrimSpace(os.Getenv("SMS_GATEWAY")))
@@ -352,7 +377,7 @@ func LoadConfig() (*Config, error) {
 	cfg.SMSRecipients = envList("SMS_RECIPIENTS", "")
 	cfg.SMSHTTPURL = os.Getenv("SMS_HTTP_URL")
 	cfg.SMSHTTPBody = os.Getenv("SMS_HTTP_BODY")
-	if cfg.SMSHTTPHeaders, err = parseHeaders(os.Getenv("SMS_HTTP_HEADERS")); err != nil {
+	if cfg.SMSHTTPHeaders, err = parseHeaders(secrets["SMS_HTTP_HEADERS"]); err != nil {
 		return nil, err
 	}
 	if cfg.SMSDailyLimit, err = envInt("SMS_DAILY_LIMIT", defaultSMSDailyLimit, 0, 100000); err != nil {
@@ -365,9 +390,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	cfg.AWSRegion = os.Getenv("AWS_REGION")
-	cfg.AWSAccessKeyID = os.Getenv("AWS_ACCESS_KEY_ID")
-	cfg.AWSSecretAccessKey = os.Getenv("AWS_SECRET_ACCESS_KEY")
-	cfg.AWSSessionToken = os.Getenv("AWS_SESSION_TOKEN")
+	cfg.AWSAccessKeyID = secrets["AWS_ACCESS_KEY_ID"]
+	cfg.AWSSecretAccessKey = secrets["AWS_SECRET_ACCESS_KEY"]
+	cfg.AWSSessionToken = secrets["AWS_SESSION_TOKEN"]
 	cfg.StandardChannels = envList("NOTIFY_STANDARD_CHANNELS", "")
 	cfg.DigestChannels = envList("NOTIFY_DIGEST_CHANNELS", "")
 	cfg.AttentionClassify = true
@@ -388,7 +413,7 @@ func LoadConfig() (*Config, error) {
 	}
 	cfg.OllamaURL = os.Getenv("OLLAMA_URL")
 	cfg.OllamaModel = os.Getenv("OLLAMA_MODEL")
-	cfg.AnthropicAPIKey = os.Getenv("ANTHROPIC_API_KEY")
+	cfg.AnthropicAPIKey = secrets["ANTHROPIC_API_KEY"]
 	cfg.AttentionModel = os.Getenv("ATTENTION_MODEL")
 	if cfg.AttentionProvider == ProviderClaude && strings.TrimSpace(cfg.AnthropicAPIKey) == "" {
 		return nil, errors.New("ATTENTION_PROVIDER=claude requires ANTHROPIC_API_KEY")
@@ -435,15 +460,15 @@ func LoadConfig() (*Config, error) {
 	if cfg.ActionsCallbackAllowInsecure, err = envBool("ACTIONS_CALLBACK_ALLOW_INSECURE"); err != nil {
 		return nil, err
 	}
-	cfg.ActionsCallbackSecret = os.Getenv("ACTIONS_CALLBACK_SECRET")
+	cfg.ActionsCallbackSecret = secrets["ACTIONS_CALLBACK_SECRET"]
 	if n := len(cfg.ActionsCallbackSecret); n > 0 && n < MinActionsCallbackSecretLen {
 		// Never repeat the value: report only that it is too short.
 		return nil, fmt.Errorf("ACTIONS_CALLBACK_SECRET must be at least %d bytes", MinActionsCallbackSecretLen)
 	}
-	if err := loadActionLinks(&cfg); err != nil {
+	if err := loadActionLinks(&cfg, secrets["ACTIONS_SIGNING_SECRET"]); err != nil {
 		return nil, err
 	}
-	if err := loadSlackBot(&cfg); err != nil {
+	if err := loadSlackBot(&cfg, secrets["SLACK_BOT_TOKEN"]); err != nil {
 		return nil, err
 	}
 
@@ -455,8 +480,8 @@ const MinActionsSigningSecretLen = 32
 
 // loadActionLinks reads and checks the action link settings (milestone 40b-3). Errors name the
 // setting and never repeat a value.
-func loadActionLinks(cfg *Config) error {
-	cfg.ActionsSigningSecret = os.Getenv("ACTIONS_SIGNING_SECRET")
+func loadActionLinks(cfg *Config, signingSecret string) error {
+	cfg.ActionsSigningSecret = signingSecret
 	raw := strings.TrimSpace(os.Getenv("ACTIONS_PUBLIC_BASE_URL"))
 	if n := len(cfg.ActionsSigningSecret); n > 0 && n < MinActionsSigningSecretLen {
 		return fmt.Errorf("ACTIONS_SIGNING_SECRET must be at least %d bytes", MinActionsSigningSecretLen)
@@ -585,7 +610,7 @@ func parseHeaders(s string) (map[string]string, error) {
 	for _, pair := range splitList(s) {
 		name, value, ok := strings.Cut(pair, "=")
 		if name = strings.TrimSpace(name); !ok || name == "" {
-			return nil, fmt.Errorf("invalid SMS_HTTP_HEADERS entry %q (use Name=value)", pair)
+			return nil, errors.New("invalid SMS_HTTP_HEADERS entry (use Name=value)")
 		}
 		out[name] = strings.TrimSpace(value)
 	}
@@ -638,7 +663,7 @@ const (
 )
 
 // loadOTLP reads the span export settings. Nothing is exported unless an endpoint is set.
-func loadOTLP(cfg *Config) error {
+func loadOTLP(cfg *Config, rawHeaders string) error {
 	if v := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"); v != "" {
 		endpoint, err := telemetry.ParseOTLPEndpoint(v)
 		if err != nil {
@@ -646,7 +671,7 @@ func loadOTLP(cfg *Config) error {
 		}
 		cfg.OTLPEndpoint = endpoint
 	}
-	headers, err := parseOTLPHeaders(os.Getenv("OTEL_EXPORTER_OTLP_HEADERS"))
+	headers, err := parseOTLPHeaders(rawHeaders)
 	if err != nil {
 		return err
 	}

@@ -300,7 +300,7 @@ class AccountsTest {
 
     @Test
     void crossSiteCookieWarnsAtStartUpWithoutSecrets() {
-        Map<String, String> secrets = Map.of("API_KEY", "sentinel-api-key-7f3a", "GITHUB_WEBHOOK_SECRET", "sentinel-hook-91bd",
+        Map<String, String> secrets = Map.of("API_KEY", "sentinel-api-key-7f3a-long-enough-for-32", "GITHUB_WEBHOOK_SECRET", "sentinel-hook-91bd",
                 "AUTH_BOOTSTRAP_EMAIL", "admin-sentinel@example.com", "AUTH_BOOTSTRAP_PASSWORD", "sentinel-password-c4e2-long-enough");
         Map<String, String> none = new java.util.HashMap<>(secrets);
         none.put("AUTH_COOKIE_SAMESITE", "None");

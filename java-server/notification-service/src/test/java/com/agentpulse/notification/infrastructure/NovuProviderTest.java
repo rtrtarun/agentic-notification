@@ -18,6 +18,7 @@ import com.agentpulse.notification.domain.Rule;
 import com.agentpulse.notification.domain.Status;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,8 @@ class NovuProviderTest {
     private final List<HttpServer> servers = new ArrayList<>();
     private final CountDownLatch release = new CountDownLatch(1);
 
+    private static final String PROCESSED = "{\"data\":{\"acknowledged\":true,\"status\":\"processed\"}}";
+
     private record Seen(String method, String path, String auth, String contentType, String body) {}
 
     @AfterEach
@@ -82,8 +85,27 @@ class NovuProviderTest {
                     ex.getRequestHeaders().getFirst("Authorization"), ex.getRequestHeaders().getFirst("Content-Type"),
                     new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
             ex.getResponseHeaders().add("Location", "/elsewhere");
-            ex.sendResponseHeaders(statuses[Math.min(seen.size(), statuses.length) - 1], -1);
-            ex.close();
+            int status = statuses[Math.min(seen.size(), statuses.length) - 1];
+            reply(ex, status, status / 100 == 2 ? PROCESSED : "");
+        });
+        return start(s);
+    }
+
+    private static void reply(HttpExchange ex, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        ex.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        if (bytes.length > 0) {
+            ex.getResponseBody().write(bytes);
+        }
+        ex.close();
+    }
+
+    /** A fake Novu that answers 201 with the given body. */
+    private String replying(String body) throws IOException {
+        HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        s.createContext("/", ex -> {
+            ex.getRequestBody().readAllBytes();
+            reply(ex, 201, body);
         });
         return start(s);
     }
@@ -259,7 +281,7 @@ class NovuProviderTest {
     }
 
     @Test
-    void theStatusDecidesEvenWhenTheReplyBodyStallsOrIsHuge() throws Exception {
+    void theReplyBodyIsLimitedInSizeAndTimeAndARefusalStatusDecidesAlone() throws Exception {
         HttpServer stalled = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         stalled.createContext("/", ex -> {
             ex.sendResponseHeaders(400, 0);
@@ -285,9 +307,34 @@ class NovuProviderTest {
         });
         NotificationProvider endless = Providers.novu(start(huge), "k", "w", Duration.ofSeconds(5));
         long begin = System.nanoTime();
-        endless.send(one());
+        var cut = assertThrows(PortException.class, () -> endless.send(one()));
+        assertEquals("novu did not process the trigger (status unknown)", cut.getMessage());
         assertTrue(Duration.ofNanos(System.nanoTime() - begin).compareTo(Duration.ofSeconds(4)) < 0,
                 "an endless reply is dropped, not read until the timeout");
+    }
+
+    @Test
+    void everyReplyBodyHasTheFixturesOutcome() throws Exception {
+        JsonNode f = fixture();
+        assertFalse(f.get("replies").isEmpty());
+        for (JsonNode c : f.get("replies")) {
+            NotificationProvider novu = provider(f, replying(c.get("body").asText()));
+            assertOutcome(c, () -> novu.send(input(f, 1)), c.get("name").asText());
+        }
+    }
+
+    @Test
+    void aStalledAcceptedReplyFailsAfterTheTimeout() throws Exception {
+        HttpServer stalled = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        stalled.createContext("/", ex -> {
+            ex.sendResponseHeaders(201, 0);
+            ex.getResponseBody().flush();
+            await();
+            ex.close();
+        });
+        NotificationProvider novu = Providers.novu(start(stalled), "k", "w", Duration.ofMillis(500));
+        var e = assertThrows(PortException.class, () -> novu.send(one()));
+        assertEquals("novu did not process the trigger (status unknown)", e.getMessage());
     }
 
     private void await() {
@@ -363,6 +410,28 @@ class NovuProviderTest {
             assertEquals(Status.SENT, sent.getDecisionState().getStatus());
             assertEquals(1, smtp.size());
             assertEquals(List.of("oncall@example.com"), smtp.get(0).targets().email());
+        }
+    }
+
+    @Test
+    void whenNovuDoesNotProcessTheTriggerACriticalEmailGoesToSmtpInline() throws Exception {
+        List<Notification> smtp = Collections.synchronizedList(new ArrayList<>());
+        NotificationProvider email = Providers.fallback(
+                Providers.novu(replying("{\"data\":{\"acknowledged\":true,\"status\":\"trigger_not_active\"}}"), "k", "w"),
+                new NotificationProvider() {
+                    @Override public void send(Notification n) { smtp.add(n); }
+                    @Override public String name() { return "email"; }
+                });
+        PolicyEngine engine = new PolicyEngine(List.of(new Rule("1", "advisory", "",
+                new Rule.Condition("github", "security_advisory", ""),
+                new Rule.Outcome("critical", "security vulnerability detected", true), false, true)));
+        try (var all = Providers.all(List.of(email))) {
+            Event sent = new Pipeline(engine, all, new InMemoryEventRepository(Clock.systemUTC()))
+                    .withCriticalTargets(new Targets(List.of("oncall@example.com"), null, null))
+                    .handle(new Event("c1", "github", "security_advisory", "acme/api", new java.util.LinkedHashMap<>()));
+
+            assertEquals(Status.SENT, sent.getDecisionState().getStatus());
+            assertEquals(1, smtp.size());
         }
     }
 

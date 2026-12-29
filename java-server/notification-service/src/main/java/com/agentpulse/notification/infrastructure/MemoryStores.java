@@ -58,7 +58,7 @@ public final class MemoryStores {
                 jobs.remove(old.id());
                 job = new Delivery.Job(job.id(), job.eventId(), job.channel(), job.attentionClass(), job.title(),
                         job.message(), job.group(), job.status(), job.attempts(), job.nextAttemptAt(), job.leaseUntil(),
-                        job.lastError(), job.direct(), old.createdAt(), job.updatedAt());
+                        job.lastError(), job.direct(), old.createdAt(), job.updatedAt(), job.recipientId());
             }
             jobs.put(job.id(), job);
         }
@@ -69,7 +69,8 @@ public final class MemoryStores {
             for (Delivery.Job j : jobs.values()) {
                 boolean pending = Delivery.Status.PENDING.equals(j.status()) && !j.nextAttemptAt().isAfter(now);
                 boolean expired = Delivery.Status.SENDING.equals(j.status()) && !j.leaseUntil().isAfter(now);
-                if (pending || expired) {
+                // Only the Go service sends a job for one person. This service cannot find the address.
+                if (j.recipientId() == null && (pending || expired)) {
                     due.add(j);
                 }
             }

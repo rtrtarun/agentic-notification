@@ -21,6 +21,9 @@ const (
 	oidcCookie    = "attn_oidc"
 	csrfHeader    = "X-CSRF-Token"
 	apiKeyLabel   = "api-key"
+
+	errSignInBusy           = "too many sign-ins wait for the identity provider; start the sign-in again in a moment"
+	signInRetryAfterSeconds = "5"
 )
 
 type principalKey struct{}
@@ -71,6 +74,8 @@ type userView struct {
 	Role     string `json:"role"`
 	Disabled bool   `json:"disabled"`
 	Status   string `json:"status"`
+	// EmailVerified is false for a self sign-up that did not use its verification link.
+	EmailVerified bool `json:"emailVerified"`
 }
 
 func viewOf(u auth.User) userView {
@@ -78,7 +83,7 @@ func viewOf(u auth.User) userView {
 	if status == "" {
 		status = auth.StatusActive
 	}
-	return userView{ID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role, Disabled: u.Disabled, Status: status}
+	return userView{ID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role, Disabled: u.Disabled, Status: status, EmailVerified: u.EmailVerified}
 }
 
 // secureCookie decides the Secure flag. SameSite=None always needs it.
@@ -136,7 +141,14 @@ func (s *Server) authStatusHandler(w http.ResponseWriter, r *http.Request) {
 	if s.oidc != nil {
 		sso["name"], sso["startPath"] = s.oidc.Name(), authPrefix+"/oidc/start"
 	}
-	util.WriteJSON(w, http.StatusOK, map[string]any{"sessions": true, "needsSetup": !has, "sso": sso, "signup": s.auth.SignupEnabled()})
+	verification := "off"
+	if s.auth.VerificationRequired() {
+		verification = emailVerificationRequired
+	}
+	util.WriteJSON(w, http.StatusOK, map[string]any{
+		"sessions": true, "needsSetup": !has, "sso": sso, "signup": s.auth.SignupEnabled(),
+		"passwordReset": s.auth.PasswordResetEnabled(), "emailVerification": verification,
+	})
 }
 
 // loginHandler checks a password and starts a session.
@@ -158,6 +170,8 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusTooManyRequests, util.ErrorResponse{Error: err.Error()})
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: err.Error()})
+	case errors.Is(err, auth.ErrEmailNotVerified):
+		util.WriteJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "code": "unverified"})
 	case errors.Is(err, auth.ErrPendingApproval):
 		util.WriteJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "code": "pending"})
 	case errors.Is(err, auth.ErrAccountRejected):
@@ -198,7 +212,109 @@ func (s *Server) signupHandler(w http.ResponseWriter, r *http.Request) {
 		s.logFor(r.Context()).Error("sign-up failed", "error", err)
 		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 	default:
-		util.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "pending", "message": "your request was received; an admin must approve it before you can sign in"})
+		message := "your request was received; an admin must approve it before you can sign in"
+		if s.auth.VerificationRequired() {
+			message = "your request was received; check your email to verify your address, then an admin must approve it before you can sign in"
+		}
+		util.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "pending", "message": message})
+	}
+}
+
+// linkRetryAfter is the Retry-After value, in seconds, for a request above the limit.
+const linkRetryAfter = "3600"
+
+// passwordResetHandler asks for a password reset link. The answer is the same for each email.
+//
+//	POST /api/auth/password-reset {"email"}
+func (s *Server) passwordResetHandler(w http.ResponseWriter, r *http.Request) {
+	s.linkRequest(w, r, s.auth.PasswordResetEnabled(), auth.ErrResetUnavailable, s.auth.RequestReset)
+}
+
+// verifyEmailResendHandler asks for a new verification link. The answer is the same for each email.
+//
+//	POST /api/auth/verify-email/resend {"email"}
+func (s *Server) verifyEmailResendHandler(w http.ResponseWriter, r *http.Request) {
+	s.linkRequest(w, r, s.auth.VerificationRequired(), auth.ErrVerificationOff, s.auth.RequestVerification)
+}
+
+func (s *Server) linkRequest(w http.ResponseWriter, r *http.Request, on bool, off error, ask func(ctx context.Context, email, ip string) error) {
+	if !s.linkPost(w, r, on, off) {
+		return
+	}
+	var in struct{ Email string }
+	if !s.decodeJSON(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Email) == "" {
+		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: "email is required"})
+		return
+	}
+	if err := ask(r.Context(), in.Email, s.clientAddress(r)); err != nil {
+		s.linkFailure(w, r, err)
+		return
+	}
+	util.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "requested"})
+}
+
+// passwordResetConfirmHandler sets a new password with the token of a reset link.
+//
+//	POST /api/auth/password-reset/confirm {"token","password"}
+func (s *Server) passwordResetConfirmHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.linkPost(w, r, s.auth.PasswordResetEnabled(), auth.ErrResetUnavailable) {
+		return
+	}
+	var in struct{ Token, Password string }
+	if !s.decodeJSON(w, r, &in) {
+		return
+	}
+	if err := s.auth.ConfirmReset(r.Context(), in.Token, in.Password, s.clientAddress(r)); err != nil {
+		s.linkFailure(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// verifyEmailHandler verifies an address with the token of a verification link.
+//
+//	POST /api/auth/verify-email {"token"}
+func (s *Server) verifyEmailHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.linkPost(w, r, s.auth.VerificationRequired(), auth.ErrVerificationOff) {
+		return
+	}
+	var in struct{ Token string }
+	if !s.decodeJSON(w, r, &in) {
+		return
+	}
+	if err := s.auth.Verify(r.Context(), in.Token, s.clientAddress(r)); err != nil {
+		s.linkFailure(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// linkPost refuses a wrong method and a feature that is off. It does this before it reads the body.
+func (s *Server) linkPost(w http.ResponseWriter, r *http.Request, on bool, off error) bool {
+	if r.Method != http.MethodPost {
+		util.WriteJSON(w, http.StatusMethodNotAllowed, util.ErrorResponse{Error: errMethod})
+		return false
+	}
+	if !on {
+		util.WriteJSON(w, http.StatusServiceUnavailable, util.ErrorResponse{Error: off.Error()})
+		return false
+	}
+	return true
+}
+
+func (s *Server) linkFailure(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, auth.ErrTooManyRequests):
+		w.Header().Set("Retry-After", linkRetryAfter)
+		util.WriteJSON(w, http.StatusTooManyRequests, util.ErrorResponse{Error: err.Error()})
+	case errors.Is(err, auth.ErrInvalidLink), errors.Is(err, auth.ErrWeakPassword):
+		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
+	default:
+		s.logFor(r.Context()).Error("account link request failed", "error", err)
+		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 	}
 }
 
@@ -229,7 +345,7 @@ func (s *Server) meHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	p, _ := principalFrom(r.Context())
 	if p.service {
-		util.WriteJSON(w, http.StatusOK, map[string]any{"via": "apikey", "user": userView{Email: apiKeyLabel, Name: "Service", Role: auth.RoleAdmin}})
+		util.WriteJSON(w, http.StatusOK, map[string]any{"via": "apikey", "user": userView{Email: apiKeyLabel, Name: "Service", Role: auth.RoleAdmin, EmailVerified: true}})
 		return
 	}
 	util.WriteJSON(w, http.StatusOK, map[string]any{"via": "session", "user": viewOf(p.user), "csrfToken": p.session.CSRF})
@@ -277,6 +393,10 @@ func (s *Server) oidcStartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authURL, tx, err := s.oidc.Begin(r.Context())
+	if errors.Is(err, auth.ErrOIDCBusy) {
+		s.writeSignInBusy(w, r)
+		return
+	}
 	if err != nil {
 		s.logFor(r.Context()).Error("sso start failed", "error", err)
 		s.redirectToConsole(w, r, "failed")
@@ -314,12 +434,16 @@ func (s *Server) oidcCallbackHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims, err := s.oidc.Complete(r.Context(), tx, q.Get("state"), q.Get("code"))
+	if errors.Is(err, auth.ErrOIDCBusy) {
+		s.writeSignInBusy(w, r)
+		return
+	}
 	if err != nil {
 		s.logFor(r.Context()).Warn("sso sign-in rejected", "error", err)
 		s.redirectToConsole(w, r, "failed")
 		return
 	}
-	token, sess, _, err := s.auth.LoginFederated(r.Context(), claims.Issuer, claims.Subject, claims.Email, claims.Name, s.cfg.OIDCAllowedDomains, s.clientAddress(r))
+	token, sess, _, err := s.auth.LoginFederated(r.Context(), claims.Issuer, claims.Subject, claims.Email, claims.EmailVerified, claims.Name, s.cfg.OIDCAllowedDomains, s.clientAddress(r))
 	if err != nil {
 		if !errors.Is(err, auth.ErrNotAllowed) {
 			s.logFor(r.Context()).Error("sso login failed", "error", err)
@@ -329,6 +453,13 @@ func (s *Server) oidcCallbackHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setSessionCookie(w, r, token, sess.ExpiresAt)
 	s.redirectToConsole(w, r, "")
+}
+
+// writeSignInBusy refuses a sign-in at once, because too many already wait for the provider.
+func (s *Server) writeSignInBusy(w http.ResponseWriter, r *http.Request) {
+	s.logFor(r.Context()).Warn("sso sign-in refused", "error", auth.ErrOIDCBusy)
+	w.Header().Set("Retry-After", signInRetryAfterSeconds)
+	util.WriteJSON(w, http.StatusServiceUnavailable, util.ErrorResponse{Error: errSignInBusy})
 }
 
 // redirectToConsole sends the browser back to the console, with a plain outcome word and no detail.

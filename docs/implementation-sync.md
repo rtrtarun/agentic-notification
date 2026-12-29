@@ -95,7 +95,16 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | Real Ollama, Claude, Novu, SNS, OpenID provider | **Not verified.** Fakes and replay tests only (milestone 49) |
 | Real MCP client, real collector and trace viewer | **Verified 2026-11-21 (slice 39d)** in Docker Compose: Claude Code 2.1.328 (`claude mcp add`, `claude -p`) and MCP Inspector 2.16.0 (CLI) called all four tools through the stdio server against Go and against Java; `scripts/verify_jaeger.py` read both services' spans back from Jaeger 2.11.0, including one trace across both. Details in [milestones/milestone-39.md](milestones/milestone-39.md#slice-39d-real-client-verification) |
 
-Coverage is below 80 percent locally in `db`, `event`, `feedback`, `inbox`, `mail`, `delivery`, `rules` and `auth` (mostly PostgreSQL code only the integration tests reach); raising them is housekeeping in milestone 46. New code lands at 80 percent or more.
+**Go coverage (milestone 46c).** CI measures coverage with `-race` and the integration tests. There are two gates:
+
+- The total coverage is 80 percent or more.
+- Each package is 80 percent or more, or it is in `go-server/notification-service/coverage-exceptions.txt`.
+
+The script `scripts/coverage-gate.sh` in the service directory applies the second gate. It writes the table to the job summary.
+
+The exceptions are `cmd/migrate`, `cmd/notification-service` and `pkg/db/dbtest`.
+
+Without PostgreSQL, these packages are below 80 percent: `auth`, `db`, `event`, `feedback`, `inbox`, `learning`, `overrides` and `rules`. They reach the minimum with the integration tests, so they are not exceptions. Thus, a unit test run alone does not show the CI result.
 
 ## 5. Open questions for the owner
 1. **Default budget.** `ATTENTION_BUDGET_PER_HOUR=10` quietly holds events in busy workspaces after an upgrade. Keep it, or default to 0 and announce it?
@@ -121,7 +130,7 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | F6 | Medium | Java SSRF check was pre-flight, not dial-time, so a changing DNS answer was not covered | **Closed** in milestone 45f. Java connects to the address that it checked. The test is `aDnsAnswerThatChangesAfterTheCheckIsNeverUsed` |
 | F7 | Medium | Dedup, budget and classifier fail open by design: no alert is hidden, duplicates or extra interruptions are possible | Accepted behaviour; documented in [architecture.md](architecture.md) |
 | F8 | Medium | Java had no accounts; the API key was its only gate | **Closed** in milestone 36 |
-| F9 | Medium | Ollama, Claude, Novu, SNS, OpenID Connect and the Java SMTP success path have only run against fakes | Open; milestone 49. **Narrowed in slice 39d:** the MCP server has now been driven by real clients (Claude Code, MCP Inspector) and the span export read back from a real trace viewer (Jaeger) |
+| F9 | Medium | Ollama, Claude, Novu, SNS, OpenID Connect and the Java SMTP success path have only run against fakes | Open; milestone 49. **Narrowed in slice 39d:** the MCP server has now been driven by real clients (Claude Code, MCP Inspector) and the span export read back from a real trace viewer (Jaeger). **49b:** live tests and a check script for Ollama and Claude exist. The owner did not run them yet, so both stay unverified |
 | F15 | High | Java ignored the agent run when threading and deduplicating: every agent step of one source shared one thread (`agent:`), so steps of different runs were merged and grouped together, and Java's Redis keys never matched Go's | **Closed** in slice 39d (found by the real-client check); `Dedup` now writes Go's thread and key text, pinned by tests in both services and two new steps in contract file 16 |
 | F10 | Medium | Inbox, digests, learning, traces, MCP reads and explanations read the newest 1000 events into memory (`event.List` in Go, `listRecent` in Java): older events are invisible to them and cost grows per request | Open; milestone 43. **Go, part 1 (43b, built, awaiting review):** event pages, lookups by id, explanations, MCP reads, feedback, learning and tuning no longer use the window. **Go, part 2 (43c, built, awaiting review):** traces, digests and integrations no longer use the window. **Go, part 3 (43d, merged, PR #89):** the inbox list, counts, detail and actions reach all retained events. Open in Go: analytics and activity (43e). Open in Java: 43f |
 | F11 | Medium | Behind a proxy every person shares one address, so the per-address sign-up and sign-in limits are shared by everyone | Closed in milestone 45c: set `TRUSTED_PROXY`. Render needs its proxy range (owner action) |
@@ -140,7 +149,12 @@ First logged on 2026-11-07 by a reverse-engineering audit of the code (archived 
 | S10 | Low | `Secure` cookie flag follows `X-Forwarded-Proto` in `auto` mode | Open; production checklist |
 | S11 | Medium | Swagger UI on `/docs` bundles a vulnerable DOMPurify (found by ZAP) | Open; update Swagger UI |
 | S12 | Info | gitleaks: 8 test fixtures and examples in the history (and 1 on an open branch), no real secret | Accepted; `.gitleaksignore` |
-| L1 | Low | Local secrets are hardcoded in `docker-compose.yml` (`local-dev-key`, webhook secret, SMTP password), local use only | Milestone 45 (secret management) |
+| MS1 | High | A plain `CREATE INDEX` in the migration transaction blocked writes to `events`, `critical` events included, for the full build (45.7 s at 1 million rows) | **Fixed in 49a:** `db.BuildIndexes` uses `CREATE INDEX CONCURRENTLY` |
+| MS2 | Medium | Java did not check the host name of a `rediss://` certificate | **Fixed in 49a**; test `JedisKeyStoreTlsTest` |
+| MS3 | Medium | The guides used `sslmode=require`, which does not check who answers | **Guides changed in 49a.** The owner changes the production `DATABASE_URL` (milestone 49, owner action 8) |
+| MS4 | Low | A console event gets its time from the database clock, and the digest window ends at the service clock. When the database is ahead, a new event can wait for the next digest. No event is lost | Accepted (found in 49a). The Go contract runner pauses between steps on PostgreSQL |
+| MS5 | High | With `binary_parameters=yes` on `DATABASE_URL`, the Go service cannot write `JSONB` values (`unsupported jsonb version number`): rules, preferences, digests and learning. A new database does not start. The Render example of 2026-11-07 used this parameter | **Open.** Found in 49a on PostgreSQL 16, on code that 49a did not change. Fix PR: pass the JSON as text in the PostgreSQL stores, and run the store contracts with the parameter. Until then, do not set the parameter |
+| L1 | Low | Local secrets are hardcoded in `docker-compose.yml` (`local-dev-key`, webhook secret, SMTP password), local use only | **Fixed in 45g** (awaiting review): the Compose secrets are overridable local defaults, both services accept `<NAME>_FILE`, refuse `change-me` and warn on the local defaults |
 | F17 | High | Each inbox list, item, action, analytics and activity request reads every state row of the workspace (A01) | **Partly fixed in 43d** (Go, awaiting review): the inbox list, item and actions read only the rows that they need. Analytics and activity still read every row (43e) |
 | F18 | High | "Mark all read" writes one statement for each event, with no transaction. It can reach the request timeout and return `500` with a part of the rows written (A02) | **Fixed in 43d** (Go, awaiting review): one statement. The tests are the `mark all read` case of `storeContract` and `TestConsoleStoresNeverSeeTenantRows` |
 | F19 | Medium | A failed write to the security audit trail is discarded with no log, in both services (A17) | Open; milestone 46b candidate |

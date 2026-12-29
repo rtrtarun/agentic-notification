@@ -42,7 +42,8 @@ public final class IpRange {
 
     /**
      * Reads TRUSTED_PROXY. The value is a list with commas. Each entry is an address or a CIDR range. The method
-     * ignores empty entries. An empty list trusts no proxy. An error gives the position of the bad entry (the first
+     * ignores empty entries. An empty list trusts no proxy. It refuses a range of length 0, such as 0.0.0.0/0 or
+     * ::/0, because such a range trusts every address. An error gives the position of the bad entry (the first
      * is 1). It does not give the text of the entry. The method refuses a zone and an IPv4-mapped IPv6 address.
      * Write an IPv4 proxy in IPv4 form.
      */
@@ -58,6 +59,10 @@ public final class IpRange {
             if (range == null) {
                 throw new Config.InvalidConfigException(
                         "invalid TRUSTED_PROXY: entry " + (i + 1) + " is not an IP address or a CIDR range");
+            }
+            if (range.bits == 0) {
+                throw new Config.InvalidConfigException("invalid TRUSTED_PROXY: entry " + (i + 1)
+                        + " trusts every address; give the range of your proxy");
             }
             out.add(range);
         }

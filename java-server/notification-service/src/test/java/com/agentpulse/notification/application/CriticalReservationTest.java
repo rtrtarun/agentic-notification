@@ -79,7 +79,8 @@ class CriticalReservationTest {
         boolean failReserve;
         boolean failComplete;
         boolean failRelease;
-        boolean failLookupOnce;
+        boolean failLookup;
+        boolean failSave;
         /** reserve throws and writes later: during the send, or between the two final writes. */
         boolean lateCommit;
         boolean landsBetweenTheFinishingWrites;
@@ -95,6 +96,9 @@ class CriticalReservationTest {
 
         @Override
         public void save(Event event) {
+            if (failSave) {
+                throw new PortException("disk full", null);
+            }
             landBefore();
             inner.save(event);
             land();
@@ -119,8 +123,7 @@ class CriticalReservationTest {
 
         @Override
         public ReservationState lookup(String id) {
-            if (failLookupOnce) {
-                failLookupOnce = false;
+            if (failLookup) {
                 throw new PortException("database down", null);
             }
             ReservationState state = staleLookup ? ReservationState.ABSENT : inner.lookup(id);
@@ -492,16 +495,64 @@ class CriticalReservationTest {
         assertEquals(Status.SENT, store.listRecent(10).get(0).getDecisionState().getStatus());
     }
 
+    /** Owner decision A1 (2026-12-28): a failed duplicate read does not stop a critical event. */
     @Test
-    void aFailedLookupAnswersAnErrorAndTheRetrySends() {
-        repository.failLookupOnce = true;
+    void aFailedLookupOfACriticalEventSendsItOnce() {
+        repository.failLookup = true;
         Pipeline pipeline = pipeline();
 
-        assertThrows(PortException.class, () -> pipeline.handle(critical("c1")), "an error, never \"duplicate\"");
-        assertEquals(0, provider.sends.get());
+        Event sent = pipeline.handle(critical("c1"));
 
-        pipeline.handle(critical("c1"));
+        assertEquals(Status.SENT, sent.getDecisionState().getStatus());
+        assertThrows(Pipeline.DuplicateDeliveryException.class, () -> pipeline.handle(critical("c1")));
         assertEquals(1, provider.sends.get());
         assertEquals(Status.SENT, onlyStored().getDecisionState().getStatus());
+    }
+
+    @Test
+    void aFailedLookupWithAHeldReservationSendsNothing() {
+        repository.inner.reserve(critical("c1"), Pipeline.CRITICAL_LEASE);
+        repository.failLookup = true;
+
+        assertThrows(Pipeline.DeliveryInProgressException.class, () -> pipeline().handle(critical("c1")));
+
+        assertEquals(0, provider.sends.get());
+    }
+
+    @Test
+    void aFailedLookupOfAStandardEventAnswersAnError() {
+        repository.failLookup = true;
+
+        assertThrows(PortException.class, () -> pipeline().handle(Fakes.pullRequest("s1", 1)),
+                "an error, never \"duplicate\"");
+
+        assertEquals(0, provider.sends.get());
+        assertTrue(repository.listRecent(10).isEmpty());
+    }
+
+    @Test
+    void aFailedSaveAfterAFailedReserveAnswersAnError() {
+        repository.failReserve = true;
+        repository.failSave = true;
+        Pipeline pipeline = pipeline();
+
+        assertThrows(Pipeline.PipelineException.class, () -> pipeline.handle(critical("c1")));
+        assertThrows(Pipeline.PipelineException.class, () -> pipeline.handle(critical("c1")));
+
+        assertEquals(2, provider.sends.get(), "nothing was stored, so the retry sends again");
+        assertTrue(repository.listRecent(10).isEmpty());
+    }
+
+    @Test
+    void aFailedCompleteAfterSaveKeepsTheEventSent() {
+        repository.failReserve = true;
+        repository.failComplete = true;
+        Pipeline pipeline = pipeline();
+
+        assertThrows(Pipeline.PipelineException.class, () -> pipeline.handle(critical("c1")));
+
+        assertEquals(Status.SENT, onlyStored().getDecisionState().getStatus());
+        assertThrows(Pipeline.DuplicateDeliveryException.class, () -> pipeline.handle(critical("c1")));
+        assertEquals(1, provider.sends.get());
     }
 }

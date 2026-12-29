@@ -128,7 +128,7 @@ func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-8-tenantLearningStatements-reservationStatements-eventPageStatements-inboxStatements-reportStatements]
+	last := exec.statements[len(exec.statements)-7-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
 		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
@@ -153,37 +153,36 @@ func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 4 - tenantLearningStatements - reservationStatements - eventPageStatements - inboxStatements - reportStatements // the three 40b-1 statements and the 40b-2 table follow, then the 40b-3 table and the 40c-2 statements
+	n := len(exec.statements) - 4 - tenantLearningStatements - reservationStatements - registryStatements // the 40b-1 columns, the 40b-2 and 40b-3 tables and the later statements follow
 	want := []string{
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''",
 	}
 	for i, w := range want {
-		if got := exec.statements[n-3+i]; got != w {
-			t.Errorf("statement %d from the end = %q, want %q", 3-i, got, w)
+		if got := exec.statements[n-2+i]; got != w {
+			t.Errorf("statement %d from the end = %q, want %q", 2-i, got, w)
 		}
 	}
-	if !strings.Contains(exec.statements[n-4], "tenant_preferences (") {
+	if !strings.Contains(exec.statements[n-3], "tenant_preferences (") {
 		t.Error("the new columns must come right after the tenant_preferences table")
 	}
 }
 
-// TestMigrateAppendsTenantFeedbackStatementsLast guards milestone 40b-1: the last statements are
-// the two additive feedback columns and the attribution index, all idempotent.
+// TestMigrateAppendsTenantFeedbackStatementsLast guards milestone 40b-1: the two additive feedback
+// columns come next, both idempotent. The attribution index is in largeTableIndexes (milestone 49a).
 func TestMigrateAppendsTenantFeedbackStatementsLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 1 - tenantLearningStatements - reservationStatements - eventPageStatements - inboxStatements - reportStatements // the 40b-2 and 40b-3 tables and the 40c-2 statements follow
+	n := len(exec.statements) - 2 - tenantLearningStatements - reservationStatements - registryStatements // the 40b-2 and 40b-3 tables and the later statements follow
 	want := []string{
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''",
-		"CREATE INDEX IF NOT EXISTS events_tenant_task_idx ON events (tenant_id, recipient_id, (payload->>'taskId'), created_at DESC) WHERE recipient_id IS NOT NULL",
 	}
 	for i, w := range want {
-		if got := exec.statements[n-4+i]; got != w {
-			t.Errorf("statement %d from the end = %q, want %q", 4-i, got, w)
+		if got := exec.statements[n-2+i]; got != w {
+			t.Errorf("statement %d from the end = %q, want %q", 2-i, got, w)
 		}
 	}
 }
@@ -195,7 +194,7 @@ func TestMigrateAppendsTenantCallbacksSecondToLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-2-tenantLearningStatements-reservationStatements-eventPageStatements-inboxStatements-reportStatements]
+	last := exec.statements[len(exec.statements)-2-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_callbacks (",
 		"tenant_id  TEXT PRIMARY KEY",
@@ -220,14 +219,8 @@ const tenantLearningStatements = 3
 // reservationStatements is how many statements milestone 45a appended after those.
 const reservationStatements = 1
 
-// eventPageStatements is how many statements milestone 43b appended after those.
-const eventPageStatements = 1
-
-// inboxStatements is how many statements milestone 43d appended after those.
-const inboxStatements = 3
-
-// reportStatements is how many statements milestone 43c appended after those.
-const reportStatements = 3
+// registryStatements is how many statements milestone 50b appended after those.
+const registryStatements = 1
 
 // TestMigrateAppendsActionTokensUsedLast guards milestone 40b-3: action_tokens_used is the last
 // statement before the 40c-2 ones, keyed by the token's hash, additive and idempotent, and holds no token column.
@@ -236,7 +229,7 @@ func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-1-tenantLearningStatements-reservationStatements-eventPageStatements-inboxStatements-reportStatements]
+	last := exec.statements[len(exec.statements)-1-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS action_tokens_used (",
 		"token_hash TEXT PRIMARY KEY",
@@ -260,7 +253,7 @@ func TestMigrateAppendsTenantLearningLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - reservationStatements - eventPageStatements - inboxStatements - reportStatements
+	n := len(exec.statements) - reservationStatements - registryStatements
 	got := exec.statements[n-tenantLearningStatements : n]
 	want := []string{
 		"ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'learned' CHECK (origin IN ('learned','app'))",
@@ -285,7 +278,7 @@ func TestMigrateAppendsReservationLeaseLast(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	const want = "ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ"
-	if got := exec.statements[len(exec.statements)-1-eventPageStatements-inboxStatements-reportStatements]; got != want {
+	if got := exec.statements[len(exec.statements)-1-registryStatements]; got != want {
 		t.Errorf("last statement = %q, want %q", got, want)
 	}
 	if strings.Contains(strings.Join(exec.statements, "\n"), "CHECK (decision_status") {
@@ -293,56 +286,64 @@ func TestMigrateAppendsReservationLeaseLast(t *testing.T) {
 	}
 }
 
-// TestMigrateAppendsEventPageIndexLast guards milestone 43b: one idempotent index in the keyset
-// order of the console's event pages, with ids compared byte-wise.
-func TestMigrateAppendsEventPageIndexLast(t *testing.T) {
+// TestLargeTableIndexesAreBuiltConcurrentlyAndAreNeverUnique guards milestone 49a: the indexes
+// of the large tables are not in the migration transaction, a failed one can be dropped and built
+// again, and none is unique, because the service runs while an index is missing.
+func TestLargeTableIndexesAreBuiltConcurrentlyAndAreNeverUnique(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	const want = `CREATE INDEX IF NOT EXISTS events_tenant_created_id_idx ON events (tenant_id, created_at DESC, id COLLATE "C" DESC)`
-	if got := exec.statements[len(exec.statements)-1-inboxStatements-reportStatements]; got != want {
-		t.Errorf("last statement = %q, want %q", got, want)
-	}
-}
-
-// TestMigrateAppendsInboxIndexesBeforeTheReportIndexes guards milestone 43d: three idempotent
-// indexes for the inbox in SQL come just before the milestone 43c indexes.
-func TestMigrateAppendsInboxIndexesBeforeTheReportIndexes(t *testing.T) {
-	exec := &recordingExecer{}
-	if err := Migrate(context.Background(), exec); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	end := len(exec.statements) - reportStatements
-	got := exec.statements[end-inboxStatements : end]
-	want := []string{
-		"CREATE INDEX IF NOT EXISTS events_merged_into_idx ON events (merged_into) WHERE merged_into IS NOT NULL",
-		"CREATE INDEX IF NOT EXISTS events_repository_idx ON events (tenant_id, repository, created_at DESC)",
-		"CREATE INDEX IF NOT EXISTS event_trail_at_idx ON event_trail (at DESC)",
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("statement %d = %q, want %q", i, got[i], want[i])
+	inTransaction := strings.Join(exec.statements, "\n")
+	for _, index := range largeTableIndexes() {
+		if !strings.HasPrefix(index.create, "CREATE INDEX CONCURRENTLY IF NOT EXISTS "+index.name+" ON ") {
+			t.Errorf("index %s: create = %q", index.name, index.create)
+		}
+		if index.drop != "DROP INDEX CONCURRENTLY IF EXISTS "+index.name {
+			t.Errorf("index %s: drop = %q", index.name, index.drop)
+		}
+		if strings.Contains(inTransaction, index.name) {
+			t.Errorf("index %s is also built in the migration transaction", index.name)
 		}
 	}
 }
 
-// TestMigrateAppendsReportIndexesLast guards milestone 43c: three idempotent indexes for traces,
-// digests and integrations. The held index is partial and leaves out critical and merged events.
-func TestMigrateAppendsReportIndexesLast(t *testing.T) {
+// TestLargeTableIndexDefinitions pins the columns of each index that a query depends on for speed
+// (milestones 40b-1, 43b, 43c and 43d). The held index leaves out critical and merged events.
+func TestLargeTableIndexDefinitions(t *testing.T) {
+	want := map[string]string{
+		"events_tenant_task_idx":       "events (tenant_id, recipient_id, (payload->>'taskId'), created_at DESC) WHERE recipient_id IS NOT NULL",
+		"events_tenant_created_id_idx": `events (tenant_id, created_at DESC, id COLLATE "C" DESC)`,
+		"events_merged_into_idx":       "events (merged_into) WHERE merged_into IS NOT NULL",
+		"events_repository_idx":        "events (tenant_id, repository, created_at DESC)",
+		"event_trail_at_idx":           "event_trail (at DESC)",
+		"events_trace_steps_idx":       "events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL",
+		"events_held_idx":              "events (tenant_id, created_at) WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical'",
+		"events_source_idx":            "events (tenant_id, source, created_at DESC)",
+		"events_agent_idx":             "events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL",
+	}
+	got := largeTableIndexes()
+	if len(got) != len(want) {
+		t.Fatalf("got %d indexes, want %d", len(got), len(want))
+	}
+	for _, index := range got {
+		if create := "CREATE INDEX CONCURRENTLY IF NOT EXISTS " + index.name + " ON " + want[index.name]; index.create != create {
+			t.Errorf("index %s: create = %q, want %q", index.name, index.create, create)
+		}
+	}
+}
+
+// TestMigrateAppendsAgentRegistryLast guards milestone 50b: the agents table, keyed by tenant and
+// name, is the last statement. Its index on events is in largeTableIndexes.
+func TestMigrateAppendsAgentRegistryLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	want := []string{
-		"CREATE INDEX IF NOT EXISTS events_trace_steps_idx ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL",
-		"CREATE INDEX IF NOT EXISTS events_held_idx ON events (tenant_id, created_at) WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical'",
-		"CREATE INDEX IF NOT EXISTS events_source_idx ON events (tenant_id, source, created_at DESC)",
-	}
-	got := exec.statements[len(exec.statements)-reportStatements:]
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("statement %d = %q, want %q", i, got[i], want[i])
+	got := exec.statements[len(exec.statements)-registryStatements]
+	for _, want := range []string{"CREATE TABLE IF NOT EXISTS agents (", "PRIMARY KEY (tenant_id, name)", "CHECK (status IN ('active','retired'))"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the agents statement lacks %q:\n%s", want, got)
 		}
 	}
 }

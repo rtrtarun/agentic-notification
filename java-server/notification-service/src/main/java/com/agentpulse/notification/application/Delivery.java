@@ -33,7 +33,15 @@ public final class Delivery {
      */
     public record Job(String id, String eventId, String channel, String attentionClass, String title, String message,
                       String group, String status, int attempts, Instant nextAttemptAt, Instant leaseUntil,
-                      String lastError, boolean direct, Instant createdAt, Instant updatedAt) {
+                      String lastError, boolean direct, Instant createdAt, Instant updatedAt, String recipientId) {
+
+        /** A job for the workspace. This service creates only this kind. Only the Go service knows people. */
+        public Job(String id, String eventId, String channel, String attentionClass, String title, String message,
+                   String group, String status, int attempts, Instant nextAttemptAt, Instant leaseUntil,
+                   String lastError, boolean direct, Instant createdAt, Instant updatedAt) {
+            this(id, eventId, channel, attentionClass, title, message, group, status, attempts, nextAttemptAt,
+                    leaseUntil, lastError, direct, createdAt, updatedAt, null);
+        }
 
         /** A new pending job, due now. */
         public static Job pending(String eventId, String channel, String attentionClass, String title, String message,
@@ -45,7 +53,7 @@ public final class Delivery {
         public Job with(String status, int attempts, Instant nextAttemptAt, Instant leaseUntil, String lastError,
                         Instant updatedAt) {
             return new Job(id, eventId, channel, attentionClass, title, message, group, status, attempts, nextAttemptAt,
-                    leaseUntil, lastError, direct, createdAt, updatedAt);
+                    leaseUntil, lastError, direct, createdAt, updatedAt, recipientId);
         }
     }
 

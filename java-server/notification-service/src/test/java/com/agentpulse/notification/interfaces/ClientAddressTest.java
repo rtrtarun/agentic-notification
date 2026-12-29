@@ -40,12 +40,20 @@ class ClientAddressTest {
 
     @Test
     void aBadTrustedProxyStopsStartUpAndNamesItsPosition() throws IOException {
-        for (JsonNode c : fixture("invalidSettings")) {
+        assertRefused("invalidSettings", "is not an IP address or a CIDR range");
+    }
+
+    @Test
+    void aRangeThatTrustsEveryAddressStopsStartUp() throws IOException {
+        assertRefused("trustAllSettings", "trusts every address; give the range of your proxy");
+    }
+
+    private static void assertRefused(String section, String message) throws IOException {
+        for (JsonNode c : fixture(section)) {
             String value = c.get("value").asText();
             Config.InvalidConfigException e = assertThrows(Config.InvalidConfigException.class,
                     () -> Config.load(Map.of("TRUSTED_PROXY", value)), value);
-            assertEquals("invalid TRUSTED_PROXY: entry " + c.get("entry").asInt()
-                    + " is not an IP address or a CIDR range", e.getMessage(), value);
+            assertEquals("invalid TRUSTED_PROXY: entry " + c.get("entry").asInt() + " " + message, e.getMessage(), value);
         }
     }
 }

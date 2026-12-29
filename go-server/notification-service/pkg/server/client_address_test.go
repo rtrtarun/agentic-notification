@@ -149,3 +149,44 @@ func TestRejectedWebhookLogsTheResolvedAddress(t *testing.T) {
 		})
 	}
 }
+
+// C3: the limits of the account email links use the client address (milestone 45c and 47a).
+func TestAccountLinkLimitsUseTheClientAddress(t *testing.T) {
+	routes := map[string]struct {
+		body string
+		ok   int
+	}{
+		"/api/auth/password-reset":         {`{"email":"x@corp.com"}`, http.StatusAccepted},
+		"/api/auth/verify-email/resend":    {`{"email":"x@corp.com"}`, http.StatusAccepted},
+		"/api/auth/password-reset/confirm": {`{"token":"wrong","password":"correct horse battery"}`, http.StatusBadRequest},
+		"/api/auth/verify-email":           {`{"token":"wrong"}`, http.StatusBadRequest},
+	}
+	for path, route := range routes {
+		for name, c := range map[string]struct {
+			trusted     string
+			otherClient int
+		}{
+			"trusted proxy":    {testPeer, route.ok},
+			"no trusted proxy": {"", http.StatusTooManyRequests},
+		} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				t.Setenv("TRUSTED_PROXY", c.trusted)
+				s, _ := newLinkServer(t, true, nil)
+				post := func(client string) int {
+					return call(s, http.MethodPost, path, route.body, from(client)).Code
+				}
+				for i := 0; i < 20; i++ {
+					if code := post("203.0.113.1"); code != route.ok {
+						t.Fatalf("request %d = %d, want %d", i, code, route.ok)
+					}
+				}
+				if code := post("203.0.113.1"); code != http.StatusTooManyRequests {
+					t.Fatalf("first client = %d, want 429", code)
+				}
+				if code := post("203.0.113.2"); code != c.otherClient {
+					t.Errorf("second client = %d, want %d", code, c.otherClient)
+				}
+			})
+		}
+	}
+}
