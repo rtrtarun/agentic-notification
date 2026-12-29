@@ -1,0 +1,48 @@
+name: First-run feedback
+description: You tried Attention. Tell us what worked, what was not clear, and what stopped you.
+title: "Feedback: "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying Attention. Short answers are fine. Do not put secrets, API keys or private data in this form.
+  - type: dropdown
+    id: tried
+    attributes:
+      label: What did you try?
+      multiple: true
+      options:
+        - The live demo (no sign-in)
+        - The demo on my phone, added to the home screen
+        - The Docker image
+        - The service from source
+        - The Python, Go or TypeScript SDK
+        - The MCP server (Claude, Cursor or another client)
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What did you want it to do for you?
+      placeholder: For example, "only ping me when an agent is stuck or a security alert comes in".
+  - type: textarea
+    id: confusing
+    attributes:
+      label: What was not clear, or what stopped you?
+      placeholder: A screen, a word, a step in the README, an error message.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: What one change would make you use it?
+  - type: dropdown
+    id: use
+    attributes:
+      label: Would you use it after that change?
+      options:
+        - "Yes, for my team"
+        - "Yes, for myself"
+        - "Maybe"
+        - "No"

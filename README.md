@@ -1,6 +1,6 @@
 # Attention Orchestration Platform
 
-[![CI](https://github.com/rtrtarun/agentic-notification/actions/workflows/ci.yml/badge.svg?branch=feature%2Fjava-parity)](https://github.com/rtrtarun/agentic-notification/actions/workflows/ci.yml)
+[![CI](https://github.com/rtrtarun/agentic-notification/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/rtrtarun/agentic-notification/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
@@ -9,20 +9,51 @@
 ![Python SDK](https://img.shields.io/badge/Python%20SDK-stdlib%20only-3776AB?logo=python&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> **Notifications are cheap. Human attention is expensive.** This platform decides *when, where, whether and how* someone should be interrupted, and sits above delivery providers such as email, Slack, SMS and Novu.
+**Your AI agents and your GitHub repositories send you too many alerts. Attention decides which alerts interrupt you now, which alerts wait for a digest, and why.** Security alerts and outages always get through at once. The other events are held, merged or sent, and each decision has a reason that you can read.
 
-Status: milestones 1 to 41 are built and merged to `master`. Some phases of milestones 42 to 50 are also merged. [docs/milestones/README.md](docs/milestones/README.md) gives the status of each phase. Milestone 40 added the Go-only `/v1` tenant API for app integrations (see the [app integration guide](docs/app-integration.md)).
+**[Open the live demo](https://rtrtarun.github.io/agentic-notification/console/)**: no sign-in, no install, sample data. On a phone, add it to the home screen and it opens as an app.
 
-The **Java service** has the same behaviour as Go for these parts:
+[![The Attention inbox: a critical security advisory is delivered at once, and agent and GitHub events are held](docs/assets/screenshots/inbox.png)](https://rtrtarun.github.io/agentic-notification/console/)
 
-- the deterministic core, `/notify`, rules and Redis dedup;
-- delivery (email, Novu, Slack, Teams, SMS and the durable queue) and the channels API;
-- accounts, feedback, overrides, heuristic Attention Intelligence and learning;
-- agent traces, the MCP server, `/metrics`, analytics and event retention.
+Names: this repository is `agentic-notification`, the console is **Attention**, and the agent SDKs and the MCP server are **AgentPulse**.
 
-Both services replay the [shared HTTP contract](docs/contract/README.md). Java skips the contract files marked `goOnly`. The Java gaps are in [Known issues](#roadmap-and-known-issues) and in [java-service.md](docs/java-service.md). Both services are published as versioned images (see [deployment](docs/deployment.md#releases-and-images)). Where the service runs today is in [deployment](docs/deployment.md#where-we-have-deployed). Some parts have run only against local fakes: [what is proven and what is not](docs/implementation-sync.md).
+## Try it in two minutes
 
-> **Documentation site:** <https://rtrtarun.github.io/agentic-notification/>, built from [`docs/`](docs/README.md). **Console:** <https://rtrtarun.github.io/agentic-notification/console/>, with a complete **demo mode** that needs no backend (or run it locally, see [Running the console](#running-the-console)). Screenshots are not committed yet.
+**1. Look around (30 seconds, nothing to install).** Open the [live demo](https://rtrtarun.github.io/agentic-notification/console/) and choose **Try the demo**. Look at **Inbox**, then **Traces** (an AI agent run, step by step), then **Rules**.
+
+**2. Run the service on your computer (Docker, no database, no API keys).**
+
+```bash
+docker run --rm -p 8080:8080 -e API_KEY=dev-key -e ALLOW_UNSIGNED_WEBHOOKS=true \
+  ghcr.io/rtrtarun/agentic-notification/notification-service:0.40.0
+```
+
+No Docker? With Go 1.21 or later: `cd go-server/notification-service && API_KEY=dev-key ALLOW_UNSIGNED_WEBHOOKS=true go run ./cmd/notification-service`.
+
+**3. Send a security alert and a star, then ask why.** In a second terminal:
+
+```bash
+# A security advisory: critical, sent at once
+curl -s -X POST localhost:8080/webhooks/github -H "Content-Type: application/json" \
+  -H "X-GitHub-Event: security_advisory" -H "X-GitHub-Delivery: try-1" \
+  -d '{"repository":{"full_name":"acme/billing"}}'
+
+# A star: background, held for the digest
+curl -s -X POST localhost:8080/webhooks/github -H "Content-Type: application/json" \
+  -H "X-GitHub-Event: star" -H "X-GitHub-Delivery: try-2" \
+  -d '{"action":"created","repository":{"full_name":"acme/billing"}}'
+
+# Why was the star held?
+curl -s -H "X-API-Key: dev-key" localhost:8080/api/explain/github-star-try-2
+```
+
+The last command answers in plain words, for example: *"It was held for your digest instead of being sent now. The rule "default-github" applied ..."*
+
+**4. Tell us what stopped you.** [Open a feedback issue](https://github.com/rtrtarun/agentic-notification/issues/new?template=feedback.yml). It takes two minutes, and each answer changes what is built next.
+
+To connect real channels (Slack, email, SMS), a database and your AI agents, continue with [Getting started](#getting-started).
+
+> **Documentation site:** <https://rtrtarun.github.io/agentic-notification/>, built from [`docs/`](docs/README.md).
 
 ---
 
@@ -86,7 +117,7 @@ Typical uses: an on-call engineer who wants security and outage alerts at once b
 
 ### What it looks like
 
-The console (`apps/web`) has 15 screens, five colour themes and nine languages. A few of the screens:
+The console (`apps/web`) has 15 screens, seven colour themes and nine languages. It works on a phone, and you can add it to the home screen as an app. A few of the screens:
 
 | Screen | What you see |
 |---|---|
@@ -95,6 +126,10 @@ The console (`apps/web`) has 15 screens, five colour themes and nine languages. 
 | **Traces** | An AI agent run as a timeline: duration bars, retries, tokens, cost and the decision for each step |
 | **Rules** | Edit rules live, dry-run an example, and review suggestions made from feedback |
 | **Channels** | Where messages go, test sends, and the delivery queue with dead letters |
+
+| Agent traces | Rules |
+|---|---|
+| ![An agent run as a timeline with retries, durations and cost](docs/assets/screenshots/traces.png) | ![The rules list with locked critical rules](docs/assets/screenshots/rules.png) |
 
 ---
 
@@ -206,7 +241,7 @@ No API keys are needed to try it. Claude, Novu, SMTP and SMS settings are option
 ### Install
 
 ```bash
-git clone git@github.com:rtrtarun/agentic-notification.git
+git clone https://github.com/rtrtarun/agentic-notification.git
 cd agentic-notification
 cd apps/web && npm install && cd ../..
 ```
@@ -401,6 +436,19 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do, and is pub
 
 ## Roadmap and known issues
 
+### Project status
+
+Status: milestones 1 to 41 are built and merged to `master`. Some phases of milestones 42 to 50 are also merged. [docs/milestones/README.md](docs/milestones/README.md) gives the status of each phase. Milestone 40 added the Go-only `/v1` tenant API for app integrations (see the [app integration guide](docs/app-integration.md)).
+
+The **Java service** has the same behaviour as Go for these parts:
+
+- the deterministic core, `/notify`, rules and Redis dedup;
+- delivery (email, Novu, Slack, Teams, SMS and the durable queue) and the channels API;
+- accounts, feedback, overrides, heuristic Attention Intelligence and learning;
+- agent traces, the MCP server, `/metrics`, analytics and event retention.
+
+Both services replay the [shared HTTP contract](docs/contract/README.md). Java skips the contract files marked `goOnly`. The Java gaps are in [Known issues](#roadmap-and-known-issues) and in [java-service.md](docs/java-service.md). Both services are published as versioned images (see [deployment](docs/deployment.md#releases-and-images)). Where the service runs today is in [deployment](docs/deployment.md#where-we-have-deployed). Some parts have run only against local fakes: [what is proven and what is not](docs/implementation-sync.md).
+
 **Next** (details in [roadmap.md](docs/roadmap.md)):
 
 0. **Milestone 40, the tenant API for app integrations such as Taskify** ([record](docs/milestones/milestone-40.md)): every phase, 40a to 40d, is merged (2026-12-14); the owner's milestone review is open. App developers start at [docs/app-integration.md](docs/app-integration.md).
@@ -436,7 +484,7 @@ Everything lives in [`docs/`](docs/), grouped by what you want to do, and is pub
 
 Contributions are welcome. The short version, with the full rules in [CONTRIBUTING.md](CONTRIBUTING.md):
 
-1. Fork, and branch from `main` (`feature/<topic>` or `fix/<topic>`).
+1. Fork, and branch from `master` (`feature/<topic>` or `fix/<topic>`).
 2. Work in **small, vertical milestones**: a change should leave a runnable system.
 3. Keep Layer 1 deterministic. No AI call outside Layer 2, and add a test whenever you touch the critical path.
 4. Add tests, run the gates under [Testing](#testing), and update `docs/CHANGELOG.md` and the relevant milestone or package doc **in the same commit**.
