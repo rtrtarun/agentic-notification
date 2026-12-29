@@ -4,18 +4,18 @@ Plan: [milestone-49-plan.md](milestone-49-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-27): 49g is merged (PR #72). 49h is built. It awaits review** (branch `chore/m49h-security-scan`). The other phases are not started.
+**State (2026-12-28): 49g is merged (PR #72). 49h is merged (PR #81). 49b is built. It awaits review** (branch `feature/m49b-language-models`). The other phases are not started.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 49a | Managed PostgreSQL and Redis; migration lock time | not started |
-| 49b | Language models: Ollama and Claude | not started |
-| 49c | Delivery providers: SMTP, Novu, SNS | repository part built, awaiting review; real checks not run |
+| 49b | Language models: Ollama and Claude | check tools built, awaiting review; real runs are owner actions |
+| 49c | Delivery providers: SMTP, Novu, SNS | built, awaiting review; real checks not run |
 | 49d | OpenID providers: Keycloak and one hosted provider | not started |
 | 49e | SLOs, alert rules and dashboard | not started |
 | 49f | Load tests against the SLOs | not started |
 | 49g | Backup and restore drills (self-hosted) | merged (PR #72) |
-| 49h | Security review and scanning | built, awaiting review |
+| 49h | Security review and scanning | merged (PR #81) |
 | 49i | AWS deployment templates and guide | not started |
 | 49j | AWS deployment, drills and smoke checks (owner-run) | not started |
 
@@ -178,6 +178,65 @@ The local commands: gitleaks with `GOTOOLCHAIN=go1.26.12 go run github.com/zrice
 - [ ] `runtime-role.sql` gives row rights only, and contains no secret.
 - [ ] Decide when production moves to the runtime role (D5: AWS in 49j).
 
+## Phase 49b: language models (Go)
+
+### What was built
+- **Live tests** (build tag `live`). CI does not run them.
+  - `pkg/attention/llm/live_test.go`: classify, summarize and explain; redaction of a canary email, token and secret in each outbound prompt; zero calls for a critical event; a timeout, the breaker and the rate cap.
+  - `pkg/ollama/live_test.go`: a JSON answer and its latency.
+  - `pkg/claude/live_test.go`: an accepted request, and an unknown model that gives the status only.
+- **The recording wrapper** (`recorder_test.go`). It records each prompt before the real client gets it. It refuses more than 20 calls for each provider and test.
+- **`scripts/verify_models.py`** checks a running service: classify, explain, digest, a critical event, latency, fallback rate and, with `--breaker`, the breaker. It sends a maximum of 20 events to classify. It fails if a run makes more than 200 calls.
+- **Compose:** the `verification` profile has `ollama` (port on `127.0.0.1` only) and `ollama-pull`. The Go service gets the model settings from the shell.
+- Docs: [deployment.md](../deployment.md#language-models-milestone-49b-go-only), `configuration.md`, package READMEs.
+
+### Decisions made while building
+- **The fallback did not change.** The adapters, the redaction, the rate cap and the breaker exist since milestone 26. Only the Claude client changed (decision E3).
+- **The model stays a setting.** `ATTENTION_MODEL` chooses the Claude model. Without it, the service keeps its default, `claude-haiku-5-5`.
+- **The script does not check redaction.** It cannot see the outbound prompt. The live test checks it with the recording wrapper.
+- **The script does not force an invalid answer.** A real model cannot do that on demand. Unit tests cover invalid answers.
+- **The `verification` profile has Ollama only.** Phases 49c and 49d add Mailpit and Keycloak.
+
+### Database changes
+None.
+
+### APIs
+None.
+
+### Results
+No real model was called. The owner fills this table.
+
+| Date | Provider and model | Latency (median, slowest) | Fallback rate | Breaker | Redaction | Calls | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|---|---|---|---|
+| not run | Ollama | | | | | | | | |
+| not run | Claude | | | | | | | | |
+
+### Owner actions
+1. Run the Ollama check: [deployment.md](../deployment.md#language-models-milestone-49b-go-only), "Check Ollama". It downloads an image and a model.
+2. Create an Anthropic API key for this check. Set a spend limit for it in the Anthropic Console.
+3. Run the Claude check: the same section, "Check Claude". It costs money. The cap is 200 calls (D1).
+4. Write the results in the table above. Write the service, the version and the date only. Do not write a key.
+5. If a check fails, open a `fix/` pull request and give the finding an ID in `implementation-sync.md`.
+6. Delete the API key after the check, if no deployment uses it.
+
+### Tests
+- **Unit:** `TestRecorderKeepsEachPromptAndStopsAtItsLimit`.
+- **Critical path:** `TestProviderAdaptersGetNoCallForACriticalEvent`, for both provider clients.
+- **Fallback:** `TestHeuristicAnswersWhenAProviderFailsOrTimesOut`, for both provider clients.
+- **Claude request and answer (E3):** `TestCompleteDisablesThinkingAndSendsNoSamplingValues`, `TestCompleteSkipsAThinkingBlock`, `TestCompleteFailsOnACutOrRefusedAnswer` and `TestHeuristicAnswersWhenClaudeCutsOrRefusesTheAnswer`.
+- **Against a fake Ollama on this machine:** the live tests and `verify_models.py` with `--breaker` passed. This checks the tools, not a model.
+
+### Owner decisions (2026-12-28)
+- **E1:** the Ollama check uses `llama3.2:1b`.
+- **E2:** `claude-haiku-5-5` stays the default Claude model.
+- **E3:** change the Claude client before the owner runs the live check.
+  - It sends `thinking: {"type": "disabled"}` and `max_tokens` 600 in each request. It sends no `temperature`, `top_p`, `top_k` or `output_config`.
+  - It reads `text` blocks only.
+  - The stop reasons `max_tokens` and `refusal` are model failures, so the heuristic answers.
+  - There is one request shape. `claude-opus-5-6` and `claude-sonnet-5-6` reject disabled thinking with HTTP 400. With them, the heuristic answers each event.
+
+The facts about the API in E3 come from the Claude API reference. No real request proved them yet. The live check does that.
+
 ## Phase 49c: delivery providers
 
 This pull request has the repository part only. No real provider was called.
@@ -197,7 +256,7 @@ This pull request has the repository part only. No real provider was called.
 - **No new contract file.** The shared fixture `contract/providers/novu-trigger.json` has the new reply cases.
 - **The live tests use `LIVE_*` variables, not the service settings.** A shell with service settings cannot start a real send by accident.
 - **The script sends only with `--send`.**
-- **No Mailpit profile.** Decision D2 allows it, but the plan of 49c does not name it. A local mail catcher does not prove a real provider.
+- **No new Mailpit profile.** Milestone 47a added a `mail` profile with Mailpit. A local mail catcher does not prove a real provider.
 
 ### Difference from the plan
 The plan says that Go counts a critical event as sent when one channel succeeds. The code does not do that. Since milestone 35, both services fail the delivery when one channel fails. The live tests and the docs follow the code. `architecture.md` and `manual/flows.md` are corrected.

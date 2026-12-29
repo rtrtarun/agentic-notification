@@ -2,13 +2,13 @@
 
 Plan: [milestone-46-plan.md](milestone-46-plan.md) (approved 2026-12-05, with the owner's decisions of the same date). There are four phases, 46a to 46d. Each phase has one pull request against `master`. The work stops after each phase.
 
-**State (2026-12-27): phases 46a and 46d are built and await review.** Phases 46b and 46c are not started.
+**State (2026-12-28): phases 46a, 46c and 46d are built.** Phase 46b is not started.
 
 | Phase | Scope | Branch | Status |
 |---|---|---|---|
 | 46a | Audit of L2 to L5 in Go and Java: a results table, no product code change | `chore/m46a-audit` | built, awaiting review |
 | 46b | Fixes that the owner approves from the 46a table. Provisional: may split into 46b-1 and 46b-2 | `fix/m46b-audit-fixes` | not started |
-| 46c | Coverage: per-package numbers in CI. Every Go package at 80 percent or more | `chore/m46c-coverage` | not started |
+| 46c | Coverage: per-package numbers in CI. Every Go package at 80 percent or more | `chore/m46c-coverage` | built, awaiting review |
 | 46d | One Kubernetes directory that deploys what is published | `chore/m46d-k8s` | built, awaiting review |
 
 ## Phase 46d: what was built
@@ -54,7 +54,7 @@ None. Java has no code change. Only its manifests change.
 - **Image re-publish on merge.** The service directories changed. So `publish-image.yml` runs on merge and publishes the `0.40.0` tags again. The workflow warns "already published" and does not fail. This phase does not change the images.
 - **The Java duration fix.** Java should accept a bare `0`, as the Go service does. This is a candidate for the 46b audit fixes. The manifests use `0s` as a workaround.
 - **Ingress, TLS and autoscaling.** The manifests do not include them. Production hardening is milestone 49.
-- **Coverage gate.** This phase does not include it. It is phase 46c.
+- **Coverage gate.** This phase does not include it. Phase 46c adds it.
 
 ### Review checklist
 - [ ] `git status` on the branch shows the moves to `k8s/go/` and `k8s/java/`. The two service-level `k8s/` directories are gone.
@@ -336,6 +336,47 @@ None. The seed data goes only into a database of your own. Java has no change.
 - [ ] No file of product code changed.
 - [ ] The CI step `go vet -tags "integration audit" ./...` passes on the pull request.
 
-## Phases 46b and 46c
+## Phase 46c: what was built
 
-Phases 46b and 46c are not started. Their scope is in the [plan](milestone-46-plan.md#phase-46b-fixes-from-the-audit-provisional). Each phase gets its own section here when it starts.
+- **Table.** The CI job `go-service` writes a coverage table for each package to the job summary. The data comes from the `coverage:` lines in `test.log`.
+- **Gate.** `go-server/notification-service/scripts/coverage-gate.sh` fails if a package is below 80 percent and is not an exception. It also fails in these conditions:
+  - An exception has no reason.
+  - An exception matches no package.
+  - The log has no coverage lines.
+- **Script tests.** `scripts/coverage-gate_test.sh` uses a sample log. CI runs it before the gate.
+- **Exceptions** (`coverage-exceptions.txt`):
+
+| Package | Reason |
+|---|---|
+| `cmd/migrate` | Process entry point. It connects to PostgreSQL, migrates and exits |
+| `cmd/notification-service` | Process entry point. It only loads the settings and starts `pkg/server` |
+| `pkg/db/dbtest` | Helper for integration tests. It has no tests of its own |
+
+### Decisions made while building
+- **Owner decisions of 2026-12-05.** CI measures coverage with the integration tests. There is a gate for each package with an exception file.
+- **Database packages are not exceptions.** CI measures them with PostgreSQL, and they pass. An exception would remove their gate. The exception file names them in a comment.
+- **The gate is a shell script.** It needs no new tool, and it runs on a sample log without Go.
+- **No product code change.** A test calls `main` of `cmd/mcp-server` with pipes, so that package needs no exception.
+
+### Database changes
+None.
+
+### Tests and coverage
+| Package | Before | After |
+|---|---|---|
+| `cmd/mcp-server` | 60.9 | 82.6 |
+| `pkg/mail` | 74.4 | 97.7 |
+| `pkg/util` | 0.0 | 100.0 |
+
+The other packages did not change. No test in `pkg/pipeline` or `pkg/delivery` changed.
+
+### Not verified
+- **`-race`.** This computer has no cgo. CI runs it.
+- **The job summary.** A test writes the table to a local file. Read the summary of the CI run on the pull request.
+
+### Known problem
+- `TestPostgresSaveExistsListRoundTrip` in `pkg/event` failed one time in a full local integration run. It read two events, but it expects one. The package passed when it ran alone. The test uses the shared database. This phase does not change it.
+
+## Phase 46b
+
+Phase 46b is not started. Its scope is in the [plan](milestone-46-plan.md#phase-46b-fixes-from-the-audit-provisional). It gets its own section here when it starts.

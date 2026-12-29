@@ -21,6 +21,15 @@ const (
 	DefaultModel = "claude-haiku-5-5"
 	apiVersion   = "2023-06-01"
 	maxTokens    = 600
+	// Thinking tokens count toward maxTokens, so thinking can leave no room for
+	// the answer. claude-haiku-5-5 accepts "disabled"; some other models do not.
+	thinkingDisabled = "disabled"
+)
+
+// Stop reasons that mean the answer is cut or absent.
+const (
+	stopMaxTokens = "max_tokens"
+	stopRefusal   = "refusal"
 )
 
 // Client calls the Messages API.
@@ -49,11 +58,18 @@ func New(apiKey, model, baseURL string) (*Client, error) {
 // Name identifies the model in decisions and digests.
 func (c *Client) Name() string { return "claude:" + c.model }
 
+// request has no temperature, top_p or top_k field on purpose: claude-haiku-5-5
+// answers HTTP 400 to a value that is not the default.
 type request struct {
 	Model     string    `json:"model"`
 	MaxTokens int       `json:"max_tokens"`
+	Thinking  thinking  `json:"thinking"`
 	System    string    `json:"system"`
 	Messages  []message `json:"messages"`
+}
+
+type thinking struct {
+	Type string `json:"type"`
 }
 
 type message struct {
@@ -66,12 +82,13 @@ type response struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
+	StopReason string `json:"stop_reason"`
 }
 
 // Complete sends one user message. wantJSON is accepted for interface parity;
 // the prompt itself asks for JSON, and the caller validates what comes back.
 func (c *Client) Complete(ctx context.Context, system, user string, _ bool) (string, error) {
-	body, err := json.Marshal(request{Model: c.model, MaxTokens: maxTokens, System: system, Messages: []message{{Role: "user", Content: user}}})
+	body, err := json.Marshal(request{Model: c.model, MaxTokens: maxTokens, Thinking: thinking{Type: thinkingDisabled}, System: system, Messages: []message{{Role: "user", Content: user}}})
 	if err != nil {
 		return "", err
 	}
@@ -94,6 +111,10 @@ func (c *Client) Complete(ctx context.Context, system, user string, _ bool) (str
 	var out response
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
 		return "", fmt.Errorf("read claude response: %w", err)
+	}
+	// The caller treats this as a model failure, so the heuristic answers.
+	if out.StopReason == stopMaxTokens || out.StopReason == stopRefusal {
+		return "", fmt.Errorf("claude gave no complete answer: stop reason %s", out.StopReason)
 	}
 	var text strings.Builder
 	for _, part := range out.Content {

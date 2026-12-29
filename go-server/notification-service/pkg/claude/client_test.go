@@ -79,3 +79,61 @@ func TestCompleteHonoursContext(t *testing.T) {
 		t.Fatal("want a timeout")
 	}
 }
+
+// answer serves one fixed Messages API response and keeps the request body.
+func answer(t *testing.T, response string, body *map[string]any) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body != nil {
+			if err := json.NewDecoder(r.Body).Decode(body); err != nil {
+				t.Errorf("decode request: %v", err)
+			}
+		}
+		_, _ = w.Write([]byte(response))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New("k", "", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestCompleteDisablesThinkingAndSendsNoSamplingValues(t *testing.T) {
+	for _, wantJSON := range []bool{true, false} {
+		var body map[string]any
+		c := answer(t, `{"content":[{"type":"text","text":"ok"}]}`, &body)
+		if _, err := c.Complete(context.Background(), "s", "u", wantJSON); err != nil {
+			t.Fatal(err)
+		}
+		thought, _ := body["thinking"].(map[string]any)
+		if thought["type"] != "disabled" || body["max_tokens"] != float64(maxTokens) {
+			t.Fatalf("thinking = %v, max_tokens = %v", body["thinking"], body["max_tokens"])
+		}
+		for _, key := range []string{"temperature", "top_p", "top_k", "output_config"} {
+			if _, sent := body[key]; sent {
+				t.Errorf("the request must not send %s", key)
+			}
+		}
+	}
+}
+
+func TestCompleteSkipsAThinkingBlock(t *testing.T) {
+	c := answer(t, `{"content":[{"type":"thinking","thinking":"private","signature":"x"},{"type":"text","text":"ready"}],"stop_reason":"end_turn"}`, nil)
+	out, err := c.Complete(context.Background(), "s", "u", false)
+	if err != nil || out != "ready" {
+		t.Fatalf("got %q, %v", out, err)
+	}
+}
+
+func TestCompleteFailsOnACutOrRefusedAnswer(t *testing.T) {
+	for _, reason := range []string{"max_tokens", "refusal"} {
+		t.Run(reason, func(t *testing.T) {
+			c := answer(t, `{"content":[{"type":"text","text":"half an ans"}],"stop_reason":"`+reason+`"}`, nil)
+			out, err := c.Complete(context.Background(), "s", "u", false)
+			if err == nil || out != "" || !strings.Contains(err.Error(), reason) {
+				t.Fatalf("got %q, %v; want an error that names %s", out, err, reason)
+			}
+		})
+	}
+}

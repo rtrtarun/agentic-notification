@@ -68,6 +68,12 @@ jobs:
             echo "::error title=go test failed::${summary}"
           fi
           exit $code
+      - name: Coverage for each package
+        # Writes a table to the job summary. Fails if a package is below 80 percent and is
+        # not in coverage-exceptions.txt. The first command tests the script itself.
+        run: |
+          bash scripts/coverage-gate_test.sh
+          bash scripts/coverage-gate.sh test.log coverage-exceptions.txt
       - name: Coverage gate
         run: |
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')
