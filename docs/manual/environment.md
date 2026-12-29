@@ -172,6 +172,9 @@ All other variables have a safe default.
 |---|---|
 | `TEST_DATABASE_URL` | The PostgreSQL database for `go test -tags integration`. Without it, those tests are skipped. |
 | `TEST_REDIS_URL` | The Redis server for the integration tests that need it. |
+| `CONTRACT_ON_DATABASE` | Runs the Go contract suite on PostgreSQL, with a new database for each contract file. |
+| `MIGRATION_LOCK_ROWS` | Turns on the lock-time test for the listed row counts. |
+| `LIVE_DATABASE_URL`, `LIVE_REDIS_URL` | The managed services that `scripts/verify_managed_db.sh` checks. Never the production services. |
 
 ## Related pages
 

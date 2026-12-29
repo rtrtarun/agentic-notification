@@ -12,6 +12,14 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The Java dispatcher does not claim a job with a recipient. Upgrade all services before you set the switch `on`.
   - Slack for console people needs the bot scope `users:read.email` (owner step). No database change.
   - With `AUTH_EMAIL_VERIFICATION=required`, personal messages go only to a verified address. For an unverified person, the job does not send: `person email is not verified`.
+- Milestone 49a: managed PostgreSQL and Redis, the repository part (`feature/m49a-managed-stores`; record: [milestones/milestone-49.md](milestones/milestone-49.md)). Nothing was run against a managed service yet.
+  - The eight indexes that release 0.40.0 does not have are now built with `CREATE INDEX CONCURRENTLY`. Before, the upgrade blocked writes to `events`, `critical` events included (45.7 seconds at 1 million events on a test machine).
+  - A replica now waits for the migration lock and for a running index build before it changes the schema. `cmd/migrate` has a limit of 2 hours.
+  - Java: a `rediss://` connection now checks that the certificate names the host.
+  - New `scripts/verify_managed_db.sh` checks both services against managed PostgreSQL and Redis. The Go contract suite can run on PostgreSQL (`CONTRACT_ON_DATABASE`).
+  - New tests cut Redis and PostgreSQL during `critical` sends.
+  - **Found, not fixed (MS5):** with `binary_parameters=yes`, the Go service cannot write `JSONB` values. Do not set this parameter until the fix PR.
+  - `k8s/go/deployment.yaml` has a startup probe. The secret example uses `sslmode=verify-full` and `rediss://`.
 - Milestone 49b: tools to check real language models, Go (`feature/m49b-language-models`; record: [milestones/milestone-49.md](milestones/milestone-49.md#phase-49b-language-models-go)).
   - Live tests (build tag `live`) for Ollama and Claude, and the script `scripts/verify_models.py`.
   - A Compose profile `verification` with Ollama and the model `llama3.2:1b`.
