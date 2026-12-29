@@ -450,7 +450,7 @@ For the Java service, a pooled host needs `prepareThreshold=0`. This is not prov
 
 A plain `CREATE INDEX` blocks writes to its table, `critical` events included. The indexes of the large tables are built with `CREATE INDEX CONCURRENTLY` after the migration transaction. Writes continue during the build.
 
-- The measured times are in the [milestone record](milestones/milestone-49.md#lock-time-measurements).
+- On a test machine, a plain build blocked writes for 46 seconds to more than 2 minutes (1 to 10 million events). A concurrent build made one write wait for 3 seconds at most. See the [milestone record](milestones/milestone-49.md#lock-time-measurements).
 - The service builds the missing indexes before it listens. A large table makes the first start after an upgrade slow.
 - With more than 1 million events, run `./migrate` as a one-off job before the rollout. The old version continues to serve during the build.
 - A platform health check must allow for the build time. `k8s/go/deployment.yaml` has a startup probe of 30 minutes.

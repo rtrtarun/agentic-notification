@@ -55,10 +55,10 @@ The test writes one `critical` event at a time while the indexes build. The tabl
 | Events | Plain `CREATE INDEX` in one transaction: build | Longest write wait | `CREATE INDEX CONCURRENTLY`: build | Longest write wait |
 |---|---|---|---|---|
 | 1,000,000 | 45.7 s | 45.7 s | 46.7 s | 1.2 s |
-| 5,000,000 | @5PB@ | @5PW@ | @5CB@ | @5CW@ |
-| 10,000,000 | @10PB@ | @10PW@ | @10CB@ | @10CW@ |
+| 5,000,000 | 2 min 18 s | 2 min 18 s | 2 min 10 s | 2.6 s |
+| 10,000,000 | 1 min 55 s | 1 min 55 s | 2 min 26 s | 2.4 s |
 
-Measured on 2026-12-28: `postgres:16-alpine` with default settings, Docker on Windows 11. Other containers and builds ran on the machine at the same time, so the times are high and not exact. A managed service gives different times. The result does not depend on that: the plain build is far above the limit of 5 seconds in the plan.
+Measured on 2026-12-28 and 2026-12-29: `postgres:16-alpine` with default settings, Docker on Windows 11. Other containers and builds ran on the machine at the same time, so the times are high and not exact. For example, the 10 million row run was faster than the 5 million row run. A managed service gives different times. The result does not depend on that: the plain build is far above the limit of 5 seconds in the plan.
 
 ### Results on managed services
 
@@ -95,6 +95,7 @@ Measured on 2026-12-28: `postgres:16-alpine` with default settings, Docker on Wi
 - **Unit:** the index list is concurrent and not unique, and the definitions are fixed (`migrate_test.go`). `JedisKeyStoreTlsTest` (Java).
 - **Integration:** `TestBuildIndexesRebuildsAnInvalidIndex`, `TestMigrateAllIsSafeUnderConcurrentStartup`, `TestCriticalWritesContinueDuringAnIndexBuild`, `TestMigrationLockTime`.
 - **Critical path:** `TestCriticalIsDeliveredWhileRedisIsDown`, `TestCriticalIsNeverAcceptedWithoutDeliveryWhileTheDatabaseIsDown`, and the write during a build.
+- **Local results (2026-12-29):** Go integration suite on PostgreSQL 16 and Redis 7, without `-race`. `pkg/db` coverage is 80.0 percent and the total is 91.1 percent (measured before the merge of `master`). Go contract suite on PostgreSQL: all files pass. Java `mvn clean verify`: 647 tests, none skipped.
 
 ## Phase 49g: backup and restore drills (self-hosted)
 

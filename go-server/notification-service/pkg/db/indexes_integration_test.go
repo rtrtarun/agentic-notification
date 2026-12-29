@@ -14,7 +14,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/db/dbtest"
 )
 
-const buildTimeout = 60 * time.Second
+const buildTimeout = 3 * time.Minute
 
 func indexIsValid(t *testing.T, conn *sql.DB, name string) (exists, valid bool) {
 	t.Helper()
