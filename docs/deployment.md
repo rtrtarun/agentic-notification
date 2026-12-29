@@ -371,7 +371,23 @@ The budget, the worker, agent traces and the Novu provider are implemented. Thei
 4. Set `PERSONAL_DELIVERY=on` on the Go service. Then restart it.
 5. Sign in. Call `POST /api/me/delivery/test`.
 
-Do not set the switch `on` while an old replica runs. An old replica can send a personal job to the workspace targets. To go back, set `PERSONAL_DELIVERY=off` first. Then wait until no personal job has the status `pending` or `sending`.
+Do not set the switch `on` while an old replica runs. An old replica can send a personal job to the workspace targets. **To go back to an older release:**
+
+A `dead` personal job stays in the queue. An older release lets a person retry it. It then sends the job to the workspace targets. Thus delete these jobs before the rollback.
+
+1. Set `PERSONAL_DELIVERY=off` on the Go service. Then restart it.
+2. Wait until this query returns `0`:
+   ```sql
+   SELECT count(*) FROM delivery_jobs
+   WHERE tenant_id = 'default' AND recipient_id IS NOT NULL AND status IN ('pending', 'sending');
+   ```
+3. Delete the `dead` personal jobs:
+   ```sql
+   DELETE FROM delivery_jobs
+   WHERE tenant_id = 'default' AND recipient_id IS NOT NULL AND status = 'dead';
+   ```
+4. Do not retry a personal job between step 3 and the rollback.
+5. Install the older release.
 
 ### App notifications (`POST /v1/notify`, milestone 40a-4c)
 - App developers: the integration guide is [app-integration.md](app-integration.md).

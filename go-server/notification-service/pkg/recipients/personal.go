@@ -35,6 +35,8 @@ const (
 var (
 	// ErrOff means that PERSONAL_DELIVERY is off. Nothing can create a personal job.
 	ErrOff = errors.New("personal delivery is off")
+	// ErrNoDispatcher means that DISPATCHER_ENABLED is false. No job would be sent.
+	ErrNoDispatcher = errors.New("this service sends no queued messages (DISPATCHER_ENABLED=false), so it cannot send a test")
 	// ErrUnknownChannel means that the request names a channel other than email or slack.
 	ErrUnknownChannel = errors.New("unknown channel (use email or slack)")
 )
@@ -57,6 +59,8 @@ type Queue interface {
 type Settings struct {
 	// Enabled is true when PERSONAL_DELIVERY is on.
 	Enabled bool
+	// DispatcherOff is true when DISPATCHER_ENABLED is false.
+	DispatcherOff bool
 	// Email is true when an email provider is set up.
 	Email bool
 	// Slack is true when the Slack bot is set up.
@@ -152,8 +156,8 @@ func (p *Personal) channel(ctx context.Context, userID, channel string) (st Chan
 }
 
 // Test queues one message with a test label for each named channel that reaches the person. If the
-// request names no channel, Test uses email and slack. It returns ErrOff, ErrUnknownChannel or
-// *TooSoonError.
+// request names no channel, Test uses email and slack. It returns ErrOff, ErrNoDispatcher,
+// ErrUnknownChannel or *TooSoonError.
 func (p *Personal) Test(ctx context.Context, userID string, wanted []string) (TestResult, error) {
 	names, err := testChannels(wanted)
 	if err != nil {
@@ -161,6 +165,9 @@ func (p *Personal) Test(ctx context.Context, userID string, wanted []string) (Te
 	}
 	if !p.settings.Enabled {
 		return TestResult{}, ErrOff
+	}
+	if p.settings.DispatcherOff {
+		return TestResult{}, ErrNoDispatcher
 	}
 	if err := p.reserve(userID); err != nil {
 		return TestResult{}, err

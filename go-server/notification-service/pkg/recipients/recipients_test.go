@@ -259,3 +259,13 @@ func TestATestQueuesOneJobForThePersonPerReachableChannel(t *testing.T) {
 		t.Fatalf("unknown channel = %v", err)
 	}
 }
+
+func TestWithoutADispatcherNoTestIsQueued(t *testing.T) {
+	p, q := newPersonal(t, Settings{Enabled: true, DispatcherOff: true, Email: true}, &fakeSlack{})
+	if _, err := p.Test(context.Background(), "a", nil); !errors.Is(err, ErrNoDispatcher) {
+		t.Fatalf("test = %v", err)
+	}
+	if len(queued(t, q)) != 0 {
+		t.Fatal("a job was queued that nothing sends")
+	}
+}

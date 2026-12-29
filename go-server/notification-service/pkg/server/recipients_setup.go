@@ -11,8 +11,9 @@ func (s *Server) initRecipients() {
 	}
 	s.dispatcher.WithRecipients(resolver)
 	s.personal = recipients.NewPersonal(resolver, s.deliveryStore, recipients.Settings{
-		Enabled: s.cfg.PersonalDelivery,
-		Email:   emailProvider(s.cfg) != nil,
-		Slack:   s.slackBot != nil,
+		Enabled:       s.cfg.PersonalDelivery,
+		DispatcherOff: s.cfg.DispatcherDisabled,
+		Email:         emailProvider(s.cfg) != nil,
+		Slack:         s.slackBot != nil,
 	})
 }

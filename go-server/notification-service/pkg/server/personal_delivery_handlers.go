@@ -69,6 +69,8 @@ func (s *Server) meDeliveryTestHandler(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
 	case errors.Is(err, recipients.ErrOff):
 		util.WriteJSON(w, http.StatusConflict, util.ErrorResponse{Error: err.Error()})
+	case errors.Is(err, recipients.ErrNoDispatcher):
+		util.WriteJSON(w, http.StatusServiceUnavailable, util.ErrorResponse{Error: err.Error()})
 	case errors.As(err, &tooSoon):
 		w.Header().Set("Retry-After", strconv.Itoa(tooSoon.RetryAfterSeconds))
 		util.WriteJSON(w, http.StatusTooManyRequests, util.ErrorResponse{Error: err.Error()})

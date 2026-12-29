@@ -8,9 +8,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agentpulse/notification-service/pkg/config"
+	"github.com/agentpulse/notification-service/pkg/delivery"
 )
 
 const (
@@ -159,5 +162,138 @@ func TestPersonalDeliveryRefusals(t *testing.T) {
 		if rr := call(e.s, tc.method, tc.path, tc.body, tc.auth); rr.Code != tc.want {
 			t.Errorf("%s = %d %s, want %d", name, rr.Code, rr.Body.String(), tc.want)
 		}
+	}
+}
+
+func TestPersonalDeliveryTestIsRefusedWithoutADispatcher(t *testing.T) {
+	slack := newPersonalSlack(t)
+	e := newNotifyEnv(t, func(c *config.Config) {
+		c.PersonalDelivery, c.DispatcherDisabled = true, true
+		c.SlackBotToken, c.SlackAPIURL = dmToken, slack.srv.URL
+	})
+	person := addMember(t, e.s, personEmail)
+	rr := call(e.s, http.MethodPost, "/api/me/delivery/test", "", person.apply(true))
+	if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "DISPATCHER_ENABLED=false") {
+		t.Fatalf("test = %d %s", rr.Code, rr.Body.String())
+	}
+	if jobs, err := e.s.deliveryStore.List(context.Background(), 0); err != nil || len(jobs) != 0 {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+}
+
+// consoleCritical sends a GitHub security advisory, which a built-in locked rule makes critical.
+func consoleCritical(e *notifyEnv, delivery string) *httptest.ResponseRecorder {
+	return call(e.s, http.MethodPost, "/webhooks/github", `{"repository":{"full_name":"octo/repo"}}`, func(r *http.Request) {
+		r.Header.Set("X-GitHub-Event", "security_advisory")
+		r.Header.Set("X-GitHub-Delivery", delivery)
+	})
+}
+
+// inTime runs send and fails the test if it does not return before the deadline.
+func inTime(t *testing.T, what string, send func() *httptest.ResponseRecorder) string {
+	t.Helper()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- send() }()
+	select {
+	case rr := <-done:
+		if rr.Code != http.StatusAccepted {
+			t.Fatalf("%s = %d %s", what, rr.Code, rr.Body.String())
+		}
+		return rr.Body.String()
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s waited", what)
+		return ""
+	}
+}
+
+// blockedLookup is a personal delivery server whose Slack lookup answers only after release.
+func blockedLookup(t *testing.T) (e *notifyEnv, lookups *atomic.Int32, entered <-chan struct{}, release func()) {
+	t.Helper()
+	calls, in, gate := &atomic.Int32{}, make(chan struct{}, 1), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/users.lookupByEmail" {
+			calls.Add(1)
+			select {
+			case in <- struct{}{}:
+			default:
+			}
+			<-gate
+		}
+		_, _ = io.WriteString(w, `{"ok":false,"error":"users_not_found"}`)
+	}))
+	t.Cleanup(srv.Close)
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release) // runs before srv.Close, which waits for open requests
+	e = newNotifyEnv(t, func(c *config.Config) {
+		c.PersonalDelivery = true
+		c.SlackWebhookURL = ""
+		c.SlackBotToken, c.SlackAPIURL = dmToken, srv.URL
+	})
+	addMember(t, e.s, personEmail)
+	e.setUpTaskify(t)
+	return e, calls, in, release
+}
+
+func TestCriticalSendNeverWaitsForAPersonLookup(t *testing.T) {
+	e, lookups, _, _ := blockedLookup(t)
+
+	console := inTime(t, "console critical", func() *httptest.ResponseRecorder { return consoleCritical(e, "advisory-1") })
+	if !strings.Contains(console, `"attentionClass":"critical"`) || !strings.Contains(console, `"status":"sent"`) {
+		t.Fatalf("console critical = %s", console)
+	}
+	app := inTime(t, "app critical", func() *httptest.ResponseRecorder {
+		return e.do(http.MethodPost, "/v1/notify", criticalBody("fire-lookup"))
+	})
+	if !strings.Contains(app, `"attentionClass":"critical"`) || !strings.Contains(app, `"decisionStatus":"sent"`) {
+		t.Fatalf("app critical = %s", app)
+	}
+	mails := e.mail.sent()
+	if len(mails) != 2 || mails[0].rcpts[0] != workspaceAdr || mails[1].rcpts[0] != notifyAddr {
+		t.Fatalf("mail = %+v", mails)
+	}
+	if lookups.Load() != 0 || e.modelHits.Load() != 0 {
+		t.Fatalf("lookups = %d, model calls = %d; want none", lookups.Load(), e.modelHits.Load())
+	}
+}
+
+func TestCriticalIsDeliveredWhileTheDispatcherIsBlockedOnAPersonalJob(t *testing.T) {
+	e, _, entered, release := blockedLookup(t)
+	person, err := e.s.accounts.UserByEmail(context.Background(), personEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(-time.Minute)
+	if _, err := e.s.deliveryStore.Enqueue(context.Background(), delivery.Job{
+		ID: "blocked", EventID: "personal-test-blocked", Channel: delivery.ChannelSlack, Class: "standard", Title: "t",
+		Status: delivery.StatusPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
+		TenantID: delivery.DefaultTenant, RecipientID: person.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan error, 1)
+	go func() {
+		_, err := e.s.dispatcher.RunOnce(context.Background())
+		ran <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dispatcher did not start the lookup")
+	}
+
+	body := inTime(t, "critical", func() *httptest.ResponseRecorder { return consoleCritical(e, "advisory-2") })
+	if !strings.Contains(body, `"status":"sent"`) || len(e.mail.sent()) != 1 {
+		t.Fatalf("critical = %s, mail = %d", body, len(e.mail.sent()))
+	}
+	select {
+	case err := <-ran:
+		t.Fatalf("the dispatcher was not blocked: %v", err)
+	default:
+	}
+
+	release()
+	if err := <-ran; err != nil {
+		t.Fatal(err)
 	}
 }

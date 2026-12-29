@@ -19,7 +19,7 @@ This package finds the addresses of one person at the time of sending (milestone
 `Personal` serves `GET /api/me/delivery` and `POST /api/me/delivery/test`.
 
 - `Status` tells if email and Slack can reach the person. It masks the email address.
-- `Test` queues one job for each channel that can reach the person. It needs `PERSONAL_DELIVERY=on`.
+- `Test` queues one job for each channel that can reach the person. It needs `PERSONAL_DELIVERY=on`. It refuses when `DISPATCHER_ENABLED` is `false`.
 - A test writes no event and uses no attention budget. The event ID of the job starts with `personal-test-`.
 - Each person can send one test in 10 seconds. The limit is in the process. Thus each replica has its own limit.
 

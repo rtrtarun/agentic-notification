@@ -214,7 +214,7 @@ Read the `decisionStatus` and reason of the event first (the 202 answer carries 
 ### A personal test message does not arrive (milestone 47d)
 1. Call `GET /api/me/delivery`. Read `reason` for the channel.
 2. If the answer to the test is `409`, set `PERSONAL_DELIVERY=on`.
-3. Make sure that a Go dispatcher runs (`DISPATCHER_ENABLED` is not `false`).
+3. If the answer to the test is `503`, set `DISPATCHER_ENABLED=true` on the service that you call. If the job stays `pending`, make sure that a Go dispatcher runs.
 4. Read `last_error` of the job in `GET /api/deliveries`. For `slack error: missing_scope`, add the scope `users:read.email` to the Slack app.
 
 ### Slack DMs are not arriving (`POST /v1/notify`, milestone 40d-2)

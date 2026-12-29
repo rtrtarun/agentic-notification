@@ -983,6 +983,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {description: Personal delivery is off.}
         '429': {description: A test was sent a moment ago. See Retry-After.}
+        '503': {description: DISPATCHER_ENABLED is false on this service. No job is queued.}
   /api/overrides:
     get:
       tags: [Console]

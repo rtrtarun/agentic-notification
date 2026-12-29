@@ -136,18 +136,29 @@ None.
 - Java `PostgresRecipientJobsTest` against PostgreSQL 16. It fails without the filter.
 - Results before the merge of `master`: all Go packages pass, total coverage 83.0%. `golangci-lint` reports 0 issues. The strict documentation build passes.
 - Java: 644 tests, 0 failures, 5 skipped. The coverage checks pass.
+- After the changes for decisions D3 to D5 (2026-12-29): all Go packages pass, total coverage 83.0%. `golangci-lint` reports 0 issues. The `delivery` integration tests pass on PostgreSQL 16.
 - Not run: `-race` (this machine has no C compiler).
 - `TestPersonalDeliveryTestReachesThePersonAndLeavesCriticalInline` shows that a critical event is delivered inline at the same time.
 - No contract file: the routes are Go only.
 
+### Owner decisions (2026-12-28)
+| # | Decision |
+|---|---|
+| D1 | After PR #97 (47a) and this PR are both merged, personal messages go only to verified addresses when `AUTH_EMAIL_VERIFICATION=required`. This change is not in this PR. The coordinator makes it after both merges. |
+| D2 | The limit of one test message in 10 seconds in each process is accepted. |
+| D3 | Three more tests are necessary before the merge: `TestCriticalSendNeverWaitsForAPersonLookup`, `TestCriticalIsDeliveredWhileTheDispatcherIsBlockedOnAPersonalJob` and `TestPostgresWorkspaceJobHasNullRecipient`. |
+| D4 | The rollback procedure in `deployment.md` deletes the `dead` personal jobs before a rollback. |
+| D5 | With `DISPATCHER_ENABLED=false`, the test route answers `503`, not `202`. |
+
+These numbers are for the decisions about PR #99. They are not the D1 to D5 of the plan.
+
 ### Not done in this phase
-- No Go integration test was added. The queue did not change.
 - No check against the real Slack API or a real mail server.
 
 ### Review checklist
 - [ ] Add the scope `users:read.email` to the Slack app.
 - [ ] Set `PERSONAL_DELIVERY=on` on a test deployment. Send a test message.
-- [ ] Decide if self sign-up accounts can receive personal messages before 47a exists.
+- [ ] After PR #97 and this PR are merged, send personal messages only to verified addresses (decision D1).
 
 ---
 
