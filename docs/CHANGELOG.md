@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 50c-lite: workspaces and a key for each workspace, Go only (`feature/m50c-workspaces`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is the first step of the MVP path for hosted sign-up.
+  - New package `pkg/orgs`: organisations ("workspaces"), their console tenant and their API keys. It has a memory store and a PostgreSQL store, with one store contract.
+  - New tables `orgs`, `tenants` and `api_keys`, and the index `api_keys_org_idx`. Each change is additive. Do not run the Java service on a database that has hosted organisations.
+  - New setting `HOSTED_MODE` (`off` or `on`, default `off`). While it is `off`, an operator cannot make a workspace, and the behaviour does not change.
+  - New routes for an operator: `POST` and `GET /api/orgs`, `GET` and `PATCH /api/orgs/{id}`, `POST` and `GET /api/orgs/{id}/keys`, `DELETE /api/orgs/{id}/keys/{keyId}`. The service shows a key one time and keeps only its SHA-256 hash.
+  - New route `GET /api/workspace`: the workspace of the caller.
+  - A workspace key can only read `GET /api/workspace` now. Each other route answers `403 not available for hosted workspaces yet`. A workspace key is never an admin of the deployment. Each workspace has its own rate limit bucket.
+  - A revoked key and a key of a suspended workspace stop at once.
 - App store fields in the console's manifest (`feat/store-manifest`). No service change.
   - `apps/web/public/manifest.webmanifest` now has `id`, `lang`, `dir`, `orientation`, `categories` and six labelled screenshots (three wide, three phone) in `apps/web/public/screenshots/`. PWABuilder listed these as recommended for the Microsoft Store and Play packages. Test: `apps/web/src/installable.test.ts`.
 - Privacy policy: copies hosted for a customer (`docs/privacy-hosted`). No code change.

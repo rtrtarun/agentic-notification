@@ -37,6 +37,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/metrics"
 	"github.com/agentpulse/notification-service/pkg/notification"
 	"github.com/agentpulse/notification-service/pkg/notification/impl"
+	"github.com/agentpulse/notification-service/pkg/orgs"
 	"github.com/agentpulse/notification-service/pkg/overrides"
 	"github.com/agentpulse/notification-service/pkg/pipeline"
 	"github.com/agentpulse/notification-service/pkg/policy"
@@ -93,7 +94,9 @@ type Server struct {
 	inbox      *inbox.Service
 	insights   *insights.Service
 	// agents is the agent registry. It only describes agents; the pipeline does not read it.
-	agents        *agents.Service
+	agents *agents.Service
+	// orgs holds the hosted workspaces and their keys (milestone 50, MVP path).
+	orgs          *orgs.Service
 	rules         *rules.Service
 	channelTester *channels.Tester
 	routes        map[string][]string // parsed (lower-cased) route table, per attention class
@@ -257,6 +260,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.inbox = inbox.NewService(eventRepo, inboxState, s.initInboxStore(eventRepo, inboxState))
 	s.insights = insights.NewService(s.inbox)
 	s.agents = agents.NewService(s.initAgentStore(), eventRepo, time.Now)
+	s.orgs = orgs.NewService(s.initOrgStore(), time.Now, s.cfg.HostedMode)
 	s.deliveryService = deliverySvc
 	s.policyEngine = policyEngine
 	if err := s.initFeedback(ctx); err != nil {
@@ -458,6 +462,14 @@ func (s *Server) initInboxStore(events event.Repository, state inbox.Repository)
 		return inbox.NewMemoryStore(mem, state)
 	}
 	return inbox.NewPostgresStore(s.sqlDB)
+}
+
+// initOrgStore keeps hosted workspaces in PostgreSQL when there is a database, otherwise in memory.
+func (s *Server) initOrgStore() orgs.Store {
+	if s.sqlDB == nil {
+		return orgs.NewMemoryStore()
+	}
+	return orgs.NewPostgresStore(s.sqlDB)
 }
 
 // initAgentStore keeps agent registrations in PostgreSQL when there is a database, otherwise in memory.

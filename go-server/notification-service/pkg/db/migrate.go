@@ -419,6 +419,40 @@ func Migrate(ctx context.Context, db Execer) error {
 			last_run_at TIMESTAMPTZ NOT NULL DEFAULT 'epoch',
 			updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+
+		// Hosted workspaces (milestone 50, MVP path), owned by pkg/orgs. An organisation is the access
+		// boundary. Each hosted organisation has one console tenant, with an internal id that starts
+		// with "~". The tenant_id columns of the workspace rows hold that id. The deployment's own
+		// workspace ('default') has no rows here. The Java service does not name these tables.
+		`CREATE TABLE IF NOT EXISTS orgs (
+			id         TEXT PRIMARY KEY,
+			name       TEXT NOT NULL DEFAULT '',
+			status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','deleted')),
+			plan       TEXT NOT NULL DEFAULT 'free',
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE TABLE IF NOT EXISTS tenants (
+			id          TEXT PRIMARY KEY,
+			org_id      TEXT NOT NULL REFERENCES orgs(id),
+			external_id TEXT NOT NULL,
+			kind        TEXT NOT NULL CHECK (kind IN ('console','app')),
+			created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE (org_id, external_id)
+		)`,
+		// Organisation API keys: only the SHA-256 of a key is kept. The lookup is the unique hash.
+		`CREATE TABLE IF NOT EXISTS api_keys (
+			id           TEXT PRIMARY KEY,
+			org_id       TEXT NOT NULL REFERENCES orgs(id),
+			name         TEXT NOT NULL DEFAULT '',
+			prefix       TEXT NOT NULL,
+			key_hash     TEXT NOT NULL UNIQUE,
+			tenant_id    TEXT NOT NULL DEFAULT '',
+			created_by   TEXT NOT NULL DEFAULT '',
+			created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			last_used_at TIMESTAMPTZ,
+			revoked_at   TIMESTAMPTZ
+		)`,
+		`CREATE INDEX IF NOT EXISTS api_keys_org_idx ON api_keys (org_id, created_at DESC)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

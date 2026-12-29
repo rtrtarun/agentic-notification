@@ -92,6 +92,9 @@ type Config struct {
 	// PersonalDelivery is true when PERSONAL_DELIVERY is on. The service can then create personal jobs
 	// for console people.
 	PersonalDelivery bool
+	// HostedMode is true when HOSTED_MODE is on (milestone 50, MVP path). Only then can hosted
+	// organisations be made. Off (the default) keeps a self-hosted deployment as it was.
+	HostedMode bool
 	// AuthSignup is "off" (default) or "approval": people may ask for an account and
 	// an admin must approve it before it can sign in.
 	AuthSignup string
@@ -342,6 +345,13 @@ func LoadConfig() (*Config, error) {
 		cfg.PersonalDelivery = true
 	default:
 		return nil, fmt.Errorf("invalid PERSONAL_DELIVERY: %q (use off or on)", v)
+	}
+	switch v := strings.ToLower(strings.TrimSpace(envDefault("HOSTED_MODE", "off"))); v {
+	case "off":
+	case "on":
+		cfg.HostedMode = true
+	default:
+		return nil, fmt.Errorf("invalid HOSTED_MODE: %q (use off or on)", v)
 	}
 	cfg.AuthSignup = strings.ToLower(strings.TrimSpace(envDefault("AUTH_SIGNUP", "off")))
 	switch cfg.AuthSignup {

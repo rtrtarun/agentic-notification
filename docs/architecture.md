@@ -244,6 +244,7 @@ Status: **Done** (built, tested), **Partial** (built, with a known gap), **Plann
 | 41 | Per-person preferences and digests | 2/4 | Partial | `pkg/preferences`, `pkg/attention` | Stored and readable; not delivered to the person |
 | 42 | Event replay | UI | Not planned | | Vision document only |
 | 43 | Agent registry | integration | Done | `pkg/agents` | Go and console (milestone 50b). Only descriptive: it does not control ingestion |
+| 44 | Hosted workspaces | security | Partial | `pkg/orgs` | Go only (milestone 50c-lite). Workspaces and keys; a workspace key reads only `/api/workspace` now |
 
 ---
 
