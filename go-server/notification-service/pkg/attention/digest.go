@@ -165,7 +165,8 @@ func (g *Generator) leased(ctx context.Context, actor string, minGap time.Durati
 			g.logger.Warn("releasing the digest lease failed; it ends by itself", "error", err)
 		}
 	}()
-	// The run stops before the lease ends. Thus two replicas do not write the same time window.
+	// The run has the same time limit as the lease. The limit starts after the acquire. Thus the run
+	// can stop a short time after the lease ends.
 	runCtx, cancel := context.WithTimeout(ctx, digestLease)
 	defer cancel()
 	d, made, err = g.generate(runCtx, actor, "", nil)

@@ -200,8 +200,12 @@ public final class Main {
             pipeline.withClassifier(GuardedClassifier.of(heuristic));
         }
         Digests.Generator digests = new Digests.Generator(() -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW), digestStore,
-                heuristic, heuristic, clock).withRecorder(metrics).withLeases(leases);
-        Digests.Scheduler digestScheduler = new Digests.Scheduler(digests, config.attentionDigestEvery());
+                heuristic, heuristic, clock).withRecorder(metrics);
+        Duration digestEvery = Digests.scheduleEvery(config.attentionDigestEvery(), database != null);
+        if (!digestEvery.equals(config.attentionDigestEvery())) {
+            LOG.warn("ATTENTION_DIGEST_EVERY has no effect with a database: the Go service makes the scheduled digest");
+        }
+        Digests.Scheduler digestScheduler = new Digests.Scheduler(digests, digestEvery);
         Learning.Service learning = new Learning.Service(learningRepository, feedbackStore::list,
                 () -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW), Learning.ruleEditor(rules), overrides::upsert,
                 new Learning.Config(config.learningMinSignals(), 0, config.learningLookback()), clock);
@@ -242,7 +246,7 @@ public final class Main {
                 .withChannels(channelSettings, new com.agentpulse.notification.application.Channels.Tester(provider, channelSettings,
                         com.agentpulse.notification.application.Channels.TEST_GAP, clock))
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()
-                        .filter(e -> e.getId().equals(id)).findFirst(), config.attentionDigestEvery(), accounts)
+                        .filter(e -> e.getId().equals(id)).findFirst(), digestEvery, accounts)
                 .start(config.port());
         // As in Go: only a store that can purge (PostgreSQL) gets retention, whatever DISPATCHER_ENABLED says.
         Retention retention = new Retention(repository instanceof Ports.EventPurger purger ? purger : null,

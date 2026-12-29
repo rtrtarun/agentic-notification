@@ -9,16 +9,18 @@ import org.junit.jupiter.api.Test;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Tests the lease rules on the memory store. Each schedule must run only with its lease. */
+/** Tests the lease rules on the memory store, and the digest limits of this service. */
 public class LeasesTest {
     private static final Duration MINUTE = Duration.ofMinutes(1);
 
@@ -49,14 +51,18 @@ public class LeasesTest {
         @Override public void release(String name, String holder) { }
     };
 
-    private static Digests.Generator generator(Digests.Store store, Leases leases) {
+    private static Event held() {
         Event held = Fakes.event("e1", "push");
         held.setAttentionClass("standard");
         held.setDecisionState(new DecisionState("x", "y"));
         held.getDecisionState().setStatus(Status.DIGEST);
         held.setCreatedAt(Instant.now().minusSeconds(1));
+        return held;
+    }
+
+    private static Digests.Generator generator(Supplier<List<Event>> events, Digests.Store store) {
         Heuristic h = new Heuristic();
-        return new Digests.Generator(() -> List.of(held), store, h, h, Clock.systemUTC()).withLeases(leases);
+        return new Digests.Generator(events, store, h, h, Clock.systemUTC());
     }
 
     @Test
@@ -72,32 +78,70 @@ public class LeasesTest {
     }
 
     @Test
-    void aRequestIsRefusedWhileTheDigestLeaseIsHeld() {
-        Leases leases = new Leases.Memory(Clock.systemUTC());
-        Digests.Store store = new DigestStores.Memory();
-        Runnable release = Leases.take(leases, Leases.DIGEST_WORKSPACE, MINUTE, Duration.ZERO).orElseThrow();
-        assertThrows(Digests.InProgressException.class, () -> generator(store, leases).generate("sam"));
-        assertTrue(store.list(1).isEmpty());
-        release.run();
+    void withADatabaseThisServiceHasNoDigestSchedule() {
+        assertEquals(Duration.ZERO, Digests.scheduleEvery(MINUTE, true));
+        assertEquals(MINUTE, Digests.scheduleEvery(MINUTE, false));
     }
 
     @Test
-    void twoReplicasMakeOneScheduledDigestInAnInterval() {
-        Leases leases = new Leases.Memory(Clock.systemUTC());
-        Digests.Store first = new DigestStores.Memory();
-        Digests.Store second = new DigestStores.Memory();
-        new Digests.Scheduler(generator(first, leases), Duration.ofHours(1)).runOnce();
-        new Digests.Scheduler(generator(second, leases), Duration.ofHours(1)).runOnce();
-        assertEquals(1, first.list(10).size());
-        assertTrue(second.list(10).isEmpty());
-    }
-
-    @Test
-    void aLeaseStoreFailureSkipsTheRunAndStopsNothing() throws InterruptedException {
+    void aRunThatIsLongerThanItsLimitStoresNothing() {
         Digests.Store store = new DigestStores.Memory();
-        new Digests.Scheduler(generator(store, DOWN), Duration.ofHours(1)).runOnce();
+        Digests.Generator slow = generator(() -> {
+            sleep(20);
+            return List.of(held());
+        }, store).withRunLimit(Duration.ofMillis(1));
+        assertThrows(IllegalStateException.class, () -> slow.generate("sam"));
         assertTrue(store.list(10).isEmpty());
+        assertThrows(IllegalStateException.class, () -> slow.generate("sam"), "a failed run does not stay busy");
+    }
 
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    void aCriticalEventIsSentInlineWhenTheLeaseStoreFails() throws InterruptedException {
+        List<String> order = new ArrayList<>();
+        Fakes.RecordingProvider provider = new Fakes.RecordingProvider(order);
+        Fakes.CountingClassifier classifier = new Fakes.CountingClassifier();
+        Pipeline pipeline = new Pipeline(Fakes.engine(), provider, new Fakes.RecordingRepository(order))
+                .withClassifier(classifier);
+
+        CountDownLatch tried = new CountDownLatch(1);
+        Retention retention = new Retention(cutoff -> 0, Duration.ofDays(1), Clock.systemUTC(), Duration.ofMillis(10))
+                .withLeases(new Leases() {
+                    @Override public boolean acquire(String name, String holder, Duration ttl, Duration minGap) {
+                        tried.countDown();
+                        return DOWN.acquire(name, holder, ttl, minGap);
+                    }
+
+                    @Override public void release(String name, String holder) { }
+                });
+        retention.start();
+        try {
+            assertTrue(tried.await(5, TimeUnit.SECONDS));
+            Event event = pipeline.handle(Fakes.event("c1", "security_advisory"));
+            assertEquals(1, provider.sent.size());
+            assertEquals(Status.SENT, event.getDecisionState().getStatus());
+        } finally {
+            retention.stop();
+        }
+
+        // A caller holds the digest lease of Go.
+        Leases held = new Leases.Memory(Clock.systemUTC());
+        assertTrue(held.acquire("digest:workspace", "other", MINUTE, Duration.ZERO));
+        Event event = pipeline.handle(Fakes.event("c2", "security_advisory"));
+        assertEquals(2, provider.sent.size());
+        assertEquals(Status.SENT, event.getDecisionState().getStatus());
+        assertEquals(0, classifier.calls);
+    }
+
+    @Test
+    void aLeaseStoreFailureSkipsThePurge() throws InterruptedException {
         CountDownLatch purged = new CountDownLatch(1);
         Retention retention = new Retention(cutoff -> {
             purged.countDown();

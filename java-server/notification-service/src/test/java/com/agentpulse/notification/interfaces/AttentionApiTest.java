@@ -50,8 +50,8 @@ class AttentionApiTest {
     private final HttpClient client = HttpClient.newHttpClient();
     private HttpServer server;
     private String base;
-    private final com.agentpulse.notification.application.Leases leases =
-            new com.agentpulse.notification.application.Leases.Memory(Clock.systemUTC());
+    private final java.util.concurrent.CountDownLatch reading = new java.util.concurrent.CountDownLatch(1);
+    private volatile java.util.concurrent.CountDownLatch hold;
 
     @AfterEach
     void stop() {
@@ -73,7 +73,11 @@ class AttentionApiTest {
         if (withAttention) {
             Heuristic h = new Heuristic();
             Digests.Store store = new DigestStores.Memory();
-            Digests.Generator generator = new Digests.Generator(() -> repo.listRecent(1000), store, h, h, Clock.systemUTC()).withLeases(leases);
+            Digests.Generator generator = new Digests.Generator(() -> {
+                reading.countDown();
+                await(hold);
+                return repo.listRecent(1000);
+            }, store, h, h, Clock.systemUTC());
             api.withAttention(generator, store, id -> repo.listRecent(1000).stream().filter(e -> e.getId().equals(id)).findFirst(), every, accounts);
         }
         server = api.start(0);
@@ -196,15 +200,36 @@ class AttentionApiTest {
         assertEquals(false, json(call("POST", "/api/digests/generate", "", KEY)).get("generated").asBoolean());
     }
 
+    private static void await(java.util.concurrent.CountDownLatch latch) {
+        if (latch == null) {
+            return;
+        }
+        try {
+            latch.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     @Test
     void aRequestAnswers409WhileADigestIsBeingMade() throws Exception {
         start(true, Duration.ZERO);
-        Runnable release = com.agentpulse.notification.application.Leases.take(leases,
-                com.agentpulse.notification.application.Leases.DIGEST_WORKSPACE, Duration.ofMinutes(1), Duration.ZERO).orElseThrow();
-        HttpResponse<String> busy = call("POST", "/api/digests/generate", "", KEY);
-        assertEquals(409, busy.statusCode(), busy.body());
-        assertEquals("a digest is being made; try again in a minute", json(busy).get("error").asText());
-        release.run();
-        assertEquals(200, call("POST", "/api/digests/generate", "", KEY).statusCode());
+        hold = new java.util.concurrent.CountDownLatch(1);
+        var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return call("POST", "/api/digests/generate", "", KEY);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            assertTrue(reading.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            HttpResponse<String> busy = call("POST", "/api/digests/generate", "", KEY);
+            assertEquals(409, busy.statusCode(), busy.body());
+            assertEquals("a digest is being made; try again in a minute", json(busy).get("error").asText());
+        } finally {
+            hold.countDown();
+        }
+        assertEquals(200, first.get(10, java.util.concurrent.TimeUnit.SECONDS).statusCode());
     }
 }

@@ -70,7 +70,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | Variable | Default | Purpose |
 |---|---|---|
 | `ATTENTION_CLASSIFY` | `true` | Classify standard and background events (critical events never reach this layer) |
-| `ATTENTION_DIGEST_EVERY` | `0` | How often digests are made, for example `24h`. `0` means on request only. All replicas on one database share one schedule |
+| `ATTENTION_DIGEST_EVERY` | `0` | How often digests are made, for example `24h`. `0` means on request only. All replicas on one database share one schedule. The Java service makes no scheduled digest with a database |
 | `ATTENTION_PROVIDER` | `heuristic` | `heuristic`, `ollama` or `claude`. A model that fails falls back to the heuristic; see `GET /api/attention/status`. Tenant (`/v1/`) events always use the heuristic |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | none | When the provider is `ollama` |
 | `ANTHROPIC_API_KEY` | none | Required when the provider is `claude` |

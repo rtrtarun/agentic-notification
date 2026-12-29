@@ -15,10 +15,9 @@ import java.util.Optional;
 /**
  * Lets only one replica of the two services run a scheduled job on one database. The other replicas skip the job.
  * The names and rules are the same as in the Go package {@code pkg/schedule}. No critical event goes through here.
+ * This service does not take the digest lease of Go, because it cannot send a digest yet.
  */
 public interface Leases {
-    /** The lease of the workspace digest, scheduled or made on request. */
-    String DIGEST_WORKSPACE = "digest:workspace";
     /** The lease of the scheduled learning run. */
     String LEARNING_TRAIN = "learning:train";
     /** The lease of the event retention purge. */

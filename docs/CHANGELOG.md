@@ -7,7 +7,9 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The workspace digest, the scheduled learning run and the event retention now run one time in each interval. This applies to all replicas of the two services.
   - `POST /api/digests/generate` answers `409` while the service makes a digest.
   - New table `schedule_leases`. The Java service needs it. Upgrade the Go service first.
-  - Learning runs and retention no longer need a setting on the second service. Java stores a digest but does not send it. Thus, keep `ATTENTION_DIGEST_EVERY=0s` on Java if Go sends digests.
+  - Learning runs and retention no longer need a setting on the second service.
+  - With a database, Java does not make scheduled digests and does not take the digest lease. `ATTENTION_DIGEST_EVERY` has no effect on Java then. Java cannot send a digest yet.
+  - A Java digest run that is longer than 5 minutes stores nothing.
 - Writing rule (`chore/ste100-everywhere`): the ASD-STE100 rule now applies to all text, not only to the documentation.
   - The rule covers agent responses, plans, reports, commit messages, PR descriptions, review comments and code comments.
   - `agents.md` section 8, the writing rules in `docs/manual/README.md`, every subagent in `.claude/agents/` and the `milestone` skill state the rule.
