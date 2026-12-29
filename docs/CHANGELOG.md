@@ -11,6 +11,15 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - New table `agents` and new index `events_agent_idx`. The service builds the index with `CREATE INDEX CONCURRENTLY` (milestone 49a). See [the runbook](runbook.md#deploying).
   - The Traces screen has a new `Agents` tab. Demo mode shows sample agents.
   - New contract file [contract/37-agents.json](contract/37-agents.json), for Go only. The Java service does not change.
+- Milestone 47d, address resolution for console people, Go and Java (`feature/m47d-address-resolution`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - The new package `pkg/recipients` finds the address of a person at the time of sending. No job holds an address.
+  - New setting `PERSONAL_DELIVERY` (Go; default `off`).
+  - New routes `GET /api/me/delivery` and `POST /api/me/delivery/test` for signed-in people.
+  - A job that names a person never uses the workspace targets. Without an address, it becomes a dead letter.
+  - The error texts of the dispatcher changed to `person has no email address` and `person has no slack address`.
+  - The Java dispatcher does not claim a job with a recipient. Upgrade all services before you set the switch `on`.
+  - Slack for console people needs the bot scope `users:read.email` (owner step). No database change.
+  - With `AUTH_EMAIL_VERIFICATION=required`, personal messages go only to a verified address. For an unverified person, the job does not send: `person email is not verified`.
 - Milestone 49a: managed PostgreSQL and Redis, the repository part (`feature/m49a-managed-stores`; record: [milestones/milestone-49.md](milestones/milestone-49.md)). Nothing was run against a managed service yet.
   - The eight indexes that release 0.40.0 does not have are now built with `CREATE INDEX CONCURRENTLY`. Before, the upgrade blocked writes to `events`, `critical` events included (45.7 seconds at 1 million events on a test machine).
   - A replica now waits for the migration lock and for a running index build before it changes the schema. `cmd/migrate` has a limit of 2 hours.

@@ -52,6 +52,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(explainPrefix, protected(s.explainHandler))
 	mux.Handle(attentionStatusPath, protected(s.attentionStatusHandler))
 	mux.Handle(mePreferencesPath, protected(s.mePreferencesHandler))
+	mux.Handle(meDeliveryPath, protected(s.meDeliveryHandler))
+	mux.Handle(meDeliveryTestPath, protected(s.meDeliveryTestHandler))
 	mux.Handle(apiEventsPath, protected(s.rateLimited(groupEvents, s.apiEventsHandler)))
 	mux.Handle(mcpPath, protected(s.rateLimited(groupMCP, s.mcpHandler)))
 	// One closure for both patterns, so a run and the list share a bucket.

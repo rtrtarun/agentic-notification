@@ -42,6 +42,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/policy"
 	"github.com/agentpulse/notification-service/pkg/preferences"
 	"github.com/agentpulse/notification-service/pkg/ratelimit"
+	"github.com/agentpulse/notification-service/pkg/recipients"
 	"github.com/agentpulse/notification-service/pkg/rules"
 	"github.com/agentpulse/notification-service/pkg/sms"
 	"github.com/agentpulse/notification-service/pkg/stream"
@@ -97,6 +98,10 @@ type Server struct {
 	routes        map[string][]string // parsed (lower-cased) route table, per attention class
 	preferences   *preferences.Service
 	contacts      *contacts.Service
+	// accounts is the account store. The resolver reads it when the service sends to a console person.
+	accounts auth.Store
+	// personal serves the delivery views of a console person.
+	personal *recipients.Personal
 	// tenantPreferences are app integration people's preferences, applied to their non-critical events.
 	tenantPreferences *preferences.TenantService
 	tenantRules       *rules.TenantService
@@ -219,11 +224,9 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.deliveryStore = s.initDeliveryStore()
 	outbox := delivery.NewOutbox(s.deliveryStore, targets, routes)
 	s.initAttention(outbox)
-	// Contacts come first: the dispatcher reads a tenant person's address from them at send time.
 	s.contacts = contacts.NewService(s.initContactsStore())
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
 		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit).
-		WithRecipients(s.contacts).
 		WithRecorder(s.metrics)
 	s.metrics.SetQueueDepth(queueDepth(s.deliveryStore))
 	if err := s.initCallbacks(); err != nil {
@@ -260,6 +263,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		s.releaseOnStartupFailure()
 		return nil, err
 	}
+	s.initRecipients()
 	if cfg.APIDocsEnabled {
 		if s.apiDocs, err = apidocs.New(); err != nil {
 			s.releaseOnStartupFailure()

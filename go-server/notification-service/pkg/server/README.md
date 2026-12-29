@@ -59,3 +59,7 @@ For app backends only: the API key as `X-API-Key` or `Authorization: Bearer`; a 
 
 **Event reads (milestone 43b).** `eventsHandler` and the MCP backend read one `event.Repository.Page`. `lookupEvent` (feedback, `explainHandler`, MCP `explain_decision`) uses `event.Repository.Get`. Thus they reach events of any age.
 
+## Personal delivery (milestone 47d)
+- `recipients_setup.go` makes one `recipients.Resolver`. The dispatcher reads each address from it.
+- `GET /api/me/delivery` and `POST /api/me/delivery/test` are in `personal_delivery_handlers.go`. They are for signed-in people only.
+- `PERSONAL_DELIVERY=off` is the default. Then the test route answers `409`.
