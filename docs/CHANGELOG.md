@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45c: trusted proxy, finding F11, Go and Java (`feature/m45c-trusted-proxy`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
+  - New setting `TRUSTED_PROXY`: IP addresses or CIDR ranges of your proxy. The default is empty. A bad entry stops the start and names its position.
+  - `0.0.0.0/0`, `::/0` and each range of length 0 stop the start (owner decision M1, 2026-12-28).
+  - The limits for password reset and email verification (47a) use the client address (owner decision C3, 2026-12-28).
+  - Behind a trusted proxy, the sign-in limit, the sign-up limit, the audit trail and the log line for a rejected webhook use the client address from `X-Forwarded-For`. The service ignores the header from all other addresses.
+  - With `TRUSTED_PROXY` unset, the behaviour does not change.
+  - The rate limits count callers, not addresses. Thus they do not change. `X-Forwarded-Proto` does not change.
+  - New shared fixture `docs/contract/fixtures/client-address.json`. No contract file changed.
 - Milestone 48d: one schedule for each cluster, Go and Java (`feature/m48d-one-schedule`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
   - The workspace digest, the scheduled learning run and the event retention now run one time in each interval. This applies to all replicas of the two services.
   - `POST /api/digests/generate` answers `409` while the service makes a digest.

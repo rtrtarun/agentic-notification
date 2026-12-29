@@ -150,6 +150,8 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
   - The service sends no credentials from the URL. The Go service sends them.
   - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks. The JDK client used them before.
   - The service now refuses a host that has a record in `fc00::/7`.
+- **Trusted proxy (milestone 45c).** `TRUSTED_PROXY` has the same form and the same rule as in Go. The client address goes to the sign-in limit, the sign-up limit, the audit trail and the log line for a rejected webhook ([trusted proxy](deployment.md#trusted-proxy)).
+  - When the service uses the address of the connection, an IPv6 address has the long Java form. Go writes the short form. An address from the header has the short form in both services.
 - Rule patterns support `*` and `?` as `path.Match` does; character classes and escapes are rejected at load.
 - Both services edit `policy_rules` and `overrides`. The service that makes a change applies it immediately. Each other replica, of both services, applies it at its next reload (`CONFIG_REFRESH_INTERVAL`, milestone 48c).
 - Traces, digests, MCP reads and explanations look at the newest 1000 events (finding F10, milestone 43). The Go service reads events of any age for them (milestones 43b and 43c).

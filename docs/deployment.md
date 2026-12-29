@@ -359,6 +359,33 @@ The hosted console does not work from step 6 until step 19, because Pages serves
 
 **Self-hosting.** Use the same pattern: serve the console and the service from two names of one domain. Alternatively, put both behind one reverse proxy on one origin. The Go service does not serve the console itself (owner decision F12-2).
 
+## Trusted proxy
+
+A proxy hides the address of the person. Without a setting, each person has the address of the proxy. Then all people share the per-address limits for sign-in and sign-up, and the audit trail shows the proxy.
+
+`TRUSTED_PROXY` names the addresses of the proxy. Go and Java use the same rule:
+
+- If the connection does not come from a trusted address, the service ignores `X-Forwarded-For`.
+- If the connection comes from a trusted address, the service reads the entries from right to left. It skips trusted entries. The first entry that is not trusted is the client address.
+- An entry that is not an IP address stops the search. The service then uses the address of the connection.
+- If all entries are trusted, the service uses the leftmost entry.
+
+The service uses the client address for these items only: the sign-in limit, the sign-up limit, the limits for password reset and email verification, the audit trail and the log line for a rejected webhook. The rate limits (`RATE_LIMIT_PER_MINUTE`) count callers, not addresses.
+
+**Find the range of your proxy.**
+
+1. Leave `TRUSTED_PROXY` unset.
+2. Send a `POST` request with a wrong signature to `/webhooks/github`. This needs `GITHUB_WEBHOOK_SECRET`.
+3. Find the log line `rejected webhook with invalid signature`. The value `remote` is the address of the connection.
+4. Set `TRUSTED_PROXY` to the narrowest range that holds this address. On Render, send more than one request, because the address can change.
+
+**Cautions.**
+
+- A range that is too narrow has no bad effect: the service behaves as before.
+- A range that is too wide lets a caller in that range select its own address.
+- The services refuse to start with `0.0.0.0/0`, `::/0` or a different range of length 0.
+- The proxy must add the address of its peer to `X-Forwarded-For`, or replace the header. A proxy that passes the header of the client without a change lets the client select its address.
+
 ## Security notes for a public console
 
 - The console is public static code. It contains no secrets; the API key is typed in by the person using it.
@@ -395,6 +422,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `CORS_ALLOWED_ORIGINS` | `https://rtrtarun.github.io` (origin only, no path, no trailing slash) |
 | | `ALLOW_UNAUTHENTICATED_API`, `ALLOW_UNSIGNED_WEBHOOKS` | Leave unset |
 | | `RATE_LIMIT_PER_MINUTE` | Go only. Keep the default `600`. After an upgrade, the limit is on. A sender that needs more gets `429` |
+| | `TRUSTED_PROXY` | The narrowest range of your proxy. Leave it unset until you know the range. See [Trusted proxy](#trusted-proxy) |
 | Data | `DATABASE_URL` | `postgres://user:pass@host:5432/db?sslmode=verify-full`. Java needs one more parameter; see [Managed PostgreSQL and Redis](#managed-postgresql-and-redis-milestone-49a) |
 | | `REDIS_URL` | `rediss://default:pass@host:6379`; shared deduplication across replicas |
 | | `EVENT_RETENTION` | For example `2160h` (90 days) |
@@ -674,6 +702,7 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 | `AUTH_COOKIE_SAMESITE` | Leave it unset (`lax`) when the console and the service are on one site. Use `none` only when they are on different sites, for example `github.io` and `onrender.com`. `none` forces `Secure`, Safari can still block the cookie, and the service logs a warning at start-up |
 | `PUBLIC_URL`, `CONSOLE_URL` | `https://api.<domain>` and `https://console.<domain>/console/`, for single sign-on |
 | `AUTH_SIGNUP` | `approval` to let people ask for an account (an admin approves each one); leave unset to keep sign-up off |
+| `TRUSTED_PROXY` | the range of the Render proxy. Leave it unset until you know the range. See [Trusted proxy](#trusted-proxy) |
 | `SLACK_WEBHOOK_URL`, `NOTIFY_STANDARD_CHANNELS=slack` | recommended, so alerts have somewhere to go |
 
    Leave `ALLOW_UNAUTHENTICATED_API` and `ALLOW_UNSIGNED_WEBHOOKS` unset.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -66,16 +65,6 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 
 func unsafeMethod(m string) bool {
 	return m != http.MethodGet && m != http.MethodHead && m != http.MethodOptions
-}
-
-// clientIP is the connecting address. Behind a proxy this is the proxy, so the
-// per-address throttle is then looser than intended; the per-account one is not affected.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 type userView struct {
@@ -174,7 +163,7 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeJSON(w, r, &in) {
 		return
 	}
-	token, sess, user, err := s.auth.Login(r.Context(), in.Email, in.Password, clientIP(r))
+	token, sess, user, err := s.auth.Login(r.Context(), in.Email, in.Password, s.clientAddress(r))
 	switch {
 	case errors.Is(err, auth.ErrLocked):
 		w.Header().Set("Retry-After", strconv.Itoa(int(auth.DefaultLockout.Seconds())))
@@ -210,7 +199,7 @@ func (s *Server) signupHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeJSON(w, r, &in) {
 		return
 	}
-	err := s.auth.SignUp(r.Context(), in.Email, in.Name, in.Password, clientIP(r))
+	err := s.auth.SignUp(r.Context(), in.Email, in.Name, in.Password, s.clientAddress(r))
 	switch {
 	case errors.Is(err, auth.ErrSignupDisabled):
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: err.Error()})
@@ -260,7 +249,7 @@ func (s *Server) linkRequest(w http.ResponseWriter, r *http.Request, on bool, of
 		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: "email is required"})
 		return
 	}
-	if err := ask(r.Context(), in.Email, clientIP(r)); err != nil {
+	if err := ask(r.Context(), in.Email, s.clientAddress(r)); err != nil {
 		s.linkFailure(w, r, err)
 		return
 	}
@@ -278,7 +267,7 @@ func (s *Server) passwordResetConfirmHandler(w http.ResponseWriter, r *http.Requ
 	if !s.decodeJSON(w, r, &in) {
 		return
 	}
-	if err := s.auth.ConfirmReset(r.Context(), in.Token, in.Password, clientIP(r)); err != nil {
+	if err := s.auth.ConfirmReset(r.Context(), in.Token, in.Password, s.clientAddress(r)); err != nil {
 		s.linkFailure(w, r, err)
 		return
 	}
@@ -296,7 +285,7 @@ func (s *Server) verifyEmailHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeJSON(w, r, &in) {
 		return
 	}
-	if err := s.auth.Verify(r.Context(), in.Token, clientIP(r)); err != nil {
+	if err := s.auth.Verify(r.Context(), in.Token, s.clientAddress(r)); err != nil {
 		s.linkFailure(w, r, err)
 		return
 	}
@@ -454,7 +443,7 @@ func (s *Server) oidcCallbackHandler(w http.ResponseWriter, r *http.Request) {
 		s.redirectToConsole(w, r, "failed")
 		return
 	}
-	token, sess, _, err := s.auth.LoginFederated(r.Context(), claims.Issuer, claims.Subject, claims.Email, claims.EmailVerified, claims.Name, s.cfg.OIDCAllowedDomains, clientIP(r))
+	token, sess, _, err := s.auth.LoginFederated(r.Context(), claims.Issuer, claims.Subject, claims.Email, claims.EmailVerified, claims.Name, s.cfg.OIDCAllowedDomains, s.clientAddress(r))
 	if err != nil {
 		if !errors.Is(err, auth.ErrNotAllowed) {
 			s.logFor(r.Context()).Error("sso login failed", "error", err)

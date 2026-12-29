@@ -9,7 +9,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -84,7 +83,7 @@ final class AuthApi {
             return;
         }
         try {
-            Accounts.Login login = accounts.login(text(in.get(), "email"), text(in.get(), "password"), clientIp(x));
+            Accounts.Login login = accounts.login(text(in.get(), "email"), text(in.get(), "password"), api.clientAddress(x));
             setCookie(x, login.token(), login.session().expiresAt());
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("user", view(login.user()));
@@ -115,7 +114,7 @@ final class AuthApi {
             return;
         }
         try {
-            accounts.signUp(text(in.get(), "email"), text(in.get(), "name"), text(in.get(), "password"), clientIp(x));
+            accounts.signUp(text(in.get(), "email"), text(in.get(), "name"), text(in.get(), "password"), api.clientAddress(x));
             api.reply(x, 202, Map.of("status", "pending",
                     "message", "your request was received; an admin must approve it before you can sign in"));
         } catch (AccountException e) {
@@ -239,12 +238,6 @@ final class AuthApi {
 
     private static String optional(JsonNode n, String field) {
         return n.hasNonNull(field) ? n.get(field).asText() : null;
-    }
-
-    /** The connecting address. Behind a proxy this is the proxy, so the per-address limits are then looser than intended. */
-    private static String clientIp(HttpExchange x) {
-        InetSocketAddress a = x.getRemoteAddress();
-        return a == null || a.getAddress() == null ? "unknown" : a.getAddress().getHostAddress();
     }
 
     private void setCookie(HttpExchange x, String token, Instant expires) {

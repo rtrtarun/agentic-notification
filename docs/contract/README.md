@@ -128,6 +128,8 @@ A file sends the callback with a sealed transaction cookie that is written in th
 
 ## Shared fixtures
 
+`fixtures/client-address.json` holds the client-address cases for `TRUSTED_PROXY` (milestone 45c): the peer, the header lines, the trusted list and the expected address. It also holds setting values that must stop the start. A contract file cannot hold these cases, because the two runners have different peer addresses. The HTTP runners do not read subfolders.
+
 `providers/` holds files that the unit tests of both services read. The HTTP runners do not replay these files. `providers/metrics-render.txt` holds the `/metrics` text of a fixed set of counts (milestone 42a). Each service renders the same counts and compares the bytes.
 
 ## Running

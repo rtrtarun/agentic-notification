@@ -70,7 +70,8 @@ public record Config(
         String authCookieSecure,
         String authCookieSameSite,
         String authSignup,
-        String appVersion) {
+        String appVersion,
+        List<IpRange> trustedProxies) {
 
     public static final int DEFAULT_PORT = 8080;
     public static final long DEFAULT_MAX_BODY_BYTES = 1L << 20;
@@ -254,7 +255,8 @@ public record Config(
                 choice(env, "AUTH_COOKIE_SECURE", "auto", "auto", "true", "false"),
                 choice(env, "AUTH_COOKIE_SAMESITE", "lax", "lax", "strict", "none"),
                 choice(env, "AUTH_SIGNUP", "off", "off", "approval"),
-                text(env, "APP_VERSION").isEmpty() ? "dev" : text(env, "APP_VERSION"));
+                text(env, "APP_VERSION").isEmpty() ? "dev" : text(env, "APP_VERSION"),
+                IpRange.parseList(text(env, "TRUSTED_PROXY")));
     }
 
     /**

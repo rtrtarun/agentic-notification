@@ -4,6 +4,8 @@ HTTP interface: routing, middleware and handlers. No business logic here.
 
 Middleware order: request ID, CORS, logging/metrics, auth, request timeout, rate limit (`rate_limit.go`, only on the routes of milestone 45d; for the webhook, the signature check is the auth step). With `API_DOCS_ENABLED=true`, `/docs`, `/docs/*` and `/openapi.json` are served by `pkg/apidocs` with logging and timeout only (no key, no CORS); `/docs/*` shares the label `/docs`. `apidocs_test.go` holds the drift tests between `openapi.yaml` and the routes. `/health` is unauthenticated; `/notify` and `/feedback` need `X-API-Key` (fails closed); `/metrics` needs the API key (`X-API-Key` or `Authorization: Bearer`) or a console session; `/webhooks/github` needs a valid HMAC signature. `/metrics` answers only GET. Any other method gets 405 with `Allow: GET`. If the queue gauge cannot be read, the gauge is left out and logged. The answer stays 200. Every body is size-limited. Logs use `http_status` (not `status`) to avoid clashing with log-backend reserved fields.
 
+**Client address (milestone 45c).** `client_address.go` gives the address for the sign-in and sign-up limits, the audit trail and the log line for a rejected webhook. It reads `X-Forwarded-For` only from a peer in `TRUSTED_PROXY`. `docs/contract/fixtures/client-address.json` pins the rule for Go and Java. See [trusted proxy](../../../../docs/deployment.md#trusted-proxy).
+
 ## App integration API (`/v1`)
 
 For app backends only: the API key as `X-API-Key` or `Authorization: Bearer`; a signed-in session gets 401. Tenant `default` is refused (400) in any letter case. Metrics and traces label every `/v1/tenants/...` path as `/v1/tenants`.
