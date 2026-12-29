@@ -30,7 +30,9 @@ See also `dbtest` (`pkg/db/dbtest`): opens a migrated database for integration t
 
 **43d:** `largeTableIndexes` holds the indexes `events_merged_into_idx` (partial, `merged_into IS NOT NULL`), `events_repository_idx` on `events (tenant_id, repository, created_at DESC)` and `event_trail_at_idx` on `event_trail (at DESC)`.
 
-**50b:** `agents (tenant_id, name, ...)` (owned by `pkg/agents`) is the last statement. `largeTableIndexes` holds `events_agent_idx` on `events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL` (read by `pkg/event`).
+**50b:** `agents (tenant_id, name, ...)` (owned by `pkg/agents`) is the statement before `schedule_leases`. `largeTableIndexes` holds `events_agent_idx` on `events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL` (read by `pkg/event`).
+
+**48d:** `schedule_leases (name TEXT PRIMARY KEY, holder, lease_until, last_run_at, updated_at)` (owned by `pkg/schedule`) is the last statement: one row for each scheduled job, shared by both services. It has no tenant column.
 
 **49a lock time:** `lock_time_integration_test.go` measures how long a write waits during the index builds. It is off without `MIGRATION_LOCK_ROWS`. The results are in `docs/milestones/milestone-49.md`.
 

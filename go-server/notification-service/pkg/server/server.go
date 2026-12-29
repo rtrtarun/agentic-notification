@@ -44,6 +44,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/ratelimit"
 	"github.com/agentpulse/notification-service/pkg/recipients"
 	"github.com/agentpulse/notification-service/pkg/rules"
+	"github.com/agentpulse/notification-service/pkg/schedule"
 	"github.com/agentpulse/notification-service/pkg/sms"
 	"github.com/agentpulse/notification-service/pkg/stream"
 	"github.com/agentpulse/notification-service/pkg/telemetry"
@@ -139,6 +140,8 @@ type Server struct {
 	digests         *attention.Generator
 	digestStore     attention.DigestStore
 	digestScheduler *attention.Scheduler
+	// leases lets only one replica run each scheduled job (digest, learning run, retention).
+	leases          schedule.Store
 	explainer       attention.Explainer
 	classifier      attention.Classifier
 	attentionWorker *attention.Worker
@@ -227,6 +230,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	}
 	s.deliveryStore = s.initDeliveryStore()
 	outbox := delivery.NewOutbox(s.deliveryStore, targets, routes)
+	s.leases = s.initScheduleStore()
 	s.initAttention(outbox)
 	s.contacts = contacts.NewService(s.initContactsStore())
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
@@ -478,6 +482,13 @@ func (s *Server) initPreferencesStore() preferences.Store {
 		return preferences.NewMemoryStore()
 	}
 	return preferences.NewPostgresStore(s.sqlDB)
+}
+
+func (s *Server) initScheduleStore() schedule.Store {
+	if s.sqlDB == nil {
+		return schedule.NewMemoryStore()
+	}
+	return schedule.NewPostgresStore(s.sqlDB)
 }
 
 func (s *Server) initContactsStore() contacts.Store {

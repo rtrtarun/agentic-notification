@@ -106,7 +106,7 @@ What the web console reads and changes.
 | `GET /api/me/delivery` | signed-in person | Where the personal messages of the person go. Answers `200` `{enabled, channels:{email:{reachable, address, reason}, slack:{reachable, reason}}}`; the address is masked. `400` for a service key |
 | `POST /api/me/delivery/test` | signed-in person, CSRF | Optional body `{channels:["email","slack"]}`. Answers `202` `{queued, unreachable}`; `400` unknown channel or service key; `403` bad CSRF; `409` `PERSONAL_DELIVERY` is off; `429` with `Retry-After` (one test for each person in 10 seconds); `503` when `DISPATCHER_ENABLED` is `false` on this service (no job is queued) |
 | `GET`/`POST`/`DELETE /api/overrides` | key | Always and never notify choices |
-| `GET /api/digests`, `GET /api/digests/{id}`, `POST /api/digests/generate` | key; admin to generate | Workspace digests; `?scope=me` for the signed-in person's own (any person may make theirs) |
+| `GET /api/digests`, `GET /api/digests/{id}`, `POST /api/digests/generate` | key; admin to generate | Workspace digests (generate answers 409 while a digest is being made); `?scope=me` for the signed-in person's own (any person may make theirs) |
 | `GET /api/explain/{eventId}` | key | Plain-language reason for a decision, labelled heuristic or model |
 | `GET /api/attention/status` | admin | Which engine is active, breaker state, fallbacks |
 | `GET /api/learning/suggestions`, `POST .../{id}/apply`, `POST .../{id}/dismiss` | key to read, admin to resolve | Suggestions from feedback |
