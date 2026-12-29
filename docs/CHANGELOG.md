@@ -8,6 +8,14 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - H9: new section [Console path: `/console/` or the root path](deployment.md#console-path-console-or-the-root-path). It compares the two paths and gives the steps for each. `configuration.md` links to it and has a new "Console build" table.
   - H10: GitHub does not redeliver a failed webhook automatically. New runbook section [Redeliver a failed GitHub webhook](runbook.md#redeliver-a-failed-github-webhook), with steps for the GitHub UI and the REST API.
   - H10: `runbook.md`, `architecture.md`, `manual/flows.md` and `manual/features.md` no longer say that GitHub redelivers automatically.
+- Milestone 49a: managed PostgreSQL and Redis, the repository part (`feature/m49a-managed-stores`; record: [milestones/milestone-49.md](milestones/milestone-49.md)). Nothing was run against a managed service yet.
+  - The eight indexes that release 0.40.0 does not have are now built with `CREATE INDEX CONCURRENTLY`. Before, the upgrade blocked writes to `events`, `critical` events included (45.7 seconds at 1 million events on a test machine).
+  - A replica now waits for the migration lock and for a running index build before it changes the schema. `cmd/migrate` has a limit of 2 hours.
+  - Java: a `rediss://` connection now checks that the certificate names the host.
+  - New `scripts/verify_managed_db.sh` checks both services against managed PostgreSQL and Redis. The Go contract suite can run on PostgreSQL (`CONTRACT_ON_DATABASE`).
+  - New tests cut Redis and PostgreSQL during `critical` sends.
+  - **Found, not fixed (MS5):** with `binary_parameters=yes`, the Go service cannot write `JSONB` values. Do not set this parameter until the fix PR.
+  - `k8s/go/deployment.yaml` has a startup probe. The secret example uses `sslmode=verify-full` and `rediss://`.
 - Milestone 49b: tools to check real language models, Go (`feature/m49b-language-models`; record: [milestones/milestone-49.md](milestones/milestone-49.md#phase-49b-language-models-go)).
   - Live tests (build tag `live`) for Ollama and Claude, and the script `scripts/verify_models.py`.
   - A Compose profile `verification` with Ollama and the model `llama3.2:1b`.

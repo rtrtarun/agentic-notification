@@ -437,7 +437,7 @@ sequenceDiagram
 **Start.**
 
 1. Read and check all settings. A bad value stops the start, with the name of the setting.
-2. Connect to PostgreSQL. Run the migrations under the advisory lock.
+2. Connect to PostgreSQL. Run the migrations under the advisory lock. Then build the missing indexes of the large tables.
 3. Connect to Redis, if it is set. If Redis is unreachable, the start fails.
 4. Load the rules. Make all services ([LLD 2](lld.md#2-composition-root)).
 5. Start the HTTP server, the dispatcher, the worker, the retention loop and the schedules.

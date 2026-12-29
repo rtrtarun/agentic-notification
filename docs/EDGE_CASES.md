@@ -66,6 +66,8 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | ID | Case | Expected behaviour | Test |
 |---|---|---|---|
 | EC-40 | Two replicas start at the same time. | They migrate one after the other. | `TestMigrateLockedIsSafeUnderConcurrentStartup` |
+| EC-40a | An index build runs on a large table. | Writes continue. A second replica waits before it migrates. | `TestCriticalWritesContinueDuringAnIndexBuild` |
+| EC-40b | A concurrent index build stops part way. | The next build removes the invalid index and builds it again. | `TestBuildIndexesRebuildsAnInvalidIndex` |
 | EC-41 | Two workers poll the same queue. | Each event is claimed one time. | `TestPostgresCompetingWorkersNeverClaimTheSameEvent` |
 | EC-42 | A worker stops during a job. | The lease ends. A different worker retries the job. | `TestAnEventTheWorkerFailedOnIsRetriedAfterItsLeaseExpires` |
 | EC-43 | Two `/v1/notify` requests with the same key arrive together. | One event. The second waits and gets the first answer. | `TestSubmitSerialisesTheSameKeyAndRunsDifferentKeysTogether` |
