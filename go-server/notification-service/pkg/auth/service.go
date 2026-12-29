@@ -169,10 +169,11 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (string
 }
 
 // LoginFederated starts a session for a person an identity provider has
-// already verified. The account is found by (issuer, subject), then by email
-// (and linked); otherwise it is created as a member, but only when the email's
-// domain is on the allow-list. An empty allow-list never creates accounts.
-func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email, name string, allowedDomains []string, ip string) (string, Session, User, error) {
+// already verified. The account is found by (issuer, subject). Without such a
+// link, emailVerified must be true. The account is then found by email (and
+// linked), or created as a member when the email's domain is on the allow-list.
+// An empty allow-list never creates accounts.
+func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email string, emailVerified bool, name string, allowedDomains []string, ip string) (string, Session, User, error) {
 	email = NormalizeEmail(email)
 	if issuer == "" || subject == "" {
 		return "", Session{}, User{}, ErrNotAllowed
@@ -181,6 +182,11 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email, na
 	if errors.Is(err, ErrNotFound) {
 		if _, perr := mail.ParseAddress(email); perr != nil {
 			s.audit(ctx, email, "login.denied", "", ip, "no usable email from identity provider")
+			return "", Session{}, User{}, ErrNotAllowed
+		}
+		// An unverified email must not give access to the account that has it, nor make a new one.
+		if !emailVerified {
+			s.audit(ctx, email, "login.denied", "", ip, "email not verified by identity provider")
 			return "", Session{}, User{}, ErrNotAllowed
 		}
 		u, err = s.store.UserByEmail(ctx, email)
@@ -199,6 +205,14 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email, na
 		}
 		if err = s.store.LinkIdentity(ctx, u.ID, issuer, subject); err != nil {
 			return "", Session{}, User{}, err
+		}
+		// The provider verified the address. An unverified account that has a password stays
+		// unverified: another person can have set that password with this address.
+		if !u.EmailVerified && u.PasswordHash == "" {
+			if err = s.store.SetEmailVerified(ctx, u.ID); err != nil {
+				return "", Session{}, User{}, err
+			}
+			u.EmailVerified = true
 		}
 	} else if err != nil {
 		return "", Session{}, User{}, err

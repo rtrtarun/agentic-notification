@@ -236,7 +236,11 @@ A person can find that a different person made an account with their address. Te
 With `AUTH_EMAIL_VERIFICATION=required`, a person without the mail stays `unverified`. Set the value to `off` to let approved people sign in.
 
 ### Single sign-on (Microsoft Entra ID)
-Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the service log, never in the address.
+Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the audit log or the service log, never in the address.
+
+A first sign-in needs `email_verified` set to `true` in the ID token. This applies to a link to an existing account and to a new account. Microsoft Entra ID normally does not send this claim, so a first sign-in with Entra ID is refused. The audit log then shows `email not verified by identity provider`. Identities that are already linked sign in as before.
+
+A `503` from `/api/auth/oidc/*` means that four sign-ins already wait for the provider. Examine the provider.
 
 ### An event was not delivered because of an override
 Open the event: its decision reason names the override ("never notify override for github / star"). Preferences > Always and never notify lists every override with who chose it; remove it there. Critical events ignore overrides, so a missing critical alert is a different problem (see "Critical alerts are not arriving"). To stop members from creating overrides set `OVERRIDES_ADMIN_ONLY=true`.

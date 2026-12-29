@@ -260,16 +260,16 @@ func TestFederatedLoginLinksProvisionsAndRefuses(t *testing.T) {
 	allowed := []string{"corp.com"}
 
 	// An existing account is found by email and linked.
-	_, _, u, err := svc.LoginFederated(ctx, "iss", "sub-1", "Root@Corp.com", "Root", nil, "ip")
+	_, _, u, err := svc.LoginFederated(ctx, "iss", "sub-1", "Root@Corp.com", true, "Root", nil, "ip")
 	if err != nil || u.Email != "root@corp.com" || u.Role != RoleAdmin {
 		t.Fatalf("link existing = %v %+v", err, u)
 	}
 	// After linking, the email may change at the provider: the subject still finds the account.
-	if _, _, u2, err := svc.LoginFederated(ctx, "iss", "sub-1", "renamed@corp.com", "", nil, "ip"); err != nil || u2.ID != u.ID {
+	if _, _, u2, err := svc.LoginFederated(ctx, "iss", "sub-1", "renamed@corp.com", true, "", nil, "ip"); err != nil || u2.ID != u.ID {
 		t.Fatalf("by subject = %v", err)
 	}
 	// A new person is provisioned as a member only for an allowed domain.
-	_, _, n, err := svc.LoginFederated(ctx, "iss", "sub-2", "new@corp.com", "New", allowed, "ip")
+	_, _, n, err := svc.LoginFederated(ctx, "iss", "sub-2", "new@corp.com", true, "New", allowed, "ip")
 	if err != nil || n.Role != RoleMember {
 		t.Fatalf("provision = %v %+v", err, n)
 	}
@@ -280,16 +280,16 @@ func TestFederatedLoginLinksProvisionsAndRefuses(t *testing.T) {
 		{"domain not allowed", "evil@other.com", allowed}, {"empty allow-list", "new2@corp.com", nil},
 		{"no email", "", allowed}, {"look-alike domain", "x@corp.com.evil.io", allowed},
 	} {
-		if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-"+c.name, c.email, "", c.domains, "ip"); !errors.Is(err, ErrNotAllowed) {
+		if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-"+c.name, c.email, true, "", c.domains, "ip"); !errors.Is(err, ErrNotAllowed) {
 			t.Errorf("%s: err = %v", c.name, err)
 		}
 	}
-	if _, _, _, err := svc.LoginFederated(ctx, "", "", "a@corp.com", "", allowed, "ip"); !errors.Is(err, ErrNotAllowed) {
+	if _, _, _, err := svc.LoginFederated(ctx, "", "", "a@corp.com", true, "", allowed, "ip"); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("no issuer = %v", err)
 	}
 	off := true
 	svc.UpdateUser(ctx, "root", n.ID, UserPatch{Disabled: &off})
-	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-2", "new@corp.com", "", allowed, "ip"); !errors.Is(err, ErrNotAllowed) {
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-2", "new@corp.com", true, "", allowed, "ip"); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("a disabled account must not sign in through SSO either: %v", err)
 	}
 }
@@ -484,5 +484,46 @@ func TestAPendingOrRejectedAccountNeverAuthenticatesASession(t *testing.T) {
 func TestAnAccountWithNoStatusCountsAsActive(t *testing.T) {
 	if !(User{}).Active() || (User{Disabled: true}).Active() || (User{Status: StatusPending}).Active() || (User{Status: StatusRejected}).Active() {
 		t.Fatal("empty status is active; disabled, pending and rejected are not")
+	}
+}
+
+func TestAnUnverifiedEmailNeitherLinksNorCreatesAnAccount(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	svc := NewService(store, 0)
+	owner, err := svc.CreateUser(ctx, "system", "root@corp.com", "Root", RoleAdmin, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := []string{"corp.com"}
+
+	for name, email := range map[string]string{"link": "root@corp.com", "create": "new@corp.com"} {
+		if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-"+name, email, false, "", allowed, "ip"); !errors.Is(err, ErrNotAllowed) {
+			t.Fatalf("%s with an unverified email = %v", name, err)
+		}
+		if _, err := store.UserByIdentity(ctx, "iss", "sub-"+name); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: no identity may be linked: %v", name, err)
+		}
+	}
+	if n, _ := store.CountUsers(ctx); n != 1 {
+		t.Fatalf("users = %d, want 1", n)
+	}
+	entries, _ := svc.Audit(ctx, 10)
+	refused := 0
+	for _, e := range entries {
+		if e.Action == "login.denied" && e.Detail == "email not verified by identity provider" {
+			refused++
+		}
+	}
+	if refused != 2 {
+		t.Fatalf("audit = %+v", entries)
+	}
+
+	if _, _, u, err := svc.LoginFederated(ctx, "iss", "sub-root", "root@corp.com", true, "", nil, "ip"); err != nil || u.ID != owner.ID {
+		t.Fatalf("a verified email must link: %v", err)
+	}
+	// A linked identity signs in as before, without a verified email.
+	if _, _, u, err := svc.LoginFederated(ctx, "iss", "sub-root", "root@corp.com", false, "", nil, "ip"); err != nil || u.ID != owner.ID {
+		t.Fatalf("a linked identity must still sign in: %v", err)
 	}
 }

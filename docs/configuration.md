@@ -156,6 +156,8 @@ The API key keeps working alongside accounts.
 | `ENTRA_TENANT_ID` or `OIDC_ISSUER` | none | Single sign-on with Microsoft Entra ID or any OpenID Connect provider |
 | `OIDC_NAME`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_DOMAINS` | none | The provider's label, client, secret and the email domains allowed in |
 
+The provider must send the boolean claim `email_verified` in the ID token. Without it, only identities that are already linked can sign in. No account is linked or made. Microsoft Entra ID normally does not send this claim. No setting turns off this check.
+
 ## App integrations (`/v1/`, Go only)
 
 These are for the [tenant API](app-integration.md). Each secret is at least 32 bytes and is never logged.

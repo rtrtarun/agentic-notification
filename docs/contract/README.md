@@ -30,7 +30,9 @@ Files 28 to 31 (milestones 41 and 42) run on both services:
 
 Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. Files `34-password-reset.json` and `35-password-reset-off.json` (milestone 47a) are **Go only** until phase 47b. They check the refusals, the same `202` answer for each email, the `503` answers and the new `status` fields. Each service tests the successful path with a false mailer.
 
-A new contract file takes the next number, 36.
+`36-sso-email-verified.json` (security fix S1) is **Go only** until the Java service has single sign-on. It checks that a link to an account and a new account need the boolean `email_verified`. It uses the fake identity provider of the runner (see [Fake identity provider](#fake-identity-provider)).
+
+A new contract file takes the next number, 37.
 
 ## Environment both services run with
 
@@ -107,7 +109,22 @@ Milestone 40 is Go only by the owner's decision, so its contract files cannot pa
 - Go's `TestContract` ignores the key and replays the file.
 - Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (`ContractTest`: 32 tests run, 11 skipped: 10 files and 1 step), never as passed and never silently absent.
 
-Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`, `37-agents.json`. `33-rate-limits.json` is also Go only, until milestone 45e. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. `33-rate-limits.json` is also Go only, until milestone 45e. `36-sso-email-verified.json` is Go only until milestone 47c. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+
+## Fake identity provider
+
+`{{fakeIssuer}}` in a file is the address of a fake OpenID Connect provider that the runner starts. The Go runner uses `https` and trusts its certificate. The provider serves discovery and the signing keys.
+
+The token endpoint reads the authorization code `<subject>~<email>~<claim>`. It answers with a signed ID token for the client `contract-client` and the nonce `contract-nonce`. It refuses each other code.
+
+| `<claim>` | `email_verified` in the token |
+|---|---|
+| `true` | the boolean `true` |
+| `false` | the boolean `false` |
+| `string` | the text `"true"` |
+| `none` | no claim |
+
+A file sends the callback with a sealed transaction cookie that is written in the file. The cookie has the state `contract-state` and the nonce `contract-nonce`. Its secret is `AUTH_SECRET=contract-auth-secret`.
 
 ## Shared fixtures
 

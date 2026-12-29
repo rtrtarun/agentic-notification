@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Security fix: single sign-on now needs a verified email, Go (`fix/sso-email-verified`; record: [milestone 23](archived/milestones/milestone-23.md#security-fix-after-milestone-23-2026-12-28)).
+  - Before, an account was found by email and linked with no check of `email_verified`. A person with an unverified email at the provider could sign in to the account of another person, also an admin.
+  - Now a link to an account, or a new account, needs the boolean `email_verified == true` in the ID token. A missing claim, the text `"true"` and `false` are refused. A linked identity signs in as before.
+  - **Action for operators:** a provider that does not send `email_verified` can no longer link or make accounts. Microsoft Entra ID normally does not send it.
+  - A maximum of four sign-ins can wait for the identity provider at the same time. The service answers the next one with `503` and `Retry-After`.
+  - The token address and the key address from the discovery document must use `https`.
+  - New contract file `36-sso-email-verified.json` (Go only until the Java service has single sign-on). No database, API route or setting change.
 - Milestone 45g: secret management, finding L1, Go and Java (`feature/m45g-secret-management`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45g-secret-management-l1)).
   - Each secret setting also accepts `<NAME>_FILE`, the path of a mounted file. `cmd/migrate` accepts `DATABASE_URL_FILE`, and `cmd/mcp-server` accepts `AGENTPULSE_API_KEY_FILE`.
   - **Upgrade note:** a service now refuses to start on the value `change-me`, on a setting with both forms, and on a `DATABASE_URL` or `REDIS_URL` that does not parse.

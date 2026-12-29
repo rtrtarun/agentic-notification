@@ -92,7 +92,7 @@ func newIdP(t *testing.T) (*fakeIdP, *OIDC) {
 func (f *fakeIdP) sign(overrides map[string]any) string {
 	claims := map[string]any{
 		"iss": f.srv.URL, "aud": "client-1", "sub": "sub-1", "oid": "oid-1",
-		"exp": time.Now().Add(time.Hour).Unix(), "email": "ann@corp.com", "name": "Ann", "nonce": "",
+		"exp": time.Now().Add(time.Hour).Unix(), "email": "ann@corp.com", "email_verified": true, "name": "Ann", "nonce": "",
 	}
 	for k, v := range overrides {
 		claims[k] = v
@@ -318,5 +318,98 @@ func TestTransactionsAreSignedAndTamperProof(t *testing.T) {
 		if _, err := OpenTransaction(secret, s); err == nil {
 			t.Errorf("%s must be rejected", name)
 		}
+	}
+}
+
+func TestEmailVerifiedIsAStrictBoolean(t *testing.T) {
+	cases := map[string]struct {
+		claims map[string]any
+		want   bool
+	}{
+		"true":            {map[string]any{"email_verified": true}, true},
+		"false":           {map[string]any{"email_verified": false}, false},
+		"missing or null": {map[string]any{"email_verified": nil}, false},
+		"string":          {map[string]any{"email_verified": "true"}, false},
+		"number":          {map[string]any{"email_verified": 1}, false},
+		// email_verified says nothing about the user name that stands in for a missing email.
+		"user name in place of the email": {map[string]any{"email": "", "preferred_username": "bob@corp.com"}, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, o := newIdP(t)
+			got, err := signIn(t, f, o, c.claims)
+			if err != nil || got.EmailVerified != c.want {
+				t.Fatalf("EmailVerified = %t, %v, want %t", got.EmailVerified, err, c.want)
+			}
+		})
+	}
+}
+
+func TestTokenAndKeyAddressesMustBeHTTPS(t *testing.T) {
+	for _, field := range []string{"token_endpoint", "jwks_uri"} {
+		t.Run(field, func(t *testing.T) {
+			var srv *httptest.Server
+			srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				doc := map[string]string{"issuer": srv.URL, "authorization_endpoint": srv.URL + "/a",
+					"token_endpoint": srv.URL + "/t", "jwks_uri": srv.URL + "/k"}
+				doc[field] = strings.Replace(doc[field], "https://", "http://", 1)
+				_ = json.NewEncoder(w).Encode(doc)
+			}))
+			defer srv.Close()
+			o, err := NewOIDC(OIDCConfig{Issuer: srv.URL, ClientID: "a", ClientSecret: "b", RedirectURL: "c"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.client = srv.Client()
+			if _, _, err := o.Begin(context.Background()); err == nil || !strings.Contains(err.Error(), "must be https") {
+				t.Fatalf("an http %s = %v", field, err)
+			}
+		})
+	}
+}
+
+// blockingTransport holds each request until release is closed, and then fails it.
+type blockingTransport struct{ held, release chan struct{} }
+
+func (b blockingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	b.held <- struct{}{}
+	<-b.release
+	return nil, errors.New("released")
+}
+
+func TestOnlyFourSignInsWaitForTheProvider(t *testing.T) {
+	_, o := newIdP(t)
+	_, tx, err := o.Begin(context.Background()) // caches the discovery document
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := blockingTransport{held: make(chan struct{}, MaxWaitingSignIns), release: make(chan struct{})}
+	o.client = &http.Client{Transport: block}
+
+	var wg sync.WaitGroup
+	for range [MaxWaitingSignIns]struct{}{} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = o.Complete(context.Background(), tx, tx.State, "code")
+		}()
+	}
+	for range [MaxWaitingSignIns]struct{}{} {
+		<-block.held
+	}
+	if _, err := o.Complete(context.Background(), tx, tx.State, "code"); !errors.Is(err, ErrOIDCBusy) {
+		t.Errorf("fifth callback = %v", err)
+	}
+	if _, _, err := o.Begin(context.Background()); !errors.Is(err, ErrOIDCBusy) {
+		t.Errorf("fifth start = %v", err)
+	}
+	// A forged callback is refused for its state and takes no place.
+	if _, err := o.Complete(context.Background(), tx, "forged", "code"); !errors.Is(err, ErrOIDCState) {
+		t.Errorf("forged callback = %v", err)
+	}
+	close(block.release)
+	wg.Wait()
+	if _, _, err := o.Begin(context.Background()); err != nil {
+		t.Fatalf("the places must be free again: %v", err)
 	}
 }
