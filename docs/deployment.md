@@ -456,7 +456,7 @@ Real Ollama and Claude are not verified yet. The checks are in the repository, a
 | Provider | Model setting | Choice |
 |---|---|---|
 | `ollama` | `OLLAMA_MODEL` (default `llama3.2`) | For a CPU check, use `llama3.2:1b`. Pull the model before you start the service |
-| `claude` | `ATTENTION_MODEL` (default `claude-haiku-5-5`) | `claude-haiku-5-5` for the lowest cost; `claude-sonnet-5-6` or `claude-opus-5-6` if the answers are not good enough |
+| `claude` | `ATTENTION_MODEL` (default `claude-haiku-5-5`) | Use `claude-haiku-5-5`. The client disables thinking, and `claude-sonnet-5-6` and `claude-opus-5-6` reject that with HTTP 400. With them, the heuristic answers each event |
 
 **Timeout.** `ATTENTION_TIMEOUT` is `5s` by default. A standard event waits for the model during the request, unless `ATTENTION_ASYNC=true`. A critical event never waits. A CPU server can need more than 5 seconds, and its first call also loads the model. If `fallbacks` in `GET /api/attention/status` increases, do one of these:
 - Increase `ATTENTION_TIMEOUT`.

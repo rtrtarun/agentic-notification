@@ -191,7 +191,7 @@ The local commands: gitleaks with `GOTOOLCHAIN=go1.26.12 go run github.com/zrice
 - Docs: [deployment.md](../deployment.md#language-models-milestone-49b-go-only), `configuration.md`, package READMEs.
 
 ### Decisions made while building
-- **No product code changed.** The adapters, the fallback, the redaction, the rate cap and the breaker exist since milestone 26.
+- **The fallback did not change.** The adapters, the redaction, the rate cap and the breaker exist since milestone 26. Only the Claude client changed (decision E3).
 - **The model stays a setting.** `ATTENTION_MODEL` chooses the Claude model. Without it, the service keeps its default, `claude-haiku-5-5`.
 - **The script does not check redaction.** It cannot see the outbound prompt. The live test checks it with the recording wrapper.
 - **The script does not force an invalid answer.** A real model cannot do that on demand. Unit tests cover invalid answers.
@@ -223,10 +223,16 @@ No real model was called. The owner fills this table.
 - **Unit:** `TestRecorderKeepsEachPromptAndStopsAtItsLimit`.
 - **Critical path:** `TestProviderAdaptersGetNoCallForACriticalEvent`, for both provider clients.
 - **Fallback:** `TestHeuristicAnswersWhenAProviderFailsOrTimesOut`, for both provider clients.
+- **Claude request and answer (E3):** `TestCompleteDisablesThinkingAndSendsNoSamplingValues`, `TestCompleteSkipsAThinkingBlock`, `TestCompleteFailsOnACutOrRefusedAnswer` and `TestHeuristicAnswersWhenClaudeCutsOrRefusesTheAnswer`.
 - **Against a fake Ollama on this machine:** the live tests and `verify_models.py` with `--breaker` passed. This checks the tools, not a model.
 
-### Open questions
-1. Which model must the Ollama check use? The plan suggests `llama3.2:1b`, and the build uses it.
-2. Is `claude-haiku-5-5` the correct default model for Claude? The build keeps it.
-3. The Claude client asks for a maximum of 600 tokens and reads text blocks only. A real run must show that the configured model gives a full answer in that limit.
+### Owner decisions (2026-12-28)
+- **E1:** the Ollama check uses `llama3.2:1b`.
+- **E2:** `claude-haiku-5-5` stays the default Claude model.
+- **E3:** change the Claude client before the owner runs the live check.
+  - It sends `thinking: {"type": "disabled"}` and `max_tokens` 600 in each request. It sends no `temperature`, `top_p`, `top_k` or `output_config`.
+  - It reads `text` blocks only.
+  - The stop reasons `max_tokens` and `refusal` are model failures, so the heuristic answers.
+  - There is one request shape. `claude-opus-5-6` and `claude-sonnet-5-6` reject disabled thinking with HTTP 400. With them, the heuristic answers each event.
 
+The facts about the API in E3 come from the Claude API reference. No real request proved them yet. The live check does that.

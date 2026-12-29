@@ -90,3 +90,22 @@ func TestHeuristicAnswersWhenAProviderFailsOrTimesOut(t *testing.T) {
 	// Cleanups run last in, first out: this releases the handlers before the servers close.
 	t.Cleanup(func() { close(release) })
 }
+
+func TestHeuristicAnswersWhenClaudeCutsOrRefusesTheAnswer(t *testing.T) {
+	for _, reason := range []string{"max_tokens", "refusal"} {
+		t.Run(reason, func(t *testing.T) {
+			adapters := realAdapters(t, func(w http.ResponseWriter, _ *http.Request) {
+				// The text is a valid classification. Only the stop reason makes it a failure.
+				_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"{\\"class\\":\\"background\\",\\"score\\":1,\\"confidence\\":1}"}],"stop_reason":"` + reason + `"}`))
+			})
+			m := New(adapters["claude"], nil, Options{})
+			got, err := m.Classify(context.Background(), prEvent("e1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Model != attention.ModelHeuristic || m.Status().Fallbacks != 1 {
+				t.Fatalf("answered by %s, fallbacks %d; want the heuristic", got.Model, m.Status().Fallbacks)
+			}
+		})
+	}
+}
