@@ -472,8 +472,8 @@ sequenceDiagram
                 alt one or more channels failed
                     P->>DD: Forget(key)
                     P-->>H: error
-                    H-->>GH: 500 generic (GitHub will redeliver)
-                else every channel succeeded
+                    H-->>GH: 500 generic (an operator redelivers it; GitHub does not)
+                else at least one channel succeeded
                     P->>P: status = sent
                 end
             else standard or background
@@ -1127,7 +1127,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | Failure | Behaviour |
 |---|---|
 | One delivery channel down | Other channels still sent; errors joined and logged |
-| All channels down (critical) | 500, dedup entry released, GitHub redelivers |
+| All channels down (critical) | 500, dedup entry released. GitHub does not redeliver automatically: an operator redelivers the webhook ([runbook](runbook.md#redeliver-a-failed-github-webhook)) |
 | Database down | 500 generic; retry processed later |
 | Redis down at runtime | Fail open: events treated as unique |
 | Redis unreachable at start | Start-up fails fast |

@@ -152,7 +152,7 @@ The API key keeps working alongside accounts.
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Put the console and the service on one site and keep `lax` ([one site](deployment.md#console-and-api-on-one-site)). Use `none` only when they are on different sites. `none` forces `Secure`, Safari can still block the cookie, and Go and Java log a warning at start-up |
 | `AUTH_SECRET` | random at each start | Signs single sign-on state. Set it when single sign-on is on, or a sign-in in progress fails across a restart or between replicas |
 | `PUBLIC_URL` | none | The service's own address, for single sign-on redirects |
-| `CONSOLE_URL` | none | The console address. Single sign-on returns the person to it. Password reset and verification links open it. Without it and an email provider, password reset is off |
+| `CONSOLE_URL` | none | The console address. Single sign-on returns the person to it. Password reset and verification links open it. Without it and an email provider, password reset is off. Include the console path, for example `https://console.<domain>/console/` ([console path](deployment.md#console-path-console-or-the-root-path)) |
 | `ENTRA_TENANT_ID` or `OIDC_ISSUER` | none | Single sign-on with Microsoft Entra ID or any OpenID Connect provider |
 | `OIDC_NAME`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_DOMAINS` | none | The provider's label, client, secret and the email domains allowed in |
 
@@ -193,6 +193,16 @@ The stdio MCP server is a separate binary that calls the service over HTTP.
 |---|---|---|
 | `AGENTPULSE_URL` | none | The service address, Go or Java |
 | `AGENTPULSE_API_KEY` | none | The service's API key |
+
+## Console build
+
+These values are not service settings. The console build reads them. They are public, because they go into the built files.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CONSOLE_BASE_PATH` | none | A GitHub repository variable. The Pages workflow gives it to the build as `VITE_BASE`. Set `/console/` on a custom domain. Empty means `/<repository>/console/`. See [console path: `/console/` or the root path](deployment.md#console-path-console-or-the-root-path) |
+| `VITE_BASE` | `/` | The path where the console is served. Start and end it with `/`. Leave it empty to serve the console at the root path |
+| `BACKEND_URL` | none | A GitHub repository variable. The Pages workflow gives it to the build as `VITE_BACKEND_URL`. Without it, the console opens in demo mode |
 
 ## Tests only
 
