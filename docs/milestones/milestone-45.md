@@ -257,6 +257,13 @@ None. No contract file changed. A contract file cannot make a database read fail
   - `aPoolThatAnswersNothingStillSendsTheAlert` and `aLookupThatHangsAnswersAStandardEventWithAnError`. They replace `aLookupThatHangsAnswersAnErrorInTime`.
   - `aLookupWhoseStatementNeverAnswersIsBounded`, `saveHasAStatementAndNetworkLimit` and `completeAndReleaseHaveAStatementAndNetworkLimit`.
 
+Results:
+- `gofmt`, `go vet -tags integration ./...` and `go test ./...` pass, without `-race`. The coverage of `pkg/pipeline` is 97.5%.
+- `mvn -B clean verify` with no database: 604 tests, 0 failures, 5 skipped, 92.0 percent of lines.
+- One earlier run had one error: a 1-second HTTP time-out in `SacredInvariantTest.aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent`. Two later runs passed.
+- Not run locally: the PostgreSQL and Redis tests. CI runs them.
+- The `critical-invariant-guard` subagent did not run.
+
 ## Design options: abandoned reservation (A2)
 
 Status: not decided. No code exists.
