@@ -48,6 +48,15 @@ services:
       AUTH_EMAIL_VERIFICATION: ${AUTH_EMAIL_VERIFICATION:-off}
       # Span export is off unless set; with the observability profile use http://jaeger:4318.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      # A language model for layer 2 (Go only). Empty means the built-in heuristic and no model.
+      # To check Ollama, use the verification profile. See docs/deployment.md "Language models".
+      ATTENTION_PROVIDER: ${ATTENTION_PROVIDER:-}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ATTENTION_MODEL: ${ATTENTION_MODEL:-}
+      ATTENTION_TIMEOUT: ${ATTENTION_TIMEOUT:-}
+      ATTENTION_MAX_CALLS_PER_MIN: ${ATTENTION_MAX_CALLS_PER_MIN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,3 +115,31 @@ services:
     ports:
       - "16686:16686"
       - "4318:4318"
+
+  # Optional local language model, started only with `--profile verification` (milestone 49b).
+  ollama:
+    image: ollama/ollama:0.12.0
+    profiles: ["verification"]
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Pulls the small model into the volume, then stops. A second start finds the model there.
+  ollama-pull:
+    image: ollama/ollama:0.12.0
+    profiles: ["verification"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-llama3.2:1b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+volumes:
+  ollama-models:

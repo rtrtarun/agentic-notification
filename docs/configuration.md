@@ -74,12 +74,14 @@ This page is the full list for the Go service. Production values are in the [dep
 | `ATTENTION_PROVIDER` | `heuristic` | `heuristic`, `ollama` or `claude`. A model that fails falls back to the heuristic; see `GET /api/attention/status`. Tenant (`/v1/`) events always use the heuristic |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | none | When the provider is `ollama` |
 | `ANTHROPIC_API_KEY` | none | Required when the provider is `claude` |
-| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name |
+| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name. The model must accept disabled thinking; see [Language models](deployment.md#language-models-milestone-49b-go-only) |
 | `ATTENTION_TIMEOUT` | `5s` | Deadline for one model call |
 | `ATTENTION_MAX_CALLS_PER_MIN` | `60` | Rate cap on model calls |
 | `ATTENTION_BUDGET_PER_HOUR` | `10` | Standard interruptions per rolling hour; `0` turns the budget off. Events over it are held for the digest, never dropped |
 | `ATTENTION_ASYNC` | `false` | Move the attention step to a background worker, off the ingest path |
 | `ATTENTION_WORKER_INTERVAL` | `2s` | How often that worker polls |
+
+Docker Compose gives these model settings from your shell to the Go service: `ATTENTION_PROVIDER`, `OLLAMA_URL`, `OLLAMA_MODEL`, `ANTHROPIC_API_KEY`, `ATTENTION_MODEL`, `ATTENTION_TIMEOUT` and `ATTENTION_MAX_CALLS_PER_MIN`. An empty value gives the default. [Language models](deployment.md#language-models-milestone-49b-go-only) gives the model choice, the timeout, the spend limit and the live checks.
 
 ### Learning
 

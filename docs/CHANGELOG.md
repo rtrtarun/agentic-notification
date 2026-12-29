@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49b: tools to check real language models, Go (`feature/m49b-language-models`; record: [milestones/milestone-49.md](milestones/milestone-49.md#phase-49b-language-models-go)).
+  - Live tests (build tag `live`) for Ollama and Claude, and the script `scripts/verify_models.py`.
+  - A Compose profile `verification` with Ollama and the model `llama3.2:1b`.
+  - Docker Compose now gives the model settings from your shell to the Go service. The default stays the heuristic.
+  - New tests: a critical event makes no call through either provider client, and the heuristic answers after a failure or a timeout.
+  - The Claude client now disables thinking, and `max_tokens` stays 600. It treats the stop reasons `max_tokens` and `refusal` as failures, so the heuristic answers.
+  - A model that rejects disabled thinking, for example `claude-sonnet-5-6` or `claude-opus-5-6`, gets the heuristic for each event.
+  - No database or API change. No real model is verified yet. The owner runs the checks.
 - Milestone 47a, Go and console (`feature/m47a-password-reset`; record: [milestones/milestone-47.md](milestones/milestone-47.md#phase-47a-what-was-built)): password reset and email verification.
   - A person can ask for a reset link by email and set a new password. The reset ends all sessions of that person.
   - New setting `AUTH_EMAIL_VERIFICATION` (`off` by default). With `required`, a self sign-up must verify its address before sign-in.
