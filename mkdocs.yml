@@ -153,6 +153,7 @@ nav:
       - Runbook: runbook.md
       - Metrics: metrics.md
   - API reference: api-reference.md
+  - Privacy policy: privacy.md
   - Changelog: CHANGELOG.md
   - Project:
       - Status: implementation-sync.md

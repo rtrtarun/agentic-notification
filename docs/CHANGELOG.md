@@ -3,6 +3,9 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Privacy policy for the console app (`docs/store-privacy`). No code change.
+  - New page `docs/privacy.md`. It says what the console keeps on the device, what it sends when you connect a service, and that it has no ads, analytics or tracking. App stores ask for this page.
+  - The documentation menu and the README link to it.
 - First-run and launch: a path to try the project with no sign-in (`docs/first-run-launch`). No service change.
   - The root `README.md` now starts with what the project does, a link to the live demo (no sign-in), a screenshot, and "Try it in two minutes": the published Docker image, two webhooks and one explanation. The milestone status moved to "Project status" under "Roadmap and known issues".
   - The CI badge shows `master`. Before, it showed the old branch `feature/java-parity`. The clone command uses HTTPS. `CONTRIBUTING.md` and the README say to branch from `master`.
