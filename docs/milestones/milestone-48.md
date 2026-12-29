@@ -5,6 +5,7 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 | Phase | Scope | Status |
 |---|---|---|
 | 48c | Configuration refresh across replicas (Go and Java) | merged (PR #93) |
+| 48d | One schedule per cluster (Go and Java) | built, in review |
 | 48f | Live updates across replicas (Go) | merged |
 
 ## Phase 48c: what was built
@@ -121,3 +122,58 @@ New tests from the review:
 - [ ] Critical events are inline, and they do not wait for Redis.
 - [ ] A cue has no notification content, and the logs have none.
 - [ ] The integration tests pass in CI against Redis.
+
+## Phase 48d: what was built
+
+**Behaviour.** The workspace digest, the scheduled learning run and the event retention run one time in each interval. This applies to all replicas on one database. The learning run and retention apply to the two services. The scheduled digest is a Go job only (decision K1).
+
+- Each schedule has a lease row: `digest:workspace`, `learning:train` or `retention`.
+- One statement takes the lease. It succeeds only if no replica holds the lease and the last run started one interval ago or more.
+- The holder releases the lease when the job ends. If the holder stops first, the lease ends by itself: digest 5 minutes, learning 10 minutes, retention 30 minutes.
+- All times come from the database clock.
+- A replica looks at the lease at one tenth of the interval, and at least one time each minute.
+- On Go, `POST /api/digests/generate` takes `digest:workspace` with a zero interval. It answers `409` `a digest is being made; try again in a minute` while the lease is held.
+- On Java, the request does not take a lease. It answers `409` only while the same process makes a digest.
+- A Java digest run that is longer than 5 minutes stores nothing.
+- Personal digests (`?scope=me`) do not use the lease.
+- Without a database, each process has its own leases.
+
+- Each Go replica deletes old account link tokens at start and then each hour, as before. This job does not use the lease, because Java does not delete these tokens.
+
+**Critical events.** No critical path uses a lease. A lease store that fails skips one run. Ingestion and critical delivery continue.
+
+**Code.** Go: `pkg/schedule`; `pkg/attention/digest.go`; `pkg/learning/tuning.go`; `pkg/server/retention.go`; `pkg/server/server.go`. Java: `application/Leases`, `infrastructure/ScheduleLeases`, `Digests`, `Tuning.Background`, `Retention`, `AttentionApi`, `Database`, `Main`.
+
+**Database changes.** `pkg/db/migrate.go` adds the table `schedule_leases` (`name`, `holder`, `lease_until`, `last_run_at`, `updated_at`). It has no tenant column. The Java service has no schema change. It waits for the table when it starts.
+
+**API changes.** `POST /api/digests/generate` can answer `409`. No contract file changed, because one file cannot send two requests at the same time.
+
+**Changes in behaviour.**
+
+- The first scheduled digest or learning run on a new database starts in one minute or less. Before, it started one interval after start. A restart does not start a run again.
+- A digest on request starts the interval of the scheduled digest again.
+- A run that fails uses its interval. The next run is one interval later.
+- Retention no longer purges at each start. It purges at start only if no replica purged in the last hour.
+
+**Differences from the plan.**
+
+- The SQL uses `NOW()` for all times, as the risk table of the plan says, not the parameters `$4` and `$5`.
+- The memory store obeys the same lease rules. It does not always give the lease.
+- The Java lease interface and memory store are in `application/Leases`. `infrastructure/ScheduleLeases` has the PostgreSQL store.
+- No automated test runs the Go and Java schedulers together. Phase 48g does that. The Go integration test runs three Go schedulers on one database.
+- The plan gives the digest lease to the two services. Java does not take it (decision K1).
+
+**Owner decisions (2026-12-28).**
+
+- **K1.** Java digest delivery is a separate parity phase for a later time. Until then, Java never takes the `digest:*` lease. With a database, Java makes no scheduled digest. Thus no setting is necessary on Java.
+- **K2.** A note in [deployment.md](../deployment.md) is sufficient for settings that all replicas must share, for example `EVENT_RETENTION`.
+- **K3.** The differences from the plan in this record are accepted.
+- **K4.** Add a Java test for a critical event when the lease store fails, a Java test for a schema without `schedule_leases`, the table name in the `agents.md` upgrade landmine, and a time limit for the Java digest.
+
+**Limit after K1.** A Java request (`POST /api/digests/generate`) stores a digest but does not send it. The next Go digest does not include those events. Java can also run at the same time as a Go digest. The later parity phase removes these limits.
+
+## Review checklist (48d)
+
+- [ ] Two replicas do not make two digests in one interval.
+- [ ] A lease store failure does not affect ingestion or critical delivery.
+- [ ] The integration tests pass in CI.

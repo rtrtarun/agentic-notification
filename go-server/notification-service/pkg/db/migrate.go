@@ -410,6 +410,15 @@ func Migrate(ctx context.Context, db Execer) error {
 			updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			PRIMARY KEY (tenant_id, name)
 		)`,
+
+		// One run in each interval for all replicas of the two services (milestone 48d). See pkg/schedule.
+		`CREATE TABLE IF NOT EXISTS schedule_leases (
+			name        TEXT PRIMARY KEY,
+			holder      TEXT NOT NULL DEFAULT '',
+			lease_until TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			last_run_at TIMESTAMPTZ NOT NULL DEFAULT 'epoch',
+			updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

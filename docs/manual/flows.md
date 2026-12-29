@@ -174,7 +174,7 @@ sequenceDiagram
 
 ## 8. Digest
 
-**Trigger.** The scheduler runs each `ATTENTION_DIGEST_EVERY`, or a person sends `POST /api/digests/generate`.
+**Trigger.** The scheduler runs each `ATTENTION_DIGEST_EVERY`, or a person sends `POST /api/digests/generate`. One replica takes the `digest:workspace` lease and makes the digest. A second request answers `409`.
 
 1. The generator selects the events since the last digest. The status must be `digest`, `delayed` or `budget_exceeded`.
 2. It never selects a critical event or a merged duplicate.

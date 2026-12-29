@@ -112,7 +112,7 @@ Rules:
 | Variable | Default | Purpose |
 |---|---|---|
 | `ATTENTION_CLASSIFY` | `true` | Classify standard and background events (critical events never reach this layer) |
-| `ATTENTION_DIGEST_EVERY` | `0` | How often digests are made, for example `24h`. `0` means on request only |
+| `ATTENTION_DIGEST_EVERY` | `0` | How often digests are made, for example `24h`. `0` means on request only. All replicas on one database share one schedule. The Java service makes no scheduled digest with a database |
 | `ATTENTION_PROVIDER` | `heuristic` | `heuristic`, `ollama` or `claude`. A model that fails falls back to the heuristic; see `GET /api/attention/status`. Tenant (`/v1/`) events always use the heuristic |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | none | When the provider is `ollama` |
 | `ANTHROPIC_API_KEY` | none | Required when the provider is `claude` |
@@ -136,7 +136,7 @@ Nothing learning proposes changes a score until an admin approves it, and it nev
 | `LEARNING_MIN_PEOPLE` | `2` | Distinct people a score proposal needs |
 | `LEARNING_MAX_ADJUSTMENT` | `20` | Largest proposed change, in points (at most `50` either way) |
 | `LEARNING_HALF_LIFE` | `336h` | How fast old feedback counts less |
-| `LEARNING_TRAIN_EVERY` | `0` | How often a learning run starts by itself. `0` means only when an admin starts one with `POST /api/learning/runs`. With two services on one database, set `0` on one |
+| `LEARNING_TRAIN_EVERY` | `0` | How often a learning run starts by itself. `0` means only when an admin starts one with `POST /api/learning/runs`. All replicas on one database share one schedule |
 
 ## Accounts and sign-in
 

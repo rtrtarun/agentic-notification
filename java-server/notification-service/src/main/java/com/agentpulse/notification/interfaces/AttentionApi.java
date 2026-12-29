@@ -142,6 +142,9 @@ final class AttentionApi {
         Digests.Digest d;
         try {
             d = generator.generate(who.actor());
+        } catch (Digests.InProgressException e) {
+            api.error(x, 409, e.getMessage());
+            return;
         } catch (RuntimeException e) {
             fail(x, e);
             return;

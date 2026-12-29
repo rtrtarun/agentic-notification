@@ -11,6 +11,13 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - With `TRUSTED_PROXY` unset, the behaviour does not change.
   - The rate limits count callers, not addresses. Thus they do not change. `X-Forwarded-Proto` does not change.
   - New shared fixture `docs/contract/fixtures/client-address.json`. No contract file changed.
+- Milestone 48d: one schedule for each cluster, Go and Java (`feature/m48d-one-schedule`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - The workspace digest, the scheduled learning run and the event retention now run one time in each interval. This applies to all replicas of the two services.
+  - `POST /api/digests/generate` answers `409` while the service makes a digest.
+  - New table `schedule_leases`. The Java service needs it. Upgrade the Go service first.
+  - Learning runs and retention no longer need a setting on the second service.
+  - With a database, Java does not make scheduled digests and does not take the digest lease. `ATTENTION_DIGEST_EVERY` has no effect on Java then. Java cannot send a digest yet.
+  - A Java digest run that is longer than 5 minutes stores nothing.
 - Documentation: Java gaps, the console path and GitHub redelivery (`docs/readme-console-runbook`, owner decisions H4, H9 and H10 of 2026-12-28). No code change.
   - H4: the root `README.md` gives the Java gaps of `master`, from `docs/java-service.md` and the code. SMS, Novu, the channels API, `/metrics`, analytics, event retention and the critical reservation are no longer gaps.
   - H9: new section [Console path: `/console/` or the root path](deployment.md#console-path-console-or-the-root-path). It compares the two paths and gives the steps for each. `configuration.md` links to it and has a new "Console build" table.

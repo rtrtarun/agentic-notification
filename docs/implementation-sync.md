@@ -58,7 +58,7 @@ Finished milestone records, 1 to 38, are in [archived/milestones/](archived/mile
 | Java: PostgreSQL classes and the Redis adapter sit outside the 80 percent coverage gate | Owner decision: `mvn verify` must pass with no database; CI runs the integration tests | M35 |
 | Java: critical delivery fails if any channel fails | A partly delivered security alert must be retried, not recorded as sent | M35 |
 | Java posts webhooks with its own small client (`PinnedWebhookPoster`), which connects to the address that it checked | The JDK HTTP client has no dial hook (finding F6) | M45f |
-| Two services on one database run one queue dispatcher (`DISPATCHER_ENABLED=false` on the other), one digest schedule and one learning schedule | Each runs its own background loops on shared tables | M35, PR #13, M37c, M38 |
+| Two services on one database run one queue dispatcher (`DISPATCHER_ENABLED=false` on the other). Learning and retention schedules are shared through `schedule_leases`. Only Go runs the digest schedule | Both dispatchers claim the same jobs | M35, PR #13, M37c, M38, M48d |
 | Sign-up is off by default; when on, an account starts **pending** and an admin must approve it | One workspace: everyone signed in sees every event | M36 |
 | The API key is for services; the console hides it under "Advanced", and signing out forgets it | People use accounts; a key left in the tab is access | M36 |
 | Java hashes passwords as Go does (argon2id, same format, BouncyCastle) | An account made by one service signs in on the other | M36 |

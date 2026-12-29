@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
@@ -71,6 +72,24 @@ public final class Digests {
         Digest get(String id);
     }
 
+    /** A digest runs in this process. */
+    public static final class InProgressException extends RuntimeException {
+        public InProgressException() {
+            super("a digest is being made; try again in a minute");
+        }
+    }
+
+    /** The time limit of one digest run, the same as in Go. */
+    private static final Duration RUN_LIMIT = Duration.ofMinutes(5);
+
+    /**
+     * The interval of the digest schedule in this service. With a database it is zero: Go makes and sends the scheduled
+     * digest, and this service cannot send one yet. This service also does not take the digest lease.
+     */
+    public static Duration scheduleEvery(Duration configured, boolean database) {
+        return database ? Duration.ZERO : configured;
+    }
+
     /** Writes digests from the events that were held back. One digest at a time, so two triggers cannot overlap. */
     public static final class Generator {
         private final Supplier<List<Event>> events;
@@ -79,6 +98,14 @@ public final class Digests {
         private final Heuristic summarizer;
         private final Clock clock;
         private Recorder recorder = Recorder.NONE;
+        private final AtomicBoolean running = new AtomicBoolean();
+        private Duration runLimit = RUN_LIMIT;
+
+        /** Replaces the time limit of a run; tests use it. */
+        Generator withRunLimit(Duration limit) {
+            this.runLimit = limit;
+            return this;
+        }
 
         /** Counts stored digests. It observes only. */
         public Generator withRecorder(Recorder recorder) {
@@ -99,8 +126,23 @@ public final class Digests {
          * Covers everything held back since the previous digest: events whose outcome is digest, delayed or
          * budget_exceeded, never critical ones and never merged repeats. Returns the digest, or null (and stores
          * nothing) when there is nothing to report.
+         *
+         * @throws InProgressException while this process makes a digest
+         * @throws IllegalStateException if the run is longer than its time limit; it then stores nothing
          */
-        public synchronized Digest generate(String actor) {
+        public Digest generate(String actor) {
+            if (!running.compareAndSet(false, true)) {
+                throw new InProgressException();
+            }
+            try {
+                return write(actor);
+            } finally {
+                running.set(false);
+            }
+        }
+
+        private Digest write(String actor) {
+            long started = System.nanoTime();
             List<Digest> latest = store.list(1);
             Instant from = latest.isEmpty() ? BEGINNING : latest.get(0).to();
             Instant to = clock.instant();
@@ -132,6 +174,10 @@ public final class Digests {
             }
             Digest d = new Digest(newId(), from, to, held.size(), sum.title(), sum.text(), groups, highlights(held),
                     Heuristic.MODEL, "", "heuristic", actor, clock.instant());
+            // A late run stores nothing. Thus a slow run does not write a time window after a different run.
+            if (System.nanoTime() - started > runLimit.toNanos()) {
+                throw new IllegalStateException("the digest run is longer than its time limit; nothing is stored");
+            }
             store.add(d);
             recorder.digestStored(d.count());
             return d;

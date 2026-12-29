@@ -1068,8 +1068,10 @@ paths:
       parameters:
         - {name: scope, in: query, schema: {type: string, enum: [me]}}
       responses:
+        '200': {description: There was nothing to put in a digest.}
         '201': {description: The digest is made.}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: A digest is being made. Try again in a minute. Not used with scope me.}
   /api/digests/{id}:
     get:
       tags: [Console]
