@@ -11,7 +11,7 @@ This package finds the addresses of one person at the time of sending (milestone
 | App user (other tenants) | The contact (`contacts`). | The contact. |
 
 - If no person can receive the message, `Resolve` returns `ErrUnreachable`. `Address` returns `""`.
-- Email verification does not exist yet (milestone 47a). Each active, approved account is verified (owner decision D1). `accountEmail` is the only place to change.
+- With `AUTH_EMAIL_VERIFICATION=required`, the address must also be verified (owner decision D1). This applies to email and to Slack. The error is `delivery.ErrEmailNotVerified`. With `off`, each active, approved account can receive messages.
 - Console people have no phone (owner decision D3).
 - Only the `slack` channel calls Slack. A failed lookup is an error, and the cache does not keep it.
 

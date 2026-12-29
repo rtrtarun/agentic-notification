@@ -95,6 +95,10 @@ type JobSender interface {
 	Send(ctx context.Context, j Job) error
 }
 
+// ErrEmailNotVerified means that verification is required and the person did not verify the
+// email address. Recipients returns it, and the job becomes a dead letter.
+var ErrEmailNotVerified = fmt.Errorf("%w: person email is not verified", ErrPermanent)
+
 // Recipients finds how to reach one person of a tenant. This includes the console workspace
 // ("default"). The dispatcher reads it when it sends a job. Thus it uses a contact that changed
 // after the job entered the queue. Address returns "" if the person has no address for the
@@ -348,7 +352,7 @@ func (d *Dispatcher) tenantRequest(ctx context.Context, j Job) (notification.Not
 	}
 	addr, err := d.recipients.Address(ctx, j.TenantID, j.RecipientID, j.Channel)
 	if err != nil {
-		return notification.NotificationRequest{}, fmt.Errorf("look up recipient: %w", err)
+		return notification.NotificationRequest{}, lookupError(err)
 	}
 	if addr == "" {
 		return notification.NotificationRequest{}, fmt.Errorf("%w: person has no email address", ErrPermanent)
@@ -374,7 +378,7 @@ func (d *Dispatcher) tenantSlackRequest(ctx context.Context, j Job) (notificatio
 	}
 	id, err := d.recipients.Address(ctx, j.TenantID, j.RecipientID, j.Channel)
 	if err != nil {
-		return notification.NotificationRequest{}, fmt.Errorf("look up recipient: %w", err)
+		return notification.NotificationRequest{}, lookupError(err)
 	}
 	if id == "" {
 		return notification.NotificationRequest{}, fmt.Errorf("%w: person has no slack address", ErrPermanent)
@@ -389,6 +393,14 @@ func (d *Dispatcher) tenantSlackRequest(ctx context.Context, j Job) (notificatio
 		}
 	}
 	return req, nil
+}
+
+// lookupError keeps the text of ErrEmailNotVerified and adds context to each other error.
+func lookupError(err error) error {
+	if errors.Is(err, ErrEmailNotVerified) {
+		return err
+	}
+	return fmt.Errorf("look up recipient: %w", err)
 }
 
 // backoff doubles from the base each attempt, up to an hour.

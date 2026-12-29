@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentpulse/notification-service/pkg/auth"
 	"github.com/agentpulse/notification-service/pkg/config"
 	"github.com/agentpulse/notification-service/pkg/delivery"
 )
@@ -295,5 +296,60 @@ func TestCriticalIsDeliveredWhileTheDispatcherIsBlockedOnAPersonalJob(t *testing
 	release()
 	if err := <-ran; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With AUTH_EMAIL_VERIFICATION=required, a queued job of an unverified person is not sent. With
+// off, it is sent.
+func TestPersonalJobsNeedAVerifiedAddressOnlyWhenVerificationIsRequired(t *testing.T) {
+	for _, mode := range []string{"required", "off"} {
+		t.Run(mode, func(t *testing.T) {
+			slack := newPersonalSlack(t)
+			e := newNotifyEnv(t, func(c *config.Config) {
+				c.PersonalDelivery = true
+				c.AuthEmailVerification, c.ConsoleURL = mode, "https://console.example.test"
+				c.SlackBotToken, c.SlackAPIURL = dmToken, slack.srv.URL
+			})
+			ctx := context.Background()
+			for id, verified := range map[string]bool{"sure": true, "unsure": false} {
+				if err := e.s.accounts.CreateUser(ctx, auth.User{ID: id, Email: id + "@corp.com", Role: auth.RoleMember, EmailVerified: verified}); err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now().Add(-time.Minute)
+				for _, channel := range []string{delivery.ChannelEmail, delivery.ChannelSlack} {
+					if _, err := e.s.deliveryStore.Enqueue(ctx, delivery.Job{
+						ID: id + "-" + channel, EventID: "personal-test-" + id, Channel: channel, Class: "standard", Title: "t",
+						Status: delivery.StatusPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
+						TenantID: delivery.DefaultTenant, RecipientID: id,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if n, err := e.s.dispatcher.RunOnce(ctx); err != nil || n != 4 {
+				t.Fatalf("RunOnce = %d, %v", n, err)
+			}
+			jobs, err := e.s.deliveryStore.List(ctx, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, j := range jobs {
+				refused := mode == "required" && j.RecipientID == "unsure"
+				if refused && (j.Status != delivery.StatusDead || j.LastError != "permanent delivery failure: person email is not verified") {
+					t.Errorf("%s = %s %q, want refused", j.ID, j.Status, j.LastError)
+				}
+				// The fake Slack knows no address of these people, so only email can arrive.
+				if !refused && j.Channel == delivery.ChannelEmail && j.Status != delivery.StatusSent {
+					t.Errorf("%s = %s %q, want sent", j.ID, j.Status, j.LastError)
+				}
+			}
+			want := 2
+			if mode == "required" {
+				want = 1
+			}
+			if got := len(e.mail.sent()); got != want {
+				t.Errorf("mail = %d, want %d", got, want)
+			}
+		})
 	}
 }

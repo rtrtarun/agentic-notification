@@ -269,3 +269,48 @@ func TestWithoutADispatcherNoTestIsQueued(t *testing.T) {
 		t.Fatal("a job was queued that nothing sends")
 	}
 }
+
+func TestOnlyAVerifiedAddressIsUsedWhenVerificationIsRequired(t *testing.T) {
+	store := accounts(t,
+		auth.User{ID: "yes", Email: email, EmailVerified: true},
+		auth.User{ID: "no", Email: "new@example.test"},
+		auth.User{ID: "pending", Email: "p@example.test", Status: auth.StatusPending},
+	)
+	slack := &fakeSlack{ids: map[string]string{email: slackID, "new@example.test": "U0NEW0001"}}
+	r := NewResolver(store, people(t)).WithSlack(slack, nil).RequireVerifiedEmail(true)
+	ctx := context.Background()
+
+	for channel, want := range map[string]string{delivery.ChannelEmail: email, delivery.ChannelSlack: slackID} {
+		if got, err := r.Address(ctx, delivery.DefaultTenant, "yes", channel); err != nil || got != want {
+			t.Errorf("verified %s = %q, %v", channel, got, err)
+		}
+	}
+	slack.calls = 0
+	for _, channel := range []string{delivery.ChannelEmail, delivery.ChannelSlack} {
+		got, err := r.Address(ctx, delivery.DefaultTenant, "no", channel)
+		if got != "" || !errors.Is(err, delivery.ErrEmailNotVerified) || !errors.Is(err, delivery.ErrPermanent) {
+			t.Errorf("unverified %s = %q, %v", channel, got, err)
+		}
+	}
+	if slack.calls != 0 {
+		t.Error("Slack was asked about an address that is not verified")
+	}
+	if got, err := r.Address(ctx, delivery.DefaultTenant, "pending", delivery.ChannelEmail); got != "" || err != nil {
+		t.Errorf("pending = %q, %v", got, err)
+	}
+
+	p := NewPersonal(r, delivery.NewMemoryStore(), Settings{Enabled: true, Email: true, Slack: true})
+	st, err := p.Status(ctx, "no")
+	if err != nil || st.Channels["email"].Reason != reasonNotVerified || st.Channels["slack"].Reason != reasonNotVerified || st.Channels["email"].Address != "" {
+		t.Fatalf("status = %+v, %v", st, err)
+	}
+	got, err := p.Test(ctx, "no", nil)
+	if err != nil || len(got.Queued) != 0 || len(got.Unreachable) != 2 {
+		t.Fatalf("test = %+v, %v", got, err)
+	}
+
+	r.RequireVerifiedEmail(false)
+	if got, err := r.Address(ctx, delivery.DefaultTenant, "no", delivery.ChannelEmail); err != nil || got != "new@example.test" {
+		t.Fatalf("verification off = %q, %v", got, err)
+	}
+}

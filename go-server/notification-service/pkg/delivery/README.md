@@ -50,6 +50,7 @@ Tests: provider behaviour, the store contract (memory; PostgreSQL under `-tags i
 
 - `Job.IsPersonal` is true for each tenant job, and for a `default` job that names a recipient. The dispatcher finds the address through `Recipients` at the time of sending.
 - A personal job never uses the workspace targets or the workspace Slack webhook. Email and Slack are the only channels.
+- With `AUTH_EMAIL_VERIFICATION=required`, a console job for an unverified person becomes a dead letter: `person email is not verified` (`ErrEmailNotVerified`).
 - If the person has no address, the job becomes a dead letter: `person has no email address` or `person has no slack address`. The error holds no address.
 - A `default` personal job gets no action links.
 - `SlackBotProvider.ByEmail` calls `users.lookupByEmail` (scope `users:read.email`). The address is in the request body, not in the URL.

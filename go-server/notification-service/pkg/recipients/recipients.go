@@ -46,11 +46,20 @@ type Resolver struct {
 	accounts Accounts
 	contacts Contacts
 	slack    SlackLookup
+	// verifiedOnly is true when AUTH_EMAIL_VERIFICATION is required.
+	verifiedOnly bool
 }
 
 // NewResolver builds a resolver without a Slack lookup. Console people then have no Slack address.
 func NewResolver(accounts Accounts, people Contacts) *Resolver {
 	return &Resolver{accounts: accounts, contacts: people}
+}
+
+// RequireVerifiedEmail sends to a console person only if the person verified the email address.
+// It applies to email and to Slack, because the Slack lookup uses the email address.
+func (r *Resolver) RequireVerifiedEmail(required bool) *Resolver {
+	r.verifiedOnly = required
+	return r
 }
 
 // WithSlack finds the Slack user IDs of console people through lookup. The process keeps each
@@ -127,8 +136,8 @@ func (r *Resolver) Address(ctx context.Context, tenantID, userID, channel string
 }
 
 // accountEmail returns the email of an account that can receive personal messages. The account
-// must be active and approved. Email verification does not exist yet (milestone 47a). When
-// verification is off, each approved account is verified (owner decision D1).
+// must be active and approved. When verification is required, the address must also be verified
+// (owner decision D1). If it is not, accountEmail returns delivery.ErrEmailNotVerified.
 func (r *Resolver) accountEmail(ctx context.Context, userID string) (string, error) {
 	u, err := r.accounts.UserByID(ctx, userID)
 	if errors.Is(err, auth.ErrNotFound) {
@@ -139,6 +148,9 @@ func (r *Resolver) accountEmail(ctx context.Context, userID string) (string, err
 	}
 	if !u.Active() || u.Email == "" {
 		return "", ErrUnreachable
+	}
+	if r.verifiedOnly && !u.EmailVerified {
+		return "", delivery.ErrEmailNotVerified
 	}
 	return u.Email, nil
 }

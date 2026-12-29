@@ -27,6 +27,7 @@ const (
 	reasonNoEmailProvider = "email is not set up on this service"
 	reasonNoSlackBot      = "Slack direct messages are not set up on this service"
 	reasonNoAccount       = "your account cannot receive personal messages"
+	reasonNotVerified     = "your email address is not verified"
 	reasonNoSlackAccount  = "no Slack account uses your email"
 	reasonSlackFailed     = "Slack could not be asked; try again later"
 )
@@ -136,6 +137,9 @@ func (p *Personal) channel(ctx context.Context, userID, channel string) (st Chan
 		return ChannelStatus{Reason: reasonNoSlackBot}, nil, nil
 	}
 	email, err := p.resolver.Address(ctx, delivery.DefaultTenant, userID, delivery.ChannelEmail)
+	if errors.Is(err, delivery.ErrEmailNotVerified) {
+		return ChannelStatus{Reason: reasonNotVerified}, nil, nil
+	}
 	if err != nil {
 		return ChannelStatus{}, nil, err
 	}
