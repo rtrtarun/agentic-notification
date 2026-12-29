@@ -59,7 +59,7 @@ sequenceDiagram
 5. The pipeline applies the rules, dedup and the attention steps ([LLD 4.1](lld.md#41-workspace-path)).
 6. The pipeline saves the event. The stream tells the open consoles to refresh.
 
-**Failure.** If a channel of a critical event fails, or the save fails, the service releases the dedup key. It answers `500`. GitHub sends the webhook again. The service processes it as a new event.
+**Failure.** If a channel of a critical event fails, or the save fails, the service releases the dedup key. It answers `500`. GitHub does not redeliver the webhook automatically. An operator redelivers it ([runbook](../runbook.md#redeliver-a-failed-github-webhook)). The service processes the redelivery as a new event.
 
 The service reserves a critical event as `sending` before it sends the event. If a channel fails, the service deletes the reservation. If the database refuses the reservation, the service sends the event anyway. It then saves the event if it can. If the process stops during the send, the reservation expires after 2 minutes. The next delivery then sends the event.
 

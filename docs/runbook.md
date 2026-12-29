@@ -8,14 +8,14 @@ For whoever is on call. Each section is a symptom, what it means, and what to do
 - `GET /health` needs no key. `GET /metrics` (Prometheus text) needs `X-API-Key`.
 - State: PostgreSQL (events), optional Redis (dedup window). Everything else is stateless.
 - `GET /health` also returns `version`, the release the image was built from (`dev` for a build outside the publish workflow). Compare it with `VERSION` and the image tag to see what is running.
-- Kill switch: scale the Deployment to 0, or unset `GITHUB_WEBHOOK_SECRET` (webhooks return 503 and GitHub retries later).
+- Kill switch: scale the Deployment to 0, or unset `GITHUB_WEBHOOK_SECRET`. Then webhooks return 503. GitHub does not redeliver them automatically. After the stop, [redeliver the failed GitHub webhooks](#redeliver-a-failed-github-webhook).
 
 ## Alerts to set up
 
 Page on burn rate, not raw thresholds:
 
 - Error ratio: `sum(rate(http_requests_total{code="5xx",route="/webhooks/github"}[5m])) / sum(rate(http_requests_total{route="/webhooks/github"}[5m]))` above 2% for 10 minutes.
-- Latency: P99 `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))` above 8s on `/webhooks/github`. GitHub gives up at 10s and redelivers.
+- Latency: P99 `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))` above 8s on `/webhooks/github`. GitHub stops after 10 seconds and records a failed delivery. It does not redeliver it automatically ([redeliver a failed GitHub webhook](#redeliver-a-failed-github-webhook)).
 - Target SLOs (adjust to your contract): webhook availability 99.5%, P99 under 5s.
 
 ## The console
@@ -41,7 +41,7 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 - **Route groups:** `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `POST /v1/notify`, and all other `/v1/` writes. Each group has its own count. `GET` requests of `/v1/` have no limit.
 - **Callers:** all holders of the API key share one caller. Each signed-in person is one caller. All signed webhooks are one caller.
 - **Fix:** stop the sender that loops, or increase `RATE_LIMIT_PER_MINUTE`, or set it to `0`. Then restart the service.
-- **GitHub does not send a failed delivery again.** Open the webhook page in GitHub and select **Redeliver** for each delivery that got `429`.
+- **GitHub does not redeliver a failed delivery automatically.** Redeliver each delivery that got `429`. See [Redeliver a failed GitHub webhook](#redeliver-a-failed-github-webhook).
 - **Critical events:** a caller that is over its limit gets `429` for a critical event too. The sender must send it again.
 - **Several replicas:** each replica has its own count. The effective limit is higher.
 - **Python SDK:** it does not send a refused call again. With `raise_errors=False` (the default), it logs a warning and drops the call. Thus a critical agent step that gets `429` on `/api/events` is lost. Set `RATE_LIMIT_PER_MINUTE` so that each caller stays under the limit.
@@ -111,7 +111,28 @@ Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitH
 `API_KEY` is unset. Set it from the Secret. `ALLOW_UNAUTHENTICATED_API=true` exists for local development only.
 
 ### Webhooks return 500
-Look up the `request_id` in the logs. `deliver critical event` means every channel failed (the error lists each one); GitHub will redeliver and the retry runs again. `persist event` means PostgreSQL is failing; check the database. A failed attempt does not mark the event as seen, so the retry is processed, not dropped.
+Look up the `request_id` in the logs. `deliver critical event` means every channel failed (the error lists each one). `persist event` means PostgreSQL is failing; check the database. A failed attempt does not mark the event as seen, so a redelivery is processed, not dropped. GitHub does not redeliver it automatically. Fix the cause, then follow [Redeliver a failed GitHub webhook](#redeliver-a-failed-github-webhook).
+
+### Redeliver a failed GitHub webhook
+GitHub does not automatically redeliver a failed webhook delivery. A delivery fails when the service answers with a `4xx` or `5xx` status, does not answer in 10 seconds, or is down. An operator must redeliver each failed delivery by hand. GitHub can redeliver only deliveries from the last 3 days. A redelivery has the same `X-GitHub-Delivery`, thus the same event id. If the service already processed the event, the redelivery answers `200 duplicate` and sends nothing.
+
+**Redeliver in the GitHub UI:**
+
+1. Open the monitored repository, then **Settings**, then **Webhooks**.
+2. Select the URL of the service webhook.
+3. Open **Recent Deliveries**.
+4. Select a failed delivery.
+5. Select **Redeliver**.
+6. Make sure that the new answer is `202`, or `200` with `duplicate`.
+7. Do steps 4 to 6 again for each failed delivery.
+
+**Redeliver with the GitHub REST API** (for many deliveries, or a script):
+
+1. List the failed deliveries: `GET /repos/{owner}/{repo}/hooks/{hook_id}/deliveries?status=failure`.
+2. For each delivery `id`, send `POST /repos/{owner}/{repo}/hooks/{hook_id}/deliveries/{delivery_id}/attempts`. GitHub answers `202`.
+3. Make sure that the new attempt shows `202`, or `200` with `duplicate`.
+
+With the GitHub CLI, step 2 is `gh api -X POST repos/{owner}/{repo}/hooks/{hook_id}/deliveries/{delivery_id}/attempts`.
 
 ### Critical alerts are not arriving
 - A disconnect of the sender does not stop a critical send. The send has its own 60-second deadline, not `REQUEST_TIMEOUT`.
@@ -133,8 +154,8 @@ The request names a host or domain outside `NOTIFY_ALLOWED_WEBHOOK_HOSTS` / `NOT
 - Both services give this answer and write the two warn logs in these sections. The Java service has no `/v1/notify`.
 - Meaning: another request is sending the same critical event right now. The event has the same webhook delivery id, agent event id or `/v1/notify` key. The answer has `Retry-After: 5`. This request did not send or store anything.
 - Expected: a sender that retries gets `200 duplicate` after the first send finishes. If the first send failed, the retry sends the event. A short run of these answers is normal when a channel is slow.
-- Stuck: an event shows `Sending now` in the console and does not change. A crashed send keeps its reservation for 2 minutes after the reservation was made (`events.reserved_until`). The first retry after that takes over the reservation and sends the alert. The service writes a warn log `took over a reservation whose send never finished`. If no retry arrives, nothing sends the alert. Resend the event from its source. For example, redeliver the GitHub webhook.
-- A crash during a send delays the alert by up to 2 minutes. The alert then needs a retry from the sender. GitHub does not send a failed webhook again automatically. The Python SDK never retries. After a crash, look for `Sending now` events and resend them.
+- Stuck: an event shows `Sending now` in the console and does not change. A crashed send keeps its reservation for 2 minutes after the reservation was made (`events.reserved_until`). The first retry after that takes over the reservation and sends the alert. The service writes a warn log `took over a reservation whose send never finished`. If no retry arrives, nothing sends the alert. Resend the event from its source. For a GitHub event, [redeliver the webhook](#redeliver-a-failed-github-webhook).
+- A crash during a send delays the alert by up to 2 minutes. The alert then needs a retry from the sender. GitHub does not redeliver a failed webhook automatically. The Python SDK never retries. After a crash, look for `Sending now` events and resend them.
 - Do not delete a `sending` row by hand while its send can still run. Deleting it allows a second send.
 
 ### Warn log `critical reservation failed; sending without the duplicate guard` (milestones 45a and 45b)
@@ -255,7 +276,7 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
 - The migration is one transaction. Its `ALTER TABLE events` statements lock the table until the commit.
 - Thus all reads and writes of `events` wait, not only writes. This includes the duplicate check of a critical event on an old replica.
 - The wait lasts for the full migration. The index build adds about 0.7 seconds for each 100,000 events (measured on a test machine). The build occurs one time.
-- A waiting request can reach its time limit and fail. GitHub does not send a failed webhook again automatically.
+- A waiting request can reach its time limit and fail. GitHub does not redeliver a failed webhook automatically. After the upgrade, [redeliver the failed webhooks](#redeliver-a-failed-github-webhook).
 
 To prevent the long wait, build the index before the upgrade. The old version continues to work during this build.
 

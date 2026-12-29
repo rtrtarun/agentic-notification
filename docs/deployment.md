@@ -234,6 +234,41 @@ Milestone 45h, finding F12. Use this set-up for a hosted console that people sig
 
 GitHub Pages sends old `github.io` addresses to the custom domain. The console uses a hash router, so the path after `#` does not change.
 
+### Console path: `/console/` or the root path
+
+The console can open at `https://console.<domain>/console/` or at `https://console.<domain>/`. Choose one path before you do the owner steps. Each path needs a different build value and different service settings.
+
+| Item | Path `/console/` (recommended) | Root path `/` |
+|---|---|---|
+| Console address | `https://console.<domain>/console/` | `https://console.<domain>/` |
+| Documentation address | `https://console.<domain>/` | A different host, for example `docs.<domain>` |
+| Host | GitHub Pages, with the current workflow | A static web host of your own |
+| Build value | Repository variable `CONSOLE_BASE_PATH=/console/` | No `VITE_BASE`. The default is `/` |
+| `CONSOLE_URL` on the service | `https://console.<domain>/console/` | `https://console.<domain>/` |
+| `CORS_ALLOWED_ORIGINS` on the service | `https://console.<domain>` | `https://console.<domain>` |
+
+**Why GitHub Pages uses `/console/`.** A custom domain applies to the full Pages site. The Pages workflow puts the documentation at the root of the site. It copies the console into `console/`. Thus, on GitHub Pages, the console is always at `/console/`. `CONSOLE_BASE_PATH=/console/` makes the console load its scripts from `/console/assets/`.
+
+**Do not set `CONSOLE_BASE_PATH` to `/` on GitHub Pages.** Then the console asks for its scripts at `/assets/`, but the files are at `/console/assets/`. The console shows an empty page. To serve the console at the root of the Pages site, the Pages workflow must change. That change is an owner decision, because the documentation must then move to a different place.
+
+**The value of `CONSOLE_BASE_PATH`.** Write only the path, not the domain. Start and end the path with `/`, for example `/console/`. With no value, the workflow uses `/<repository>/console/`, the path of a project site on `github.io`.
+
+**`CONSOLE_URL` follows the path.** The service makes password reset and verification links from `CONSOLE_URL`, and single sign-on sends the browser back to it. Thus `CONSOLE_URL` must include the console path. Write `https://console.<domain>/console/` for the `/console/` path. Write `https://console.<domain>/` for the root path.
+
+**Steps for the `/console/` path.** Do the owner steps below.
+
+**Steps for the root path (self-hosting).**
+
+1. Go to `apps/web`, and run `npm ci`.
+2. Run `VITE_BACKEND_URL=https://api.<domain> npm run build`. Do not set `VITE_BASE`.
+3. Copy the files in `apps/web/dist` to the web root of the host for `console.<domain>`.
+4. Make sure that the host sends `index.html` for `/`. The console uses a hash router, so the host needs no other rewrite rule.
+5. On the service, set `CORS_ALLOWED_ORIGINS` to `https://console.<domain>`.
+6. Set `CONSOLE_URL` to `https://console.<domain>/`.
+7. Set `PUBLIC_URL` to `https://api.<domain>`.
+8. Set `AUTH_COOKIE_SAMESITE` to `lax`, or remove it.
+9. Do the browser check below. Use the address `https://console.<domain>/`.
+
 ### Owner steps
 
 Do these steps in this sequence. Agents do not do them, because they change DNS and live hosts. Replace `<domain>` with your domain.
@@ -263,7 +298,7 @@ The hosted console does not work from step 6 until step 19, because Pages serves
 13. Add `api.<domain>`, and wait until Render shows the certificate as issued.
 14. Open **Environment**, and set `CORS_ALLOWED_ORIGINS` to `https://console.<domain>`.
 15. Set `PUBLIC_URL` to `https://api.<domain>`.
-16. Set `CONSOLE_URL` to `https://console.<domain>/console/`. Only single sign-on uses `PUBLIC_URL` and `CONSOLE_URL`.
+16. Set `CONSOLE_URL` to `https://console.<domain>/console/`. Single sign-on uses `PUBLIC_URL` and `CONSOLE_URL`. Password reset and verification links also use `CONSOLE_URL` (Go, phase 47a).
 17. Keep `AUTH_COOKIE_SAMESITE=none` for now. The old console address uses it until the new console is live.
 18. Save, and let Render deploy the service again.
 

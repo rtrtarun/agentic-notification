@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Documentation: Java gaps, the console path and GitHub redelivery (`docs/readme-console-runbook`, owner decisions H4, H9 and H10 of 2026-12-28). No code change.
+  - H4: the root `README.md` gives the Java gaps of `master`, from `docs/java-service.md` and the code. SMS, Novu, the channels API, `/metrics`, analytics, event retention and the critical reservation are no longer gaps.
+  - H9: new section [Console path: `/console/` or the root path](deployment.md#console-path-console-or-the-root-path). It compares the two paths and gives the steps for each. `configuration.md` links to it and has a new "Console build" table.
+  - H10: GitHub does not redeliver a failed webhook automatically. New runbook section [Redeliver a failed GitHub webhook](runbook.md#redeliver-a-failed-github-webhook), with steps for the GitHub UI and the REST API.
+  - H10: `runbook.md`, `architecture.md`, `manual/flows.md` and `manual/features.md` no longer say that GitHub redelivers automatically.
 - Milestone 49b: tools to check real language models, Go (`feature/m49b-language-models`; record: [milestones/milestone-49.md](milestones/milestone-49.md#phase-49b-language-models-go)).
   - Live tests (build tag `live`) for Ollama and Claude, and the script `scripts/verify_models.py`.
   - A Compose profile `verification` with Ollama and the model `llama3.2:1b`.
