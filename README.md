@@ -117,7 +117,7 @@ Typical uses: an on-call engineer who wants security and outage alerts at once b
 
 ### What it looks like
 
-The console (`apps/web`) has 15 screens, seven colour themes and nine languages. It works on a phone, and you can add it to the home screen as an app. A few of the screens:
+The console (`apps/web`) has 15 screens, seven colour themes and nine languages. It works on a phone, and you can add it to the home screen as an app ([privacy policy](docs/privacy.md)). A few of the screens:
 
 | Screen | What you see |
 |---|---|
