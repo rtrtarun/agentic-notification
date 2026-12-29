@@ -203,7 +203,14 @@ These hold until the owner withdraws them.
 - **Stop after every phase** and wait for review.
 - **Small reviewable phases:** split a milestone into phases (like 40a-1 to 40a-5) rather than ship a large one.
 - **Java stays at parity with Go**; each parity milestone needs its own approved plan and grows the contract suite.
-- **All documentation is written in ASD-STE100 Simplified Technical English** (owner, 2026-12-27). This covers every new or changed text in `docs/`, `CHANGELOG.md` entries, milestone records, package READMEs, ADRs and PR descriptions. The rules are in [docs/manual/README.md](docs/manual/README.md#writing-rules). Existing text is converted when it is next changed.
+- **All text is written in ASD-STE100 Simplified Technical English** (owner, 2026-12-27 for documentation; 2026-12-28 for all text). This covers:
+  - every response of an agent to the owner, including plans, status reports, reviews and questions;
+  - every new or changed text in `docs/`, `CHANGELOG.md` entries, milestone records, package READMEs and ADRs;
+  - commit messages, PR titles and descriptions, and review comments;
+  - code comments and doc comments;
+  - the prompts that an agent gives to a subagent, and the report that the subagent returns.
+
+  Code, identifiers, command output and quoted text do not change. The rules are in [docs/manual/README.md](docs/manual/README.md#writing-rules). Existing text is converted when it is next changed. The same rule is in the owner's user-level `~/.claude/CLAUDE.md`, so it also applies in other projects.
 
 ---
 

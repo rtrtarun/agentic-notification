@@ -419,11 +419,13 @@ func (p *Pipeline) sendUnreserved(evt *event.Event, send func() error) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), forgetTimeout)
 	defer cancel()
-	// Complete finishes a reservation that was written although Reserve reported an error; Save
-	// stores the event when none was. Each changes nothing in the other's case.
-	err := p.eventRepo.Complete(ctx, *evt)
+	// Save stores the event if the store has no reservation. Complete finishes a reservation that
+	// the store wrote, although Reserve reported an error. Save must run first. A late reservation
+	// then finds a stored event, or Complete finds the reservation. In the other order, a late
+	// reservation can leave a sent alert with the status "sending".
+	err := p.eventRepo.Save(ctx, *evt)
 	if err == nil {
-		err = p.eventRepo.Save(ctx, *evt)
+		err = p.eventRepo.Complete(ctx, *evt)
 	}
 	if err != nil {
 		p.forgetDedup(*evt)
