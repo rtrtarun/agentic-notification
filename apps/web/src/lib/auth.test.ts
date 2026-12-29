@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { ApiError, request, setCsrfToken } from './api'
-import { demoAuthClient, httpAuth, loginFailureKey, passwordProblem, signupFailure, ssoOutcome } from './auth'
+import { demoAuthClient, httpAuth, linkFailure, loginFailureKey, passwordProblem, signupFailure, ssoOutcome } from './auth'
 
 const settings = { backendUrl: 'http://svc', apiKey: '' }
 
@@ -203,5 +203,52 @@ describe('sign-up and the new sign-in outcomes', () => {
     expect(pending).toBeDefined()
     expect((await demo.updateUser(pending.id, { status: 'active' })).status).toBe('active')
     expect((await demo.users()).some((u) => u.status === 'pending')).toBe(false)
+  })
+})
+
+describe('password reset and email verification', () => {
+  it('posts each request with its body, the token never in the path', async () => {
+    const calls: { url: string; body: unknown }[] = []
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body)) })
+      return new Response(null, { status: 204 })
+    }) as typeof fetch
+    const client = httpAuth(settings)
+
+    await client.requestPasswordReset('a@b.c')
+    await client.confirmPasswordReset('tok', 'a long enough password')
+    await client.verifyEmail('tok')
+    await client.resendVerification('a@b.c')
+
+    expect(calls).toEqual([
+      { url: 'http://svc/api/auth/password-reset', body: { email: 'a@b.c' } },
+      { url: 'http://svc/api/auth/password-reset/confirm', body: { token: 'tok', password: 'a long enough password' } },
+      { url: 'http://svc/api/auth/verify-email', body: { token: 'tok' } },
+      { url: 'http://svc/api/auth/verify-email/resend', body: { email: 'a@b.c' } },
+    ])
+  })
+
+  it('names the unverified sign-in state', () => {
+    expect(loginFailureKey(new ApiError('rejected', 'verify your email address before you sign in', 'unverified'))).toBe('unverified')
+  })
+
+  it('says why a link request failed', () => {
+    expect(linkFailure(new ApiError('rejected', 'this link is invalid or has expired'))).toEqual({ key: 'invalid' })
+    expect(linkFailure(new ApiError('rejected', 'too many requests; try again later'))).toEqual({ key: 'tooMany' })
+    expect(linkFailure(new ApiError('unconfigured', 'x'))).toEqual({ key: 'off' })
+    expect(linkFailure(new ApiError('unreachable', 'x'))).toEqual({ key: 'unreachable' })
+    expect(linkFailure(new ApiError('rejected', 'password is too short'))).toEqual({ key: 'detail', detail: 'password is too short' })
+    expect(linkFailure(new Error('x'))).toEqual({ key: 'failed' })
+  })
+
+  it('demo mode simulates the features and sends nothing', async () => {
+    const calls = stubFetch(() => json({}))
+    const demo = demoAuthClient()
+    await demo.requestPasswordReset('a@b.c')
+    await demo.confirmPasswordReset('t', 'p')
+    await demo.verifyEmail('t')
+    await demo.resendVerification('a@b.c')
+    expect((await demo.status()).passwordReset).toBe(true)
+    expect(calls).toHaveLength(0)
   })
 })

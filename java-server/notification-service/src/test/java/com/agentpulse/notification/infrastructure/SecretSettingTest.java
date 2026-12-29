@@ -85,6 +85,11 @@ class SecretSettingTest {
         assertEquals(1, shortKey.size(), shortKey.toString());
         assertFalse(shortKey.get(0).contains(SENTINEL));
 
+        List<String> smtp = Config.load(Map.of("SMTP_PASSWORD", "password")).startupWarnings();
+        assertEquals(1, smtp.size(), smtp.toString());
+        assertTrue(smtp.get(0).startsWith("SMTP_PASSWORD is a published"), smtp.get(0));
+        assertTrue(Config.load(Map.of("SMTP_PASSWORD", SENTINEL)).startupWarnings().isEmpty());
+
         Map<String, String> good = new HashMap<>();
         good.put("API_KEY", "k".repeat(32));
         assertTrue(Config.load(good).startupWarnings().isEmpty());

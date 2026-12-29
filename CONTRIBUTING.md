@@ -39,7 +39,20 @@ cd apps/web && npm test -- --run && npm run build
 cd sdk/python && python -m unittest
 ```
 
-CI (`.github/workflows/ci.yml`) additionally runs golangci-lint, govulncheck and an 80 percent coverage gate. If you cannot run something locally, say so in the pull request instead of leaving it out.
+CI (`.github/workflows/ci.yml`) also runs golangci-lint, govulncheck and two Go coverage gates of 80 percent. One gate is for the total. One gate is for each package.
+
+If a package must be below 80 percent, add it to `go-server/notification-service/coverage-exceptions.txt` with a reason. The owner approves each line.
+
+To apply the package gate locally, run these commands in the service directory:
+
+```bash
+TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://... go test -tags integration -cover ./... > test.log
+bash scripts/coverage-gate.sh test.log coverage-exceptions.txt
+```
+
+Delete `test.log` after the run. Without PostgreSQL, the gate fails for the packages that need the integration tests.
+
+If you cannot run a check locally, say so in the pull request.
 
 ## Document the change in the same commit
 

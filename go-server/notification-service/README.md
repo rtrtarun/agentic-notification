@@ -35,4 +35,4 @@ TEST_DATABASE_URL='postgres://postgres:test@localhost:5433/postgres?sslmode=disa
 
 `-race` needs cgo. On Windows without a C compiler run it in Docker: `docker run --rm -v "$PWD:/src" -w /src golang:1.26 go test -race ./...`.
 
-CI also runs `golangci-lint` (`.golangci.yml`), `govulncheck`, and an 80% coverage gate. See [docs/runbook.md](../../docs/runbook.md) for operating the service.
+CI also runs `golangci-lint` (`.golangci.yml`), `govulncheck` and two coverage gates of 80 percent. One gate is for the total. `scripts/coverage-gate.sh` applies the other gate to each package. `coverage-exceptions.txt` lists the exceptions. To operate the service, read [docs/runbook.md](../../docs/runbook.md).

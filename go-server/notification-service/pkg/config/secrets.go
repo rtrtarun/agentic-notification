@@ -26,7 +26,7 @@ const (
 func secretSettings() []string {
 	return []string{
 		"ACTIONS_CALLBACK_SECRET", "ACTIONS_SIGNING_SECRET", "ANTHROPIC_API_KEY", "API_KEY",
-		"AUTH_BOOTSTRAP_PASSWORD", "AUTH_SECRET", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+		"AUTH_BOOTSTRAP_PASSWORD", "AUTH_SECRET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
 		"DATABASE_URL", "GITHUB_WEBHOOK_SECRET", "NOVU_API_KEY", "OIDC_CLIENT_SECRET",
 		"OTEL_EXPORTER_OTLP_HEADERS", "REDIS_URL", "SLACK_BOT_TOKEN", "SLACK_WEBHOOK_URL",
 		"SMS_HTTP_HEADERS", "SMTP_PASSWORD", "TEAMS_WEBHOOK_URL",
@@ -113,11 +113,15 @@ func loadSecrets() (map[string]string, error) {
 func (c *Config) SecretWarnings() []string {
 	published := []string{"local-dev-key", "local-dev-webhook-secret", "contract-key"}
 	var out []string
-	for _, s := range []struct{ name, value string }{
-		{"API_KEY", c.APIKey},
-		{"GITHUB_WEBHOOK_SECRET", c.GitHubWebhookSecret},
+	for _, s := range []struct {
+		name, value string
+		defaults    []string
+	}{
+		{"API_KEY", c.APIKey, published},
+		{"GITHUB_WEBHOOK_SECRET", c.GitHubWebhookSecret, published},
+		{"SMTP_PASSWORD", c.SMTPPassword, []string{"password"}},
 	} {
-		if slices.Contains(published, s.value) {
+		if slices.Contains(s.defaults, s.value) {
 			out = append(out, s.name+" is a published local default; use it only on your own computer")
 		}
 	}

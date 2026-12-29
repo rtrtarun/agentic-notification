@@ -4,13 +4,30 @@ Every change to this repository is recorded here, newest first. Milestone-level 
 
 ## Unreleased
 - Milestone 45g: secret management, finding L1, Go and Java (`feature/m45g-secret-management`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45g-secret-management-l1)).
-  - Each secret setting also accepts `<NAME>_FILE`, the path of a mounted file. `cmd/migrate` accepts `DATABASE_URL_FILE`.
+  - Each secret setting also accepts `<NAME>_FILE`, the path of a mounted file. `cmd/migrate` accepts `DATABASE_URL_FILE`, and `cmd/mcp-server` accepts `AGENTPULSE_API_KEY_FILE`.
   - **Upgrade note:** a service now refuses to start on the value `change-me`, on a setting with both forms, and on a `DATABASE_URL` or `REDIS_URL` that does not parse.
-  - A service warns about a published local default and about an `API_KEY` with fewer than 32 characters. It still starts.
+  - A service warns about a published local default (also the Compose `SMTP_PASSWORD`) and about an `API_KEY` with fewer than 32 characters. It still starts.
   - A bad `SMS_HTTP_HEADERS` entry is no longer shown in the Go error.
   - The Compose files take each secret from the shell or `.env`, with the same local defaults as before. New file `deploy/env.example`.
   - [deployment.md](deployment.md#secrets-and-variables) lists each secret, where it lives and how to rotate it.
   - No database or API change.
+- Milestone 49b: tools to check real language models, Go (`feature/m49b-language-models`; record: [milestones/milestone-49.md](milestones/milestone-49.md#phase-49b-language-models-go)).
+  - Live tests (build tag `live`) for Ollama and Claude, and the script `scripts/verify_models.py`.
+  - A Compose profile `verification` with Ollama and the model `llama3.2:1b`.
+  - Docker Compose now gives the model settings from your shell to the Go service. The default stays the heuristic.
+  - New tests: a critical event makes no call through either provider client, and the heuristic answers after a failure or a timeout.
+  - The Claude client now disables thinking, and `max_tokens` stays 600. It treats the stop reasons `max_tokens` and `refusal` as failures, so the heuristic answers.
+  - A model that rejects disabled thinking, for example `claude-sonnet-5-6` or `claude-opus-5-6`, gets the heuristic for each event.
+  - No database or API change. No real model is verified yet. The owner runs the checks.
+- Milestone 47a, Go and console (`feature/m47a-password-reset`; record: [milestones/milestone-47.md](milestones/milestone-47.md#phase-47a-what-was-built)): password reset and email verification.
+  - A person can ask for a reset link by email and set a new password. The reset ends all sessions of that person.
+  - New setting `AUTH_EMAIL_VERIFICATION` (`off` by default). With `required`, a self sign-up must verify its address before sign-in.
+  - Both features need `CONSOLE_URL` and an email provider. Without them, they are off.
+  - A pending account can also reset its password. A reset marks the address as verified. Thus the owner of a mailbox can take back an account with that address.
+  - Four new public routes: `/api/auth/password-reset`, `/api/auth/password-reset/confirm`, `/api/auth/verify-email` and `/api/auth/verify-email/resend`.
+  - New column `users.email_verified` and new table `auth_tokens`. The table holds only the SHA-256 of each token.
+  - Account mail has no agent footer. Docker Compose has an optional `mail` profile with Mailpit.
+  - The Java service does not have these features yet (phase 47b). On a shared database with `required`, turn off Java sign-up.
 - Writing rule (`chore/ste100-everywhere`): the ASD-STE100 rule now applies to all text, not only to the documentation.
   - The rule covers agent responses, plans, reports, commit messages, PR descriptions, review comments and code comments.
   - `agents.md` section 8, the writing rules in `docs/manual/README.md`, every subagent in `.claude/agents/` and the `milestone` skill state the rule.
@@ -20,6 +37,12 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - In Java, `save` now has a statement limit of 5 seconds.
   - In Go and Java, when the reservation fails, the service now runs `save` before `complete` after the send. Before, a late reservation commit could leave a sent alert with the status `sending`.
   - No API, database or contract change.
+- Milestone 46c: Go coverage for each package (`chore/m46c-coverage`; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
+  - The CI job `go-service` writes a coverage table for each package to the job summary.
+  - CI now fails if a Go package is below 80 percent. The total gate of 80 percent stays.
+  - `go-server/notification-service/coverage-exceptions.txt` lists the exceptions, and each one has a reason.
+  - New tests are in `cmd/mcp-server`, `pkg/mail` and `pkg/util`.
+  - No product code, database or API change.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.

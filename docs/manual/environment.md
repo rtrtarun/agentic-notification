@@ -47,11 +47,13 @@ Each secret setting also accepts `<NAME>_FILE`. Its value is the path of a file 
 | Setting | File form | Services |
 |---|---|---|
 | `ACTIONS_CALLBACK_SECRET` | `ACTIONS_CALLBACK_SECRET_FILE` | Go |
+| `AGENTPULSE_API_KEY` | `AGENTPULSE_API_KEY_FILE` | `cmd/mcp-server` |
 | `ACTIONS_SIGNING_SECRET` | `ACTIONS_SIGNING_SECRET_FILE` | Go |
 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY_FILE` | Go |
 | `API_KEY` | `API_KEY_FILE` | Go and Java |
 | `AUTH_BOOTSTRAP_PASSWORD` | `AUTH_BOOTSTRAP_PASSWORD_FILE` | Go and Java |
 | `AUTH_SECRET` | `AUTH_SECRET_FILE` | Go |
+| `AWS_ACCESS_KEY_ID` | `AWS_ACCESS_KEY_ID_FILE` | Go and Java |
 | `AWS_SECRET_ACCESS_KEY` | `AWS_SECRET_ACCESS_KEY_FILE` | Go and Java |
 | `AWS_SESSION_TOKEN` | `AWS_SESSION_TOKEN_FILE` | Go and Java |
 | `DATABASE_URL` | `DATABASE_URL_FILE` | Go and Java |
@@ -74,6 +76,7 @@ Rules:
 - The service refuses to start if a secret is `change-me`, the placeholder of the committed examples.
 - The service refuses to start if `DATABASE_URL` or `REDIS_URL` is a URL that does not parse.
 - The service logs a warning if `API_KEY` or `GITHUB_WEBHOOK_SECRET` is `local-dev-key`, `local-dev-webhook-secret` or `contract-key`.
+- The service logs a warning if `SMTP_PASSWORD` is `password`, the default of the Compose files.
 - The service logs a warning if `API_KEY` has fewer than 32 characters.
 - An error or a warning names the setting. It never shows a value or a path.
 - The service reads each file one time, at start-up. Restart the service after a change.
@@ -158,12 +161,13 @@ Rules:
 |---|---|---|---|---|
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` (**secret**) | none | Makes the first admin, only when no account exists. | At the first start. | Change the password after the first sign-in. |
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. An admin must approve it. | To let a team ask for access. | |
+| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address. | To accept only real addresses. | It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. |
 | `AUTH_SESSION_TTL` | `12h` | The length of a session. | | A long value keeps a stolen cookie valid for longer. |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false`. | Set `true` behind a TLS proxy. | `false` sends the cookie over plain HTTP. |
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. | Keep `lax` with the console and the service on one site ([one site](../deployment.md#console-and-api-on-one-site)). Use `none` only for two sites. | `none` forces `Secure`. Safari and strict privacy settings can block the cookie. The service logs a warning at start-up. |
 | `AUTH_SECRET` (**secret**) | random at each start | Signs the single sign-on state. | Always, with single sign-on. | Without it, a sign-in fails after a restart or on a different replica. |
 | `PUBLIC_URL` | none | The address of the service, for single sign-on. | With single sign-on. | |
-| `CONSOLE_URL` | none | Where single sign-on sends the person after sign-in. | With single sign-on. | |
+| `CONSOLE_URL` | none | The console address for single sign-on and for account email links. | With single sign-on, password reset or email verification. | Without it, password reset and email verification are off. |
 | `ENTRA_TENANT_ID` | none | Single sign-on with Microsoft Entra ID. | For Entra ID. | |
 | `OIDC_ISSUER` | none | Single sign-on with a different OpenID Connect provider. | For other providers. | |
 | `OIDC_NAME` | none | The label of the sign-in button. | | |

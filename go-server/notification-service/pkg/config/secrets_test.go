@@ -107,23 +107,26 @@ func TestSecretRefusesBadSettingsWithoutTheValue(t *testing.T) {
 func TestSecretWarnings(t *testing.T) {
 	long := strings.Repeat("k", minAPIKeyLen)
 	tests := []struct {
-		name, apiKey, webhook string
-		want                  []string
+		name, apiKey, webhook, smtp string
+		want                        []string
 	}{
 		{name: "nothing set"},
 		{name: "long key", apiKey: long, webhook: "a-webhook-value"},
 		{name: "short key", apiKey: sentinel, want: []string{"API_KEY is shorter"}},
 		{name: "local defaults", apiKey: "local-dev-key", webhook: "local-dev-webhook-secret",
 			want: []string{"API_KEY is a published", "GITHUB_WEBHOOK_SECRET is a published", "API_KEY is shorter"}},
+		{name: "compose smtp password", smtp: "password", want: []string{"SMTP_PASSWORD is a published"}},
+		{name: "own smtp password", smtp: sentinel},
 		{name: "contract key", apiKey: "contract-key", want: []string{"API_KEY is a published", "API_KEY is shorter"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := (&Config{APIKey: tc.apiKey, GitHubWebhookSecret: tc.webhook}).SecretWarnings()
+			got := (&Config{APIKey: tc.apiKey, GitHubWebhookSecret: tc.webhook, SMTPPassword: tc.smtp}).SecretWarnings()
 			if !slices.EqualFunc(got, tc.want, strings.HasPrefix) {
 				t.Fatalf("want %q, got %q", tc.want, got)
 			}
 			for _, warning := range got {
+				// "password" is also a word of the setting name, so the check does not apply to it.
 				for _, value := range []string{tc.apiKey, tc.webhook} {
 					if value != "" && strings.Contains(warning, value) {
 						t.Fatalf("a warning must not hold a value: %q", warning)

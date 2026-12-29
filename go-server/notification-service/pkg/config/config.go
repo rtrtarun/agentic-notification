@@ -88,6 +88,9 @@ type Config struct {
 	// AuthSignup is "off" (default) or "approval": people may ask for an account and
 	// an admin must approve it before it can sign in.
 	AuthSignup string
+	// AuthEmailVerification is "off" (default) or "required". With "required", a self sign-up must
+	// verify its email address. This needs CONSOLE_URL and an email provider.
+	AuthEmailVerification string
 	// AuthSecret signs the short-lived sign-in state. Set it when running several replicas.
 	AuthSecret string
 	// PublicURL is this service's own public address, used to build the identity provider callback.
@@ -332,6 +335,12 @@ func LoadConfig() (*Config, error) {
 	default:
 		return nil, fmt.Errorf("invalid AUTH_SIGNUP: %q (use off or approval)", cfg.AuthSignup)
 	}
+	cfg.AuthEmailVerification = strings.ToLower(strings.TrimSpace(envDefault("AUTH_EMAIL_VERIFICATION", "off")))
+	switch cfg.AuthEmailVerification {
+	case "off", "required":
+	default:
+		return nil, fmt.Errorf("invalid AUTH_EMAIL_VERIFICATION: %q (use off or required)", cfg.AuthEmailVerification)
+	}
 	cfg.AuthSecret = secrets["AUTH_SECRET"]
 	if cfg.OverridesAdminOnly, err = envBool("OVERRIDES_ADMIN_ONLY"); err != nil {
 		return nil, err
@@ -364,7 +373,7 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	cfg.AWSRegion = os.Getenv("AWS_REGION")
-	cfg.AWSAccessKeyID = os.Getenv("AWS_ACCESS_KEY_ID")
+	cfg.AWSAccessKeyID = secrets["AWS_ACCESS_KEY_ID"]
 	cfg.AWSSecretAccessKey = secrets["AWS_SECRET_ACCESS_KEY"]
 	cfg.AWSSessionToken = secrets["AWS_SESSION_TOKEN"]
 	cfg.StandardChannels = envList("NOTIFY_STANDARD_CHANNELS", "")

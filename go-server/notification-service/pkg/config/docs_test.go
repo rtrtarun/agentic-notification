@@ -110,8 +110,9 @@ func TestEveryEnvironmentVariableIsDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan sources: %v", err)
 	}
-	// loadSecrets reads these names from a list, so the pattern does not find them.
-	for _, n := range secretSettings() {
+	// The code reads these names through Secret, so the pattern does not find them.
+	// AGENTPULSE_API_KEY belongs to cmd/mcp-server, not to the service.
+	for _, n := range append(secretSettings(), "AGENTPULSE_API_KEY") {
 		names[n] = true
 		names[n+secretFileSuffix] = true
 	}

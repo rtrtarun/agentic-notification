@@ -132,7 +132,8 @@ public record Config(
     }
 
     /** The secret settings this service reads. Each one also accepts {@code <NAME>_FILE} (milestone 45g). */
-    static final List<String> SECRET_SETTINGS = List.of("API_KEY", "AUTH_BOOTSTRAP_PASSWORD", "AWS_SECRET_ACCESS_KEY",
+    static final List<String> SECRET_SETTINGS = List.of("API_KEY", "AUTH_BOOTSTRAP_PASSWORD", "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
             "AWS_SESSION_TOKEN", "DATABASE_URL", "GITHUB_WEBHOOK_SECRET", "NOVU_API_KEY", "OTEL_EXPORTER_OTLP_HEADERS",
             "REDIS_URL", "SLACK_WEBHOOK_URL", "SMS_HTTP_HEADERS", "SMTP_PASSWORD", "TEAMS_WEBHOOK_URL");
 
@@ -276,6 +277,9 @@ public record Config(
         }
         if (PUBLISHED_DEFAULTS.contains(githubWebhookSecret)) {
             out.add("GITHUB_WEBHOOK_SECRET is a published local default; use it only on your own computer");
+        }
+        if ("password".equals(smtpPassword)) {
+            out.add("SMTP_PASSWORD is a published local default; use it only on your own computer");
         }
         if (!apiKey.isEmpty() && apiKey.length() < MIN_API_KEY_LENGTH) {
             out.add("API_KEY is shorter than " + MIN_API_KEY_LENGTH + " characters; use a long random value");
