@@ -9,11 +9,19 @@ const manifest = JSON.parse(manifestText) as {
   display: string
   start_url: string
   scope: string
+  id: string
+  lang: string
+  orientation: string
+  categories: string[]
   icons: { src: string; sizes: string; purpose: string }[]
+  screenshots: { src: string; sizes: string; form_factor: string; label: string }[]
 }
 const publicFiles = Object.keys(import.meta.glob('../public/*.png', { eager: true, query: '?url', import: 'default' })).map(
   (path) => path.replace('../public/', ''),
 )
+const screenshotFiles = Object.keys(
+  import.meta.glob('../public/screenshots/*.png', { eager: true, query: '?url', import: 'default' }),
+).map((path) => path.replace('../public/', ''))
 
 describe('the web app manifest', () => {
   it('opens as a standalone app', () => {
@@ -39,5 +47,23 @@ describe('the web app manifest', () => {
     expect(html).toContain('rel="manifest"')
     expect(html).toContain('rel="apple-touch-icon"')
     expect(publicFiles).toContain('apple-touch-icon.png')
+  })
+
+  it('has what the Microsoft Store and Play listings read: id, language, orientation, categories', () => {
+    expect(manifest.id).toBe('./')
+    expect(manifest.lang).toBe('en')
+    expect(manifest.orientation).toBe('any')
+    expect(manifest.categories.length).toBeGreaterThan(0)
+  })
+
+  it('has wide and narrow screenshots with labels, and each file exists', () => {
+    const forms = manifest.screenshots.map((s) => s.form_factor)
+    expect(forms).toContain('wide')
+    expect(forms).toContain('narrow')
+    for (const shot of manifest.screenshots) {
+      expect(shot.src.startsWith('/')).toBe(false)
+      expect(shot.label.length).toBeGreaterThan(0)
+      expect(screenshotFiles).toContain(shot.src)
+    }
   })
 })

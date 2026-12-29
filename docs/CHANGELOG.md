@@ -3,6 +3,8 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- App store fields in the console's manifest (`feat/store-manifest`). No service change.
+  - `apps/web/public/manifest.webmanifest` now has `id`, `lang`, `dir`, `orientation`, `categories` and six labelled screenshots (three wide, three phone) in `apps/web/public/screenshots/`. PWABuilder listed these as recommended for the Microsoft Store and Play packages. Test: `apps/web/src/installable.test.ts`.
 - Privacy policy: copies hosted for a customer (`docs/privacy-hosted`). No code change.
   - New section in `docs/privacy.md`. A hosted copy has its own service and database, the owner can see its data, and the customer can ask for deletion.
 - Deploy to Render button (`docs/deploy-to-render`). No service change.
