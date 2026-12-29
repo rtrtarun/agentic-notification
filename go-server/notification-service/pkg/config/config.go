@@ -85,6 +85,9 @@ type Config struct {
 	// AppVersion is the release this build belongs to (APP_VERSION, set by the image build). It is
 	// reported by /health so a running service can be identified without a commit hash.
 	AppVersion string
+	// PersonalDelivery is true when PERSONAL_DELIVERY is on. The service can then create personal jobs
+	// for console people.
+	PersonalDelivery bool
 	// AuthSignup is "off" (default) or "approval": people may ask for an account and
 	// an admin must approve it before it can sign in.
 	AuthSignup string
@@ -329,6 +332,13 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("invalid AUTH_COOKIE_SAMESITE: %q (use lax, strict or none)", cfg.AuthCookieSameSite)
 	}
 	cfg.AppVersion = envDefault("APP_VERSION", "dev")
+	switch v := strings.ToLower(strings.TrimSpace(envDefault("PERSONAL_DELIVERY", "off"))); v {
+	case "off":
+	case "on":
+		cfg.PersonalDelivery = true
+	default:
+		return nil, fmt.Errorf("invalid PERSONAL_DELIVERY: %q (use off or on)", v)
+	}
 	cfg.AuthSignup = strings.ToLower(strings.TrimSpace(envDefault("AUTH_SIGNUP", "off")))
 	switch cfg.AuthSignup {
 	case "off", "approval":

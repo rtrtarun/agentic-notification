@@ -145,7 +145,8 @@ The API key keeps working alongside accounts.
 |---|---|---|
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | none | Creates the first admin, together, only when no account exists |
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. A sign-up gets no session or data until an admin approves it |
-| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address before sign-in. It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. Go only |
+| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address before sign-in, and personal messages go only to verified addresses. It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. Go only |
+| `PERSONAL_DELIVERY` | `off` | Go only. `on` lets the service create personal jobs for console people (today: the test message). Set it `on` only after all replicas are upgraded. `off` or `on`; other values stop the start |
 | `AUTH_SESSION_TTL` | `12h` | Session length |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false` |
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Put the console and the service on one site and keep `lax` ([one site](deployment.md#console-and-api-on-one-site)). Use `none` only when they are on different sites. `none` forces `Secure`, Safari can still block the cookie, and Go and Java log a warning at start-up |
@@ -166,7 +167,7 @@ These are for the [tenant API](app-integration.md). Each secret is at least 32 b
 | `ACTIONS_CALLBACK_ALLOW_INSECURE` | `false` | Tests only. Allows http and turns off the private-address block, so a callback could reach internal hosts. Leave unset |
 | `ACTIONS_PUBLIC_BASE_URL` | none | Where action links point, for example `https://attention.example.com`. Unset means emails carry no action links |
 | `ACTIONS_SIGNING_SECRET` | none | Required with `ACTIONS_PUBLIC_BASE_URL` and different from `ACTIONS_CALLBACK_SECRET`. Signs link tokens. **Rotating it voids every open link** |
-| `SLACK_BOT_TOKEN` | none (Slack direct messages off) | A Slack bot token (`xoxb-...`) of an app with the `chat:write` scope, installed in the deployment's one Slack workspace. Sends app users direct messages at their contact's `slackUserId`. Must start with `xoxb-` or start fails. A secret: never logged |
+| `SLACK_BOT_TOKEN` | none (Slack direct messages off) | A Slack bot token (`xoxb-...`) of an app with the `chat:write` scope, installed in the deployment's one Slack workspace. Sends app users direct messages at their contact's `slackUserId`. With the scope `users:read.email`, it also finds console people by their email. Must start with `xoxb-` or start fails. A secret: never logged |
 | `SLACK_API_URL` | `https://slack.com/api` | Tests only; leave unset. Only https on `slack.com`, or `localhost` and `127.0.0.1` for a fake Slack, are accepted |
 
 ## Observability and process

@@ -107,6 +107,8 @@ No `API_KEY` means the API refuses requests. No `GITHUB_WEBHOOK_SECRET` means th
 
 Also run one queue dispatcher, one digest schedule and one learning schedule. On the other service, set `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. The Java service refuses a bare `0` for a duration, except for `EVENT_RETENTION` and `CONFIG_REFRESH_INTERVAL`. Write `0s` instead. Go accepts both forms. The optional Kubernetes manifests in [`k8s/java/`](../k8s/README.md) use these settings.
 
+**Personal jobs (milestone 47d).** The Go service can queue a job for one console person. Such a job has a `recipient_id`. The Java dispatcher does not claim it, because Java cannot find the address of a person. Java shows the job in the list and counts it. A manual retry in Java puts it back in the queue, and Go then sends it. Java has no `PERSONAL_DELIVERY` setting and no `/api/me/delivery` routes.
+
 ## Run and test
 ```bash
 docker compose up --build postgres redis go-notification-service java-notification-service

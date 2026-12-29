@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/agentpulse/notification-service/pkg/actions"
+	"github.com/agentpulse/notification-service/pkg/agents"
 	"github.com/agentpulse/notification-service/pkg/apidocs"
 	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/attention"
@@ -41,6 +42,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/policy"
 	"github.com/agentpulse/notification-service/pkg/preferences"
 	"github.com/agentpulse/notification-service/pkg/ratelimit"
+	"github.com/agentpulse/notification-service/pkg/recipients"
 	"github.com/agentpulse/notification-service/pkg/rules"
 	"github.com/agentpulse/notification-service/pkg/sms"
 	"github.com/agentpulse/notification-service/pkg/stream"
@@ -82,18 +84,24 @@ type Server struct {
 	smsGateway      sms.Gateway
 	auth            *auth.Service
 	// mailSender sends password reset and verification links. It is nil if the two features are off.
-	mailSender    *auth.MailSender
-	oidc          *auth.OIDC
-	authSecret    []byte
-	eventRepo     event.Repository
-	sqlDB         *sql.DB
-	inbox         *inbox.Service
-	insights      *insights.Service
+	mailSender *auth.MailSender
+	oidc       *auth.OIDC
+	authSecret []byte
+	eventRepo  event.Repository
+	sqlDB      *sql.DB
+	inbox      *inbox.Service
+	insights   *insights.Service
+	// agents is the agent registry. It only describes agents; the pipeline does not read it.
+	agents        *agents.Service
 	rules         *rules.Service
 	channelTester *channels.Tester
 	routes        map[string][]string // parsed (lower-cased) route table, per attention class
 	preferences   *preferences.Service
 	contacts      *contacts.Service
+	// accounts is the account store. The resolver reads it when the service sends to a console person.
+	accounts auth.Store
+	// personal serves the delivery views of a console person.
+	personal *recipients.Personal
 	// tenantPreferences are app integration people's preferences, applied to their non-critical events.
 	tenantPreferences *preferences.TenantService
 	tenantRules       *rules.TenantService
@@ -220,11 +228,9 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.deliveryStore = s.initDeliveryStore()
 	outbox := delivery.NewOutbox(s.deliveryStore, targets, routes)
 	s.initAttention(outbox)
-	// Contacts come first: the dispatcher reads a tenant person's address from them at send time.
 	s.contacts = contacts.NewService(s.initContactsStore())
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
 		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit).
-		WithRecipients(s.contacts).
 		WithRecorder(s.metrics)
 	s.metrics.SetQueueDepth(queueDepth(s.deliveryStore))
 	if err := s.initCallbacks(); err != nil {
@@ -246,6 +252,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	inboxState := s.initInboxRepository()
 	s.inbox = inbox.NewService(eventRepo, inboxState, s.initInboxStore(eventRepo, inboxState))
 	s.insights = insights.NewService(s.inbox)
+	s.agents = agents.NewService(s.initAgentStore(), eventRepo, time.Now)
 	s.deliveryService = deliverySvc
 	s.policyEngine = policyEngine
 	if err := s.initFeedback(ctx); err != nil {
@@ -260,6 +267,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		s.releaseOnStartupFailure()
 		return nil, err
 	}
+	s.initRecipients()
 	if cfg.APIDocsEnabled {
 		if s.apiDocs, err = apidocs.New(); err != nil {
 			s.releaseOnStartupFailure()
@@ -446,6 +454,14 @@ func (s *Server) initInboxStore(events event.Repository, state inbox.Repository)
 		return inbox.NewMemoryStore(mem, state)
 	}
 	return inbox.NewPostgresStore(s.sqlDB)
+}
+
+// initAgentStore keeps agent registrations in PostgreSQL when there is a database, otherwise in memory.
+func (s *Server) initAgentStore() agents.Store {
+	if s.sqlDB == nil {
+		return agents.NewMemoryStore()
+	}
+	return agents.NewPostgresStore(s.sqlDB)
 }
 
 // initRulesStore keeps editable rules in PostgreSQL when there is a database, otherwise in memory.

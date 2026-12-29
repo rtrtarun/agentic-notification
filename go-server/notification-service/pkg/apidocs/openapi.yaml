@@ -703,6 +703,50 @@ paths:
         '200': {description: The run.}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/RateLimited'}
+  /api/agents:
+    get:
+      tags: [Agents]
+      summary: The registered and the discovered agents
+      description: Each agent has its last time and the step count, failure count and worst class of the last 24 hours. The registry is only descriptive. Go only.
+      responses:
+        '200': {description: 'The agents, in the order of their names.'}
+  /api/agents/{name}:
+    parameters: [{name: name, in: path, required: true, description: 'The exact agent name. Percent-encode it.', schema: {type: string}}]
+    get:
+      tags: [Agents]
+      summary: One agent, with its description
+      responses:
+        '200': {description: The agent.}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [Agents]
+      summary: Register or change an agent (admin)
+      description: 'A partial update. A field that is not in the body keeps its value, and an empty text clears it. The name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`. A registration does not change how the service handles events.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                displayName: {type: string, maxLength: 100}
+                owner: {type: string, maxLength: 100}
+                team: {type: string, maxLength: 100}
+                description: {type: string, maxLength: 500}
+                status: {type: string, enum: [active, retired]}
+      responses:
+        '200': {description: The registration changed.}
+        '201': {description: The agent is registered.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    delete:
+      tags: [Agents]
+      summary: Remove a registration (admin)
+      description: The events stay, so the agent stays in the list as a discovered agent.
+      responses:
+        '204': {description: The registration is removed.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/mcp:
     post:
       tags: [Agents]
@@ -954,6 +998,36 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Preferences'}}}}
       responses:
         '200': {description: The preferences are changed.}
+  /api/me/delivery:
+    get:
+      tags: [Console]
+      summary: Where the signed-in person's personal messages go
+      description: Addresses are masked. A service key is not a person and gets 400.
+      security: [{session: []}]
+      responses:
+        '200': {description: The switch and the reachability of email and Slack.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/me/delivery/test:
+    post:
+      tags: [Console]
+      summary: Send the signed-in person a test message
+      description: Needs PERSONAL_DELIVERY=on. One test for each person in 10 seconds. It writes no event.
+      security: [{session: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                channels: {type: array, items: {type: string, enum: [email, slack]}}
+      responses:
+        '202': {description: The queued and the unreachable channels.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: Personal delivery is off.}
+        '429': {description: A test was sent a moment ago. See Retry-After.}
+        '503': {description: DISPATCHER_ENABLED is false on this service. No job is queued.}
   /api/overrides:
     get:
       tags: [Console]

@@ -375,6 +375,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | Action links (milestones 40b-3 and 40b-4, Go only) | `ACTIONS_PUBLIC_BASE_URL` | Where action links point, for example `https://attention.example.com` (https; http only for `localhost` or `127.0.0.1`; no query, fragment or user info; a path prefix is allowed). Unset means messages carry no action links: tenant emails go out exactly as before (milestone 40b-4 adds the links to the text body of a tenant email, queued or critical). If a proxy strips a path prefix, set the prefix here: the confirmation form posts back to the URL it was served from. The proxy must let `/v1/actions/` through **without an API key** (the person who clicks has none) and should keep the path out of its own logs (it holds the token). Keep `EVENT_RETENTION` at 7 days or more |
 | | `ACTIONS_SIGNING_SECRET` | At least 32 bytes, required when `ACTIONS_PUBLIC_BASE_URL` is set, different from `ACTIONS_CALLBACK_SECRET` (start fails otherwise). Signs the tokens in links. A secret: never logged. **Rotating it voids every open link.** Without it `/v1/actions/{token}` answers 404 to every link |
 | Slack direct messages to app users (milestone 40d-2, Go only) | `SLACK_BOT_TOKEN` | A Slack bot token (`xoxb-...`, the Bot User OAuth Token of a Slack app installed in your workspace with the `chat:write` scope). Unset means Slack direct messages are off (the service says so once at start and carries on). Must start with `xoxb-` or start fails (the error never repeats the value). A secret: never logged, never in an error, `last_error`, metric or span. One Slack workspace per deployment. To create it: api.slack.com/apps, create an app, add the bot scope `chat:write`, install it to the workspace, copy the token. Rotating it needs a restart |
+| Personal delivery (milestone 47d, Go) | `PERSONAL_DELIVERY` | Keep the default `off` until the upgrade is complete. See "Turn on personal delivery" |
 | | `SLACK_API_URL` | **Tests only**; leave unset. Slack's API base (default `https://slack.com/api`). Only https on `slack.com` (or a subdomain) and http(s) on `localhost` or `127.0.0.1` (a fake Slack) are accepted, so the token can only go to Slack or the machine itself |
 | Attention budget (milestone 29) | `ATTENTION_BUDGET_PER_HOUR` | Standard interruptions per rolling hour (default `10`, `0` off); shared across replicas through `REDIS_URL` |
 | | `ATTENTION_ASYNC`, `ATTENTION_WORKER_INTERVAL` | Defer the attention step to a background worker (default off); poll interval (default `2s`) |
@@ -387,6 +388,32 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `OTEL_EXPORT_BATCH`, `OTEL_EXPORT_BUFFER` | Spans per request (default `100`, at most `1000`) and spans waiting (default `2048`); when the buffer is full new spans are dropped, never waited for |
 
 The budget, the worker, agent traces and the Novu provider are implemented. Their PostgreSQL, Redis and real-service parts have only run in CI or against local fakes; try Novu with one test recipient before relying on it. 
+
+### Turn on personal delivery (milestone 47d)
+
+1. Upgrade all Go replicas to a release with milestone 47d.
+2. Upgrade all Java replicas on the same database to a release with milestone 47d.
+3. **Owner step:** add the bot scope `users:read.email` to the Slack app. Then install the app again. Without this scope, console people get no Slack message.
+4. Set `PERSONAL_DELIVERY=on` on the Go service. Then restart it.
+5. Sign in. Call `POST /api/me/delivery/test`.
+
+Do not set the switch `on` while an old replica runs. An old replica can send a personal job to the workspace targets. **To go back to an older release:**
+
+A `dead` personal job stays in the queue. An older release lets a person retry it. It then sends the job to the workspace targets. Thus delete these jobs before the rollback.
+
+1. Set `PERSONAL_DELIVERY=off` on the Go service. Then restart it.
+2. Wait until this query returns `0`:
+   ```sql
+   SELECT count(*) FROM delivery_jobs
+   WHERE tenant_id = 'default' AND recipient_id IS NOT NULL AND status IN ('pending', 'sending');
+   ```
+3. Delete the `dead` personal jobs:
+   ```sql
+   DELETE FROM delivery_jobs
+   WHERE tenant_id = 'default' AND recipient_id IS NOT NULL AND status = 'dead';
+   ```
+4. Do not retry a personal job between step 3 and the rollback.
+5. Install the older release.
 
 ### App notifications (`POST /v1/notify`, milestone 40a-4c)
 - App developers: the integration guide is [app-integration.md](app-integration.md).

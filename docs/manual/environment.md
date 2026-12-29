@@ -161,7 +161,8 @@ Rules:
 |---|---|---|---|---|
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` (**secret**) | none | Makes the first admin, only when no account exists. | At the first start. | Change the password after the first sign-in. |
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. An admin must approve it. | To let a team ask for access. | |
-| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address. | To accept only real addresses. | It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. |
+| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address. Personal messages go only to verified addresses. | To accept only real addresses. | It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. |
+| `PERSONAL_DELIVERY` | `off` | `on` lets the service send messages to one console person. Go only. | After all replicas are upgraded. | An old Java or Go replica can send a personal job to the workspace. |
 | `AUTH_SESSION_TTL` | `12h` | The length of a session. | | A long value keeps a stolen cookie valid for longer. |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false`. | Set `true` behind a TLS proxy. | `false` sends the cookie over plain HTTP. |
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. | Keep `lax` with the console and the service on one site ([one site](../deployment.md#console-and-api-on-one-site)). Use `none` only for two sites. | `none` forces `Secure`. Safari and strict privacy settings can block the cookie. The service logs a warning at start-up. |

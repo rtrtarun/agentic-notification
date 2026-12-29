@@ -140,7 +140,7 @@ func build(id string, list []event.Event) Trace {
 		if s.StepKind == StepRetry {
 			t.Retries++
 		}
-		if failed(e.EventType) {
+		if event.IsFailureType(e.EventType) {
 			t.Failures++
 		}
 		if rank(e.AttentionClass) > rank(t.WorstClass) {
@@ -187,15 +187,10 @@ func status(steps []Step) string {
 		return StatusComplete
 	case last.StepKind == StepHumanApproval:
 		return StatusWaiting
-	case failed(last.EventType):
+	case event.IsFailureType(last.EventType):
 		return StatusFailed
 	}
 	return StatusRunning
-}
-
-func failed(eventType string) bool {
-	t := strings.ToLower(eventType)
-	return strings.HasSuffix(t, ".failed") || strings.HasSuffix(t, ".failure") || strings.HasSuffix(t, ".error") || strings.HasSuffix(t, "_failed")
 }
 
 func depth(id string, parent map[string]string) int {
