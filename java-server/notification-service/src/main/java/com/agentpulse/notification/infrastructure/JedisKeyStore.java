@@ -1,9 +1,15 @@
 package com.agentpulse.notification.infrastructure;
 
 import com.agentpulse.notification.application.Budgets;
+import redis.clients.jedis.DefaultJedisClientConfig;
+import redis.clients.jedis.JedisClientConfig;
 import redis.clients.jedis.JedisPooled;
 import redis.clients.jedis.params.SetParams;
+import redis.clients.jedis.util.JedisURIHelper;
 
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocketFactory;
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -33,9 +39,18 @@ public final class JedisKeyStore implements RedisDeduper.KeyStore, Budgets.Slidi
         this.client = client;
     }
 
-    /** Connects to {@code redis://host:port/db} and checks the server answers; throws when it does not. */
+    /**
+     * Connects to {@code redis://host:port/db}, or to {@code rediss://user:password@host:port/db} with TLS, and
+     * checks the server answers; throws when it does not.
+     */
     public static JedisKeyStore connect(String url) {
-        JedisPooled client = new JedisPooled(java.net.URI.create(url), TIMEOUT_MS);
+        return connect(url, (SSLSocketFactory) SSLSocketFactory.getDefault());
+    }
+
+    /** As {@link #connect(String)}, with the socket factory a {@code rediss://} connection uses. */
+    static JedisKeyStore connect(String url, SSLSocketFactory tlsSockets) {
+        URI uri = URI.create(url);
+        JedisPooled client = JedisURIHelper.isRedisSSLScheme(uri) ? tlsClient(uri, tlsSockets) : new JedisPooled(uri, TIMEOUT_MS);
         try {
             client.ping();
         } catch (RuntimeException e) {
@@ -43,6 +58,26 @@ public final class JedisKeyStore implements RedisDeduper.KeyStore, Budgets.Slidi
             throw e;
         }
         return new JedisKeyStore(client);
+    }
+
+    /**
+     * The client of a {@code rediss://} address. Jedis checks the certificate chain only, unless it is told to check
+     * that the certificate names the host; the Go service checks both.
+     */
+    private static JedisPooled tlsClient(URI uri, SSLSocketFactory sockets) {
+        SSLParameters parameters = new SSLParameters();
+        parameters.setEndpointIdentificationAlgorithm("HTTPS");
+        JedisClientConfig config = DefaultJedisClientConfig.builder()
+                .connectionTimeoutMillis(TIMEOUT_MS)
+                .socketTimeoutMillis(TIMEOUT_MS)
+                .user(JedisURIHelper.getUser(uri))
+                .password(JedisURIHelper.getPassword(uri))
+                .database(JedisURIHelper.getDBIndex(uri))
+                .ssl(true)
+                .sslSocketFactory(sockets)
+                .sslParameters(parameters)
+                .build();
+        return new JedisPooled(JedisURIHelper.getHostAndPort(uri), config);
     }
 
     @Override

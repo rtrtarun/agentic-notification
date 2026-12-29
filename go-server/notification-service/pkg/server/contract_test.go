@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/config"
+	"github.com/agentpulse/notification-service/pkg/db/dbtest"
 	"github.com/agentpulse/notification-service/pkg/telemetry"
 )
 
@@ -164,6 +165,24 @@ func startFakeIssuer(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// envContractOnDatabase makes the runner use PostgreSQL (milestone 49a): each contract file gets a
+// new database on the server of TEST_DATABASE_URL, so the role needs CREATEDB.
+const envContractOnDatabase = "CONTRACT_ON_DATABASE"
+
+// databaseClockMargin is the pause between steps on PostgreSQL. The database stamps a stored event
+// with its own clock, and the service reads the digest window from the clock of its host.
+const databaseClockMargin = 100 * time.Millisecond
+
+// contractDatabaseURL is "" (the memory stores), unless envContractOnDatabase is set.
+func contractDatabaseURL(t *testing.T) string {
+	t.Helper()
+	if os.Getenv(envContractOnDatabase) == "" {
+		return ""
+	}
+	_, address := dbtest.OpenIsolatedURL(t)
+	return address
+}
+
 func newContractServer(t *testing.T, env map[string]string, idp *http.Client) http.Handler {
 	t.Helper()
 	t.Setenv("API_KEY", contractKey)
@@ -172,7 +191,7 @@ func newContractServer(t *testing.T, env map[string]string, idp *http.Client) ht
 	t.Setenv("ATTENTION_CLASSIFY", "false")
 	t.Setenv("ATTENTION_BUDGET_PER_HOUR", "0")
 	t.Setenv("LEARNING_MIN_PEOPLE", "1") // the contract has one caller, the API key; the distinct-people rule is tested in each service
-	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_URL", contractDatabaseURL(t))
 	t.Setenv("REDIS_URL", "")
 	t.Setenv("AUTH_BOOTSTRAP_EMAIL", "admin@contract.test")
 	t.Setenv("AUTH_BOOTSTRAP_PASSWORD", "a long contract admin password")
@@ -203,6 +222,9 @@ func runContractFile(t *testing.T, file contractFile, idp *http.Client) {
 		// A wall clock can tick as slowly as a millisecond (Windows). Wait for a new tick so that anything a step
 		// stores is later than anything an earlier step stored, as "held since the last digest" needs.
 		for !time.Now().UTC().After(lastStep) {
+		}
+		if os.Getenv(envContractOnDatabase) != "" {
+			time.Sleep(databaseClockMargin)
 		}
 		path := step.Request.Path
 		for k, v := range vars {
