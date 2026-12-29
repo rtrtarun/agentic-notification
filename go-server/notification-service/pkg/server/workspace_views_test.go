@@ -85,15 +85,35 @@ func workspaceReadIsolation(t *testing.T, s *Server) {
 			}
 		})
 	}
-	t.Run("a workspace cannot write yet", func(t *testing.T) {
+	t.Run("a workspace writes only its own rows", func(t *testing.T) {
+		for _, c := range []struct{ method, path, body string }{
+			{http.MethodDelete, "/api/notifications/evt-b", ""},
+			{http.MethodPatch, "/api/notifications/evt-default", `{"read":true}`},
+			{http.MethodPost, "/api/notifications/evt-b/acknowledge", ""},
+		} {
+			if rr := call(s, c.method, c.path, c.body, withWorkspaceKey(keyA)); rr.Code != http.StatusNotFound {
+				t.Errorf("%s %s = %d %s, want 404", c.method, c.path, rr.Code, rr.Body.String())
+			}
+		}
 		for _, c := range []struct{ method, path string }{
-			{http.MethodPost, "/api/notifications/mark-all-read"},
+			{http.MethodPost, "/events"},
 			{http.MethodPost, "/api/notifications/evt-a/read"},
-			{http.MethodDelete, "/api/notifications/evt-a"},
-			{http.MethodPost, apiEventsPath},
+			{http.MethodPut, "/api/notifications/evt-a"},
 		} {
 			if rr := call(s, c.method, c.path, `{}`, withWorkspaceKey(keyA)); rr.Code != http.StatusForbidden {
 				t.Errorf("%s %s = %d, want 403", c.method, c.path, rr.Code)
+			}
+		}
+		if rr := call(s, http.MethodPost, "/api/notifications/mark-all-read", "", withWorkspaceKey(keyA)); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"changed":1`) {
+			t.Errorf("mark all read = %d %s, want one row of workspace A", rr.Code, rr.Body.String())
+		}
+		for _, c := range []struct {
+			auth func(*http.Request)
+			id   string
+		}{{withKey, "evt-default"}, {withWorkspaceKey(keyB), "evt-b"}} {
+			rr := call(s, http.MethodGet, "/api/notifications/"+c.id, "", c.auth)
+			if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"read":false`) {
+				t.Errorf("after A marked all read, %s = %d %s, want unread", c.id, rr.Code, rr.Body.String())
 			}
 		}
 	})
@@ -121,8 +141,23 @@ func TestWorkspaceRoute(t *testing.T) {
 		{http.MethodGet, "/api/deliveries", false},
 		{http.MethodGet, "/api/audit", false},
 		{http.MethodPost, "/events", false},
-		{http.MethodPost, "/api/notifications/mark-all-read", false},
-		{http.MethodDelete, "/api/notifications/abc", false},
+		{http.MethodPost, apiEventsPath, true},
+		{http.MethodPost, "/api/notifications/mark-all-read", true},
+		{http.MethodPost, "/api/notifications/bulk-actions", true},
+		{http.MethodDelete, "/api/notifications/abc", true},
+		{http.MethodPatch, "/api/notifications/abc", true},
+		{http.MethodPost, "/api/notifications/abc/acknowledge", true},
+		{http.MethodPost, "/api/notifications/abc/resolve", true},
+		{http.MethodPost, "/api/notifications/abc/snooze", true},
+		{http.MethodPost, "/api/notifications/abc/read", false},
+		{http.MethodPost, "/api/notifications/abc", false},
+		{http.MethodPost, "/api/notifications/", false},
+		{http.MethodPost, "/api/notifications//acknowledge", false},
+		{http.MethodPost, "/api/notifications/abc/acknowledge/x", false},
+		{http.MethodPatch, "/api/notifications/mark-all-read/x", false},
+		{http.MethodPut, "/api/notifications/abc", false},
+		{http.MethodPost, "/api/rules", false},
+		{http.MethodPost, "/api/notifications/abc/snooze/", false},
 	} {
 		if got := workspaceRoute(c.method, c.path); got != c.want {
 			t.Errorf("workspaceRoute(%s %s) = %v, want %v", c.method, c.path, got, c.want)

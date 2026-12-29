@@ -5,6 +5,7 @@ package inbox
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -112,4 +113,56 @@ func TestPostgresStoreWorkspaceIsolation(t *testing.T) {
 		events: event.NewPostgresRepository(conn), state: NewPostgresRepository(conn),
 		def: NewPostgresStore(conn), hosted: hosted,
 	})
+}
+
+// TestPostgresHostedWritesKeepToTheirWorkspace checks the guard of milestone 50, MVP step 4: a
+// repository of a hosted workspace writes state and trail rows only for its own events, even
+// when a caller skips the read that finds the event first.
+func TestPostgresHostedWritesKeepToTheirWorkspace(t *testing.T) {
+	conn := dbtest.OpenIsolated(t)
+	ctx := context.Background()
+	events := event.NewPostgresRepository(conn)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	for _, e := range []event.Event{
+		{ID: "own", TenantID: hostedA, Source: "agent", EventType: "step", CreatedAt: at, Payload: map[string]any{}},
+		{ID: "theirs", TenantID: "~bbbbbbbbbbbbbbbbbbbbbbbbbb", Source: "agent", EventType: "step", CreatedAt: at, Payload: map[string]any{}},
+		{ID: "deployment", Source: "agent", EventType: "step", CreatedAt: at, Payload: map[string]any{}},
+	} {
+		e.AttentionClass, e.DecisionState = event.AttentionStandard, &event.DecisionState{Status: event.DecisionSent}
+		if err := events.Save(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo, err := NewPostgresRepository(conn).ForTenant(hostedA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"theirs", "deployment", "missing"} {
+		if err := repo.Save(ctx, State{EventID: id, ReadAt: &at, UpdatedAt: at}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("save state of %s = %v, want ErrNotFound", id, err)
+		}
+		if err := repo.AppendTrail(ctx, id, TrailEntry{Step: "archive", At: at}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("append trail of %s = %v, want ErrNotFound", id, err)
+		}
+	}
+	var rows int
+	if err := conn.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM notification_state) + (SELECT COUNT(*) FROM event_trail)`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rows written = %d, %v; want none", rows, err)
+	}
+	if err := repo.Save(ctx, State{EventID: "own", ReadAt: &at, UpdatedAt: at}); err != nil {
+		t.Fatalf("save own state: %v", err)
+	}
+	if err := repo.Save(ctx, State{EventID: "own", UpdatedAt: at}); err != nil {
+		t.Fatalf("update own state: %v", err)
+	}
+	if err := repo.AppendTrail(ctx, "own", TrailEntry{Step: "archive", At: at}); err != nil {
+		t.Fatalf("append own trail: %v", err)
+	}
+	if st, err := repo.Get(ctx, "own"); err != nil || st.ReadAt != nil {
+		t.Fatalf("own state = %+v, %v; want the update", st, err)
+	}
+	// The deployment's own repository keeps its behaviour.
+	if err := NewPostgresRepository(conn).Save(ctx, State{EventID: "deployment", UpdatedAt: at}); err != nil {
+		t.Fatalf("deployment save: %v", err)
+	}
 }

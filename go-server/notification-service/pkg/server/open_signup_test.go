@@ -142,12 +142,80 @@ func openSignupIsolation(t *testing.T, s *Server, p *idp) {
 		for _, c := range []struct{ method, path string }{
 			{http.MethodGet, usersPrefix}, {http.MethodGet, "/api/audit"}, {http.MethodGet, orgsPrefix},
 			{http.MethodGet, "/api/stream"}, {http.MethodGet, "/api/activity"}, {http.MethodGet, rulesPrefix},
-			{http.MethodGet, mePreferencesPath}, {http.MethodPost, "/api/notifications/mark-all-read"},
-			{http.MethodPost, "/api/notifications/evt-ann/read"}, {http.MethodPost, apiEventsPath},
+			{http.MethodGet, mePreferencesPath}, {http.MethodPost, rulesPrefix},
+			{http.MethodPost, "/api/notifications/evt-ann/read"}, {http.MethodPost, "/events"},
 		} {
 			if rr := call(s, c.method, c.path, `{}`, ann.apply(true)); rr.Code != http.StatusForbidden {
 				t.Errorf("%s %s = %d %s, want 403", c.method, c.path, rr.Code, rr.Body.String())
 			}
+		}
+	})
+
+	t.Run("a hosted person acts only on their own notifications", func(t *testing.T) {
+		if rr := call(s, http.MethodPost, "/api/notifications/evt-bob/acknowledge", "", ann.apply(true)); rr.Code != http.StatusNotFound {
+			t.Errorf("ann acknowledges bob's event = %d %s, want 404", rr.Code, rr.Body.String())
+		}
+		if rr := call(s, http.MethodPost, "/api/notifications/evt-ann/acknowledge", "", ann.apply(true)); rr.Code != http.StatusOK {
+			t.Errorf("ann acknowledges their own event = %d %s, want 200", rr.Code, rr.Body.String())
+		}
+		if rr := call(s, http.MethodPost, "/api/notifications/evt-ann/acknowledge", "", ann.apply(false)); rr.Code != http.StatusForbidden {
+			t.Errorf("a write with no CSRF token = %d, want 403", rr.Code)
+		}
+	})
+
+	t.Run("the owner makes a key and an agent sends events with it", func(t *testing.T) {
+		rr := call(s, http.MethodPost, workspaceKeysPath, `{"name":"laptop"}`, ann.apply(true))
+		var k struct{ ID, Key string }
+		_ = json.Unmarshal(rr.Body.Bytes(), &k)
+		if rr.Code != http.StatusCreated || k.Key == "" {
+			t.Fatalf("make a key = %d %s", rr.Code, rr.Body.String())
+		}
+		agent := withWorkspaceKey(k.Key)
+		code, out := postStep(t, s, agent, `{"id":"from-agent","source":"agent","eventType":"tool.call.failed"}`)
+		id, _ := out["eventId"].(string)
+		if code != http.StatusAccepted || id == "" {
+			t.Fatalf("agent posts = %d %v", code, out)
+		}
+		if body := call(s, http.MethodGet, "/api/notifications", "", ann.apply(false)).Body.String(); !strings.Contains(body, id) {
+			t.Errorf("ann does not see the event of their agent: %s", body)
+		}
+		for _, other := range []session{bob, corp} {
+			if body := call(s, http.MethodGet, "/api/notifications", "", other.apply(false)).Body.String(); strings.Contains(body, id) {
+				t.Errorf("another person sees ann's event: %s", body)
+			}
+		}
+		// A key never manages keys; nobody else reaches ann's keys.
+		for _, c := range []struct {
+			name, method, path string
+			auth               func(*http.Request)
+			want               int
+		}{
+			{"the key lists keys", http.MethodGet, workspaceKeysPath, agent, http.StatusForbidden},
+			{"the key makes a key", http.MethodPost, workspaceKeysPath, agent, http.StatusForbidden},
+			{"a deployment person", http.MethodGet, workspaceKeysPath, corp.apply(false), http.StatusForbidden},
+			{"bob revokes ann's key", http.MethodDelete, workspaceKeysPath + "/" + k.ID, bob.apply(true), http.StatusNotFound},
+			{"no CSRF token", http.MethodPost, workspaceKeysPath, ann.apply(false), http.StatusForbidden},
+		} {
+			if rr := call(s, c.method, c.path, `{"name":"x"}`, c.auth); rr.Code != c.want {
+				t.Errorf("%s = %d %s, want %d", c.name, rr.Code, rr.Body.String(), c.want)
+			}
+		}
+		if body := call(s, http.MethodGet, workspaceKeysPath, "", bob.apply(false)).Body.String(); strings.Contains(body, k.ID) {
+			t.Errorf("bob lists ann's key: %s", body)
+		}
+		for i := 1; i < maxWorkspaceKeys; i++ {
+			if rr := call(s, http.MethodPost, workspaceKeysPath, `{"name":"more"}`, ann.apply(true)); rr.Code != http.StatusCreated {
+				t.Fatalf("key %d = %d %s", i+1, rr.Code, rr.Body.String())
+			}
+		}
+		if rr := call(s, http.MethodPost, workspaceKeysPath, `{"name":"one too many"}`, ann.apply(true)); rr.Code != http.StatusConflict {
+			t.Errorf("key over the limit = %d %s, want 409", rr.Code, rr.Body.String())
+		}
+		if rr := call(s, http.MethodDelete, workspaceKeysPath+"/"+k.ID, "", ann.apply(true)); rr.Code != http.StatusNoContent {
+			t.Fatalf("revoke = %d %s", rr.Code, rr.Body.String())
+		}
+		if code, _ := postStep(t, s, agent, `{"source":"agent","eventType":"tool.call.failed"}`); code != http.StatusUnauthorized {
+			t.Errorf("a revoked key posts = %d, want 401", code)
 		}
 	})
 

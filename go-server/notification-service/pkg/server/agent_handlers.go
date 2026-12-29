@@ -8,7 +8,9 @@ import (
 
 	"github.com/agentpulse/notification-service/pkg/agentevents"
 	"github.com/agentpulse/notification-service/pkg/delivery"
+	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/pipeline"
+	"github.com/agentpulse/notification-service/pkg/tenant"
 	"github.com/agentpulse/notification-service/pkg/traces"
 	"github.com/agentpulse/notification-service/pkg/util"
 )
@@ -46,6 +48,9 @@ func (s *Server) ingestAgentEvent(w http.ResponseWriter, r *http.Request, in age
 	if err != nil {
 		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
 		return
+	}
+	if p, ok := principalFrom(r.Context()); ok && p.workspace != nil {
+		evt = hostedEvent(evt, p.workspace.tenantID)
 	}
 	result, err := s.eventPipeline.Handle(r.Context(), evt)
 	if errors.Is(err, pipeline.ErrDuplicateDelivery) {
@@ -133,4 +138,16 @@ func (s *Server) traceHandler(w http.ResponseWriter, r *http.Request, id string)
 func (s *Server) traceReadFailed(w http.ResponseWriter, r *http.Request, err error) {
 	s.logFor(r.Context()).Error("read traces failed", "error", err)
 	util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
+}
+
+// hostedEvent puts an event of a hosted workspace in the workspace's tenant (milestone 50, MVP
+// step 4). The id becomes tenant.EventID of the tenant and the id, and so does the parent id. Thus two workspaces can use the same ids, and no workspace can find or
+// block an event of another with its id. The steps of one run stay linked.
+func hostedEvent(evt event.Event, tenantID string) event.Event {
+	evt.TenantID = tenantID
+	evt.ID = tenant.EventID(tenantID, evt.ID)
+	if evt.ParentEventID != "" {
+		evt.ParentEventID = tenant.EventID(tenantID, evt.ParentEventID)
+	}
+	return evt
 }

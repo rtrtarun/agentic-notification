@@ -1307,3 +1307,19 @@ button {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* Agent keys of a hosted workspace (Settings). */
+.wkeys-secret {
+  display: block;
+  margin: 0.5rem 0;
+  padding: 0.5rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.wkeys-list {
+  list-style: none;
+  padding: 0;
+}
+.wkeys-list li {
+  padding: 0.25rem 0;
+}

@@ -111,11 +111,14 @@ var workspaceReadPaths = []string{
 	"/api/analytics",
 }
 
-// workspaceRoute reports whether a hosted workspace may use this method and path. In milestone
-// 50d a workspace only reads: every write answers 403 until 50f.
+// workspaceActions are the inbox actions on one notification (POST /api/notifications/{id}/...).
+var workspaceActions = map[string]bool{"acknowledge": true, "resolve": true, "snooze": true}
+
+// workspaceRoute reports whether a hosted workspace may use this method and path: the reads of
+// workspaceReadPaths, and the writes of workspaceWrite (milestone 50, MVP step 4).
 func workspaceRoute(method, path string) bool {
 	if method != http.MethodGet && method != http.MethodHead {
-		return false
+		return workspaceWrite(method, path)
 	}
 	for _, allowed := range workspaceReadPaths {
 		if !strings.HasSuffix(allowed, "/") {
@@ -131,16 +134,42 @@ func workspaceRoute(method, path string) bool {
 	return false
 }
 
+// workspaceWrite reports whether a hosted workspace may send this write: a new event
+// (POST /api/events) and the inbox actions. Each one goes to the stores of the workspace only.
+func workspaceWrite(method, path string) bool {
+	if method == http.MethodPost && path == apiEventsPath {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, inboxPrefix+"/")
+	if !ok || rest == "" {
+		return false
+	}
+	id, action, nested := strings.Cut(rest, "/")
+	switch {
+	case id == "":
+		return false
+	case !nested && method == http.MethodPost:
+		return id == "mark-all-read" || id == "bulk-actions"
+	case !nested:
+		return method == http.MethodPatch || method == http.MethodDelete
+	}
+	return method == http.MethodPost && workspaceActions[action]
+}
+
 // workspaceSessionRoute reports whether a signed-in person of a hosted workspace may use this
-// method and path: the workspace reads, and the routes of the person's own session.
+// method and path: the routes of workspaceRoute, the routes of the person's own session, and
+// the keys of the workspace. A key of the workspace never reaches the keys.
 func workspaceSessionRoute(method, path string) bool {
 	switch {
 	case workspaceRoute(method, path):
 		return true
 	case method == http.MethodGet || method == http.MethodHead:
-		return path == authPrefix+"/me"
+		return path == authPrefix+"/me" || path == workspaceKeysPath
 	case method == http.MethodPost:
-		return path == authPrefix+"/logout" || path == authPrefix+"/password"
+		return path == authPrefix+"/logout" || path == authPrefix+"/password" || path == workspaceKeysPath
+	case method == http.MethodDelete:
+		id, ok := strings.CutPrefix(path, workspaceKeysPath+"/")
+		return ok && id != "" && !strings.Contains(id, "/")
 	}
 	return false
 }

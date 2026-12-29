@@ -244,7 +244,7 @@ Status: **Done** (built, tested), **Partial** (built, with a known gap), **Plann
 | 41 | Per-person preferences and digests | 2/4 | Partial | `pkg/preferences`, `pkg/attention` | Stored and readable; not delivered to the person |
 | 42 | Event replay | UI | Not planned | | Vision document only |
 | 43 | Agent registry | integration | Done | `pkg/agents` | Go and console (milestone 50b). Only descriptive: it does not control ingestion |
-| 44 | Hosted workspaces | security | Partial | `pkg/orgs` | Go only (milestone 50c-lite). Workspaces and keys (50c-lite); a workspace key reads its own events, inbox, traces and analytics (50d-lite); open sign-up with single sign-on makes a workspace for each new person (MVP step 3) |
+| 44 | Hosted workspaces | security | Partial | `pkg/orgs` | Go only (milestone 50c-lite). Workspaces and keys (50c-lite); a workspace key reads its own events, inbox, traces and analytics (50d-lite); open sign-up with single sign-on makes a workspace for each new person (MVP step 3); alerts go to the in-app inbox of the workspace, which can act on them and manage its own agent keys (MVP step 4) |
 
 ---
 

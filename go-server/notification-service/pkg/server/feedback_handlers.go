@@ -139,8 +139,9 @@ func (s *Server) auditChange(r *http.Request, action, target, detail string) {
 }
 
 // recordOpened notes that a person opened a notification, once per person and event. Best effort.
+// A hosted workspace gives no signal: learning reads the deployment's own events only.
 func (s *Server) recordOpened(r *http.Request, eventID string) {
-	if s.feedback == nil {
+	if s.feedback == nil || viewsOf(r.Context()) != nil {
 		return
 	}
 	if err := s.feedback.RecordOpened(r.Context(), actorOf(r), eventID); err != nil {

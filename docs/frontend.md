@@ -125,7 +125,7 @@ Fifteen screens, all in the navigation map (`src/lib/nav.ts`), all working in de
 | Users and access | `/users` | 23 | Accounts, roles, audit trail |
 | Analytics | `/analytics` | 17 | Charts of volume and outcomes |
 | Preferences | `/preferences` | 20, 24 | Quiet hours, mutes, always and never choices |
-| Settings | `/settings` | 14 onward | Connection, theme and language |
+| Settings | `/settings` | 14 onward | Connection, theme and language. The owner of a hosted workspace also manages its agent keys here (milestone 50, MVP step 4) |
 | Help | `/help` | 21 | Get started, glossary, FAQ, a copyable diagnostics summary |
 
 Not yet in the console (API only): personal preferences and "my digest" (milestone 30). Themes: Harbour, Violet, Forest, Sunset and Night. Languages: English, Spanish, French, German, Portuguese, Hindi, Arabic, Chinese and Japanese; screens added from milestone 16 on are English only.

@@ -1335,6 +1335,43 @@ paths:
       description: '`hosted` is false for the deployment''s own workspace (`orgId` `default`).'
       responses:
         '200': {description: '`{orgId, name, hosted}`.'}
+  /api/workspace/keys:
+    get:
+      tags: [Workspaces]
+      summary: The keys of my hosted workspace (owner)
+      description: 'Only the signed-in owner of a hosted workspace. A key of the workspace answers 403. The answer has no secrets.'
+      responses:
+        '200': {description: '`{keys: [...]}`.'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Workspaces]
+      summary: Make a key for my hosted workspace (owner)
+      description: 'Only the signed-in owner of a hosted workspace. An agent sends events (`POST /api/events`) with the key. The answer has the key one time. A workspace can have at most 10 active keys.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+      responses:
+        '201': {description: '`{id, prefix, name, key}`.'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: The workspace has 10 active keys.}
+  /api/workspace/keys/{keyId}:
+    parameters:
+      - {name: keyId, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Workspaces]
+      summary: Revoke a key of my hosted workspace (owner)
+      description: The key stops at once. A key of another workspace answers 404.
+      responses:
+        '204': {description: The key is revoked.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/orgs:
     get:
       tags: [Workspaces]
