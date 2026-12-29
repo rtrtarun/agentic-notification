@@ -36,7 +36,7 @@ type principal struct {
 	session auth.Session
 	service bool
 	// workspace is set only for a hosted workspace (milestone 50, MVP path). Such a principal
-	// reaches only the routes in workspaceRoutes, and only its own workspace's rows.
+	// reaches only the routes that workspaceRoute allows, and only its own workspace's rows.
 	workspace *workspacePrincipal
 }
 
@@ -45,6 +45,8 @@ type workspacePrincipal struct {
 	orgID    string
 	tenantID string
 	keyID    string
+	// views are the reads of this workspace (workspace_views.go).
+	views *workspaceViews
 }
 
 // admin reports whether the caller may change the configuration of the deployment's own workspace.

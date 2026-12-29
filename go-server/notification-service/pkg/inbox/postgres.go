@@ -5,6 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/lib/pq"
+
+	"github.com/agentpulse/notification-service/pkg/event"
 )
 
 // SQLExecutor is the part of *sql.DB the repository needs.
@@ -14,9 +18,25 @@ type SQLExecutor interface {
 }
 
 // PostgresRepository stores state in notification_state and event_trail (see pkg/db).
-type PostgresRepository struct{ db SQLExecutor }
+// Its reads keep to the events of one workspace tenant.
+type PostgresRepository struct {
+	db SQLExecutor
+	// tenant is the workspace. NewPostgresRepository sets event.DefaultTenant.
+	tenant string
+}
 
-func NewPostgresRepository(db SQLExecutor) *PostgresRepository { return &PostgresRepository{db: db} }
+func NewPostgresRepository(db SQLExecutor) *PostgresRepository {
+	return &PostgresRepository{db: db, tenant: event.DefaultTenant}
+}
+
+// ForTenant returns a repository on the same database whose reads keep to workspace tenantID:
+// event.DefaultTenant or a hosted tenant id (event.IsHostedTenant).
+func (r *PostgresRepository) ForTenant(tenantID string) (*PostgresRepository, error) {
+	if tenantID != event.DefaultTenant && !event.IsHostedTenant(tenantID) {
+		return nil, event.ErrNotAWorkspace
+	}
+	return &PostgresRepository{db: r.db, tenant: tenantID}, nil
+}
 
 const stateColumns = `event_id, read_at, archived_at, deleted_at, acknowledged_at, resolved_at,
 	snoozed_until, priority_override, updated_at`
@@ -34,14 +54,14 @@ func scanState(row interface{ Scan(...any) error }) (State, error) {
 	return s, nil
 }
 
-// workspaceOnly keeps a query on notification_state or event_trail to the console
-// workspace's events; rows of an app integration's events are never read here.
-func workspaceOnly(table string) string {
-	return `EXISTS (SELECT 1 FROM events e WHERE e.id = ` + table + `.event_id AND e.tenant_id = 'default')`
+// workspaceOnly keeps a query on notification_state or event_trail to the events of the
+// repository's workspace; rows of other workspaces and app integrations are never read here.
+func (r *PostgresRepository) workspaceOnly(table string) string {
+	return `EXISTS (SELECT 1 FROM events e WHERE e.id = ` + table + `.event_id AND e.tenant_id = ` + pq.QuoteLiteral(r.tenant) + `)`
 }
 
 func (r *PostgresRepository) All(ctx context.Context) (map[string]State, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+stateColumns+` FROM notification_state WHERE `+workspaceOnly("notification_state"))
+	rows, err := r.db.QueryContext(ctx, `SELECT `+stateColumns+` FROM notification_state WHERE `+r.workspaceOnly("notification_state"))
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +81,7 @@ func (r *PostgresRepository) All(ctx context.Context) (map[string]State, error) 
 }
 
 func (r *PostgresRepository) Get(ctx context.Context, id string) (State, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+stateColumns+` FROM notification_state WHERE event_id = $1 AND `+workspaceOnly("notification_state"), id)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+stateColumns+` FROM notification_state WHERE event_id = $1 AND `+r.workspaceOnly("notification_state"), id)
 	if err != nil {
 		return State{}, err
 	}
@@ -99,7 +119,7 @@ func (r *PostgresRepository) AppendTrail(ctx context.Context, id string, e Trail
 
 func (r *PostgresRepository) Trail(ctx context.Context, id string) ([]TrailEntry, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT step, detail, at FROM event_trail WHERE event_id = $1 AND `+workspaceOnly("event_trail")+` ORDER BY at, id`, id)
+		`SELECT step, detail, at FROM event_trail WHERE event_id = $1 AND `+r.workspaceOnly("event_trail")+` ORDER BY at, id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +137,7 @@ func (r *PostgresRepository) Trail(ctx context.Context, id string) ([]TrailEntry
 
 func (r *PostgresRepository) RecentTrail(ctx context.Context, limit int) ([]TrailRow, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT event_id, step, detail, at FROM event_trail WHERE `+workspaceOnly("event_trail")+` ORDER BY at DESC, id DESC LIMIT $1`, limit)
+		`SELECT event_id, step, detail, at FROM event_trail WHERE `+r.workspaceOnly("event_trail")+` ORDER BY at DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 50d-lite: a hosted workspace reads only its own data, Go only (`feature/m50d-workspace-reads`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 2 of the MVP path for hosted sign-up.
+  - A workspace key can now read `GET /events`, `GET /api/events`, `GET /api/traces`, `GET /api/traces/{id}`, `GET /api/notifications`, `GET /api/notifications/{id}` and `GET /api/analytics`. Each one answers only with the rows of the workspace. The id of a row of another workspace answers `404`.
+  - All writes of a workspace key still answer `403`. Each other route still answers `403`.
+  - New `ForTenant` views in `pkg/event` and `pkg/inbox`. The deployment's own reads do not change.
+  - New test `TestNoNewDefaultTenantFilters`: a new SQL filter on `'default'` fails the build.
+  - No database change.
 - Milestone 50c-lite: workspaces and a key for each workspace, Go only (`feature/m50c-workspaces`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is the first step of the MVP path for hosted sign-up.
   - New package `pkg/orgs`: organisations ("workspaces"), their console tenant and their API keys. It has a memory store and a PostgreSQL store, with one store contract.
   - New tables `orgs`, `tenants` and `api_keys`, and the index `api_keys_org_idx`. Each change is additive. Do not run the Java service on a database that has hosted organisations.

@@ -458,7 +458,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		cursor = &c
 	}
-	stored, more, err := s.eventRepo.Page(r.Context(), event.PageQuery{
+	stored, more, err := s.eventsFor(r.Context()).Page(r.Context(), event.PageQuery{
 		TraceID: r.URL.Query().Get("traceId"), Before: cursor, Limit: limit,
 	})
 	if err != nil {

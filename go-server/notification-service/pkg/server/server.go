@@ -92,6 +92,8 @@ type Server struct {
 	eventRepo  event.Repository
 	sqlDB      *sql.DB
 	inbox      *inbox.Service
+	// inboxState is the inbox state of the console workspace; workspaceViews scopes it.
+	inboxState inbox.Repository
 	insights   *insights.Service
 	// agents is the agent registry. It only describes agents; the pipeline does not read it.
 	agents *agents.Service
@@ -257,6 +259,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.tenantPreferences = preferences.NewTenantService(s.initTenantPreferencesStore())
 	s.tenantRules = rules.NewTenantService(s.initTenantRuleStore())
 	inboxState := s.initInboxRepository()
+	s.inboxState = inboxState
 	s.inbox = inbox.NewService(eventRepo, inboxState, s.initInboxStore(eventRepo, inboxState))
 	s.insights = insights.NewService(s.inbox)
 	s.agents = agents.NewService(s.initAgentStore(), eventRepo, time.Now)

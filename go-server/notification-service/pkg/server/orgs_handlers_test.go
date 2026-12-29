@@ -168,7 +168,7 @@ var publicPaths = map[string]bool{
 }
 
 // TestAWorkspaceKeyReachesOnlyItsAllowedRoutes is the isolation guard of the MVP path: every
-// documented route that a workspace key could reach answers 403, apart from workspaceRoutes.
+// documented route that a workspace key could reach answers 403, apart from the reads that workspaceRoute allows.
 // A new route is thus closed to hosted workspaces until its handler reads the principal's tenant.
 func TestAWorkspaceKeyReachesOnlyItsAllowedRoutes(t *testing.T) {
 	s := hostedServer(t)
@@ -186,7 +186,7 @@ func TestAWorkspaceKeyReachesOnlyItsAllowedRoutes(t *testing.T) {
 				continue
 			}
 			rr := call(s, method, path, `{}`, withWorkspaceKey(key))
-			if workspaceRoutes[path] {
+			if workspaceRoute(method, path) {
 				if rr.Code == http.StatusForbidden {
 					t.Errorf("%s %s: an allowed route answered 403", method, template)
 				}
@@ -214,8 +214,8 @@ func TestWorkspaceKeysWorkWithoutTheServiceKeyAndNeverBecomeIt(t *testing.T) {
 	if rr := call(s, http.MethodGet, workspacePath, "", withWorkspaceKey(key)); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"hosted":true`) {
 		t.Fatalf("workspace key with no service key = %d %s", rr.Code, rr.Body.String())
 	}
-	if rr := call(s, http.MethodGet, "/events", "", withWorkspaceKey(key)); rr.Code != http.StatusForbidden {
-		t.Fatalf("events with a workspace key and no service key = %d, want 403", rr.Code)
+	if rr := call(s, http.MethodGet, "/api/deliveries", "", withWorkspaceKey(key)); rr.Code != http.StatusForbidden {
+		t.Fatalf("deliveries with a workspace key and no service key = %d, want 403", rr.Code)
 	}
 }
 
