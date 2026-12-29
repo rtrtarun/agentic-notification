@@ -4,8 +4,9 @@ import { NavIcon } from '../components/icons'
 import { NotificationDrawer } from '../features/inbox/NotificationDrawer'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useI18n } from '../lib/i18n/I18nContext'
-import { NAV_ITEMS } from '../lib/nav'
+import { navFor } from '../lib/nav'
 import { useApp } from './AppState'
+import { useHosted } from './AuthGate'
 import { AppSidebar } from './AppSidebar'
 import { AppTopBar } from './AppTopBar'
 import { CommandPalette } from './CommandPalette'
@@ -101,9 +102,10 @@ export function Shell() {
 function BottomNav() {
   const { t } = useI18n()
   const { summary } = useApp()
+  const hosted = useHosted()
   return (
     <nav className="bottom-nav" aria-label={t('nav.bottom')}>
-      {NAV_ITEMS.filter((i) => i.primary).map((item) => (
+      {navFor(hosted).filter((i) => i.primary).map((item) => (
         <NavLink key={item.id} to={item.path} className="bottom-link">
           <NavIcon name={item.icon} />
           <span>{t(item.label)}</span>

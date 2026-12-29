@@ -1163,7 +1163,7 @@ paths:
       summary: Sign-in options and whether sign-up is open
       security: []
       responses:
-        '200': {description: The status.}
+        '200': {description: 'The status. hostedSignup is true when a new person who signs in with single sign-on gets a hosted workspace of their own (Go only).'}
   /api/auth/login:
     post:
       tags: [Accounts]
@@ -1295,7 +1295,7 @@ paths:
       summary: The identity provider returns here (Go only)
       security: []
       responses:
-        '302': {description: Signed in. Go to the console.}
+        '302': {description: 'Signed in, or refused: the console address then has signin=denied, failed, closed (hosted sign-up is full) or throttled (too many sign-ups from one address).'}
         '400': {description: The sign-in state is not correct.}
         '503': {description: Four sign-ins already wait for the identity provider.}
   /api/auth/logout:
@@ -1309,7 +1309,8 @@ paths:
       tags: [Accounts]
       summary: The signed-in person
       responses:
-        '200': {description: The person.}
+        '200': {description: 'The person. For a person of a hosted workspace, also workspace (id, name, role).'}
+        '403': {description: The workspace of the person is suspended.}
   /api/auth/password:
     post:
       tags: [Accounts]

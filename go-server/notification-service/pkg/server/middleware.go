@@ -153,7 +153,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 						util.WriteJSON(w, http.StatusForbidden, util.ErrorResponse{Error: "missing or invalid csrf token"})
 						return
 					}
-					next.ServeHTTP(w, withPrincipal(r, principal{user: user, session: sess}))
+					s.serveSession(w, r, principal{user: user, session: sess}, next)
 					return
 				}
 			}
@@ -206,6 +206,45 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request, key stri
 		orgID: p.OrgID, tenantID: p.TenantID, keyID: p.KeyID, views: views,
 	}}))
 }
+
+// serveSession serves a signed-in person. A person of a hosted organisation acts for that
+// workspace only: the person reaches the routes that workspaceSessionRoute allows, and reads only
+// the rows of the workspace. A person of the deployment is served as before. The membership
+// decides, not HOSTED_MODE, so a hosted person never falls back to the deployment's own workspace.
+func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, p principal, next http.Handler) {
+	if s.orgs == nil {
+		next.ServeHTTP(w, withPrincipal(r, p))
+		return
+	}
+	ws, err := s.orgs.WorkspaceOf(r.Context(), p.user.ID)
+	switch {
+	case errors.Is(err, orgs.ErrNotFound):
+		next.ServeHTTP(w, withPrincipal(r, p))
+		return
+	case errors.Is(err, orgs.ErrSuspended):
+		util.WriteJSON(w, http.StatusForbidden, util.ErrorResponse{Error: errWorkspaceSuspended})
+		return
+	case err != nil:
+		s.logFor(r.Context()).Error("find workspace of person failed", "error", err)
+		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
+		return
+	}
+	if !s.orgs.Hosted() || !workspaceSessionRoute(r.Method, r.URL.Path) {
+		util.WriteJSON(w, http.StatusForbidden, util.ErrorResponse{Error: errNotForWorkspaces})
+		return
+	}
+	views, err := s.workspaceViewsFor(ws.TenantID)
+	if err != nil {
+		s.logFor(r.Context()).Error("build workspace views failed", "error", err)
+		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
+		return
+	}
+	p.workspace = &workspacePrincipal{orgID: ws.OrgID, orgName: ws.OrgName, tenantID: ws.TenantID, role: ws.Role, views: views}
+	next.ServeHTTP(w, withPrincipal(r, p))
+}
+
+// errWorkspaceSuspended is the answer to a person whose hosted organisation is suspended.
+const errWorkspaceSuspended = "this workspace is suspended"
 
 // apiKeyFrom returns the API key a request carries: X-API-Key, or else a Bearer token in
 // Authorization. App integrations use the Bearer form.

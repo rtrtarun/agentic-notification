@@ -451,3 +451,19 @@ func TestPersonalDeliveryIsOffUntilSetOn(t *testing.T) {
 		t.Fatal("an unknown value was accepted")
 	}
 }
+
+func TestHostedSignupLimit(t *testing.T) {
+	for value, want := range map[string]int{"": 100, "0": 0, "250": 250} {
+		t.Setenv("HOSTED_SIGNUP_LIMIT", value)
+		cfg, err := LoadConfig()
+		if err != nil || cfg.HostedSignupLimit != want {
+			t.Fatalf("HOSTED_SIGNUP_LIMIT=%q: %v, %v", value, cfg, err)
+		}
+	}
+	for _, bad := range []string{"-1", "many", "1000001"} {
+		t.Setenv("HOSTED_SIGNUP_LIMIT", bad)
+		if _, err := LoadConfig(); err == nil {
+			t.Fatalf("HOSTED_SIGNUP_LIMIT=%q was accepted", bad)
+		}
+	}
+}

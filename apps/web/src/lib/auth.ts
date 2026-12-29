@@ -24,6 +24,8 @@ export interface Identity {
   /** "session" for a person, "apikey" for a service key, "demo" for sample data. */
   via: 'session' | 'apikey' | 'demo'
   user: AuthUser
+  /** Set for a person of a hosted workspace (open sign-up). */
+  workspace?: { id: string; name: string; role: string }
 }
 
 export interface AuthStatus {
@@ -35,6 +37,8 @@ export interface AuthStatus {
   /** "required" if a self sign-up must verify its email address. */
   emailVerification?: 'off' | 'required'
   sso: { enabled: boolean; name?: string; startPath?: string }
+  /** True when a new person who signs in with single sign-on gets a workspace of their own. */
+  hostedSignup?: boolean
 }
 
 export interface AuditEntry {
@@ -141,9 +145,9 @@ export function linkFailure(err: unknown): LinkFailure {
 }
 
 /** What the redirect back from single sign-on says, from the address query. */
-export function ssoOutcome(search: string): 'denied' | 'failed' | null {
+export function ssoOutcome(search: string): 'denied' | 'failed' | 'closed' | 'throttled' | null {
   const v = new URLSearchParams(search).get('signin')
-  return v === 'denied' || v === 'failed' ? v : null
+  return v === 'denied' || v === 'failed' || v === 'closed' || v === 'throttled' ? v : null
 }
 
 /** A problem with a new password the person can fix before asking the service. */

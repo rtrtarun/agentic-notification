@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { en } from './i18n/en'
-import { HOME_PATH, NAV_GROUPS, NAV_ITEMS, navByPath } from './nav'
+import { HOME_PATH, NAV_GROUPS, NAV_ITEMS, navByPath, navFor } from './nav'
 
 describe('navigation map', () => {
   it('has unique ids and paths', () => {
@@ -27,5 +27,12 @@ describe('navigation map', () => {
     const primary = NAV_ITEMS.filter((i) => i.primary)
     expect(primary.length).toBeGreaterThanOrEqual(3)
     expect(primary.length).toBeLessThanOrEqual(5)
+  })
+
+  it('offers a hosted workspace only the screens it can use, with the home screen', () => {
+    expect(navFor(false)).toEqual(NAV_ITEMS)
+    const hosted = navFor(true).map((i) => i.id)
+    expect(hosted).toEqual(['inbox', 'all', 'traces', 'analytics', 'settings', 'help'])
+    expect(navFor(true).map((i) => i.path)).toContain(HOME_PATH)
   })
 })

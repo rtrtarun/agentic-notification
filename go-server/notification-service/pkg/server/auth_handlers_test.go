@@ -436,6 +436,8 @@ type idp struct {
 	key   *rsa.PrivateKey
 	nonce string
 	email string
+	// sub, when set, is the subject of the next token, in place of the fixed Entra object id.
+	sub string
 	// verified is the email_verified claim of the next token; nil leaves the claim out.
 	verified any
 	// held, when set, stops each token request: the request reports to held and waits for release.
@@ -465,6 +467,10 @@ func newIdP(t *testing.T) *idp {
 			"exp": time.Now().Add(time.Hour).Unix(), "nonce": p.nonce}
 		if p.verified != nil {
 			claims["email_verified"] = p.verified
+		}
+		if p.sub != "" {
+			delete(claims, "oid")
+			claims["sub"] = p.sub
 		}
 		if p.held != nil {
 			p.held <- struct{}{}

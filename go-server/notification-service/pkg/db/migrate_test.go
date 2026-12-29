@@ -227,7 +227,7 @@ const scheduleStatements = 1
 
 // workspaceStatements is the number of statements that the hosted workspaces (milestone 50, MVP
 // path) add after those.
-const workspaceStatements = 4
+const workspaceStatements = 6
 
 // TestMigrateAppendsActionTokensUsedLast guards milestone 40b-3: action_tokens_used is the last
 // statement before the 40c-2 ones, keyed by the token's hash, additive and idempotent, and holds no token column.
@@ -375,8 +375,8 @@ func TestMigrateAppendsScheduleLeasesLast(t *testing.T) {
 	}
 }
 
-// TestMigrateAppendsWorkspacesLast guards the hosted workspaces (milestone 50, MVP path): three
-// tables and one index at the end. Each statement is additive.
+// TestMigrateAppendsWorkspacesLast guards the hosted workspaces (milestone 50, MVP path): four
+// tables and two indexes at the end. Each statement is additive.
 func TestMigrateAppendsWorkspacesLast(t *testing.T) {
 	exec := &recordingExecer{}
 	if err := Migrate(context.Background(), exec); err != nil {
@@ -388,6 +388,8 @@ func TestMigrateAppendsWorkspacesLast(t *testing.T) {
 		{"CREATE TABLE IF NOT EXISTS tenants (", "REFERENCES orgs(id)", "UNIQUE (org_id, external_id)", "CHECK (kind IN ('console','app'))"},
 		{"CREATE TABLE IF NOT EXISTS api_keys (", "key_hash     TEXT NOT NULL UNIQUE", "revoked_at   TIMESTAMPTZ"},
 		{"CREATE INDEX IF NOT EXISTS api_keys_org_idx ON api_keys (org_id, created_at DESC)"},
+		{"CREATE TABLE IF NOT EXISTS memberships (", "user_id    TEXT PRIMARY KEY", "REFERENCES orgs(id)", "CHECK (role IN ('owner'))"},
+		{"CREATE INDEX IF NOT EXISTS memberships_org_idx ON memberships (org_id)"},
 	}
 	for i, want := range wants {
 		for _, part := range want {

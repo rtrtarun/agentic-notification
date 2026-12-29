@@ -33,6 +33,8 @@ export interface NavItem {
   plannedIn?: number
   /** Shown in the mobile bottom bar. */
   primary?: boolean
+  /** A hosted workspace (open sign-up) can use this screen now. */
+  hosted?: boolean
 }
 
 export const NAV_GROUPS: { id: NavGroup; label: MessageKey }[] = [
@@ -43,20 +45,20 @@ export const NAV_GROUPS: { id: NavGroup; label: MessageKey }[] = [
 
 export const NAV_ITEMS: NavItem[] = [
   { id: 'overview', path: '/overview', group: 'workspace', label: 'nav.overview', icon: 'overview', primary: true },
-  { id: 'inbox', path: '/inbox', group: 'workspace', label: 'nav.inbox', icon: 'inbox', primary: true },
-  { id: 'all', path: '/all', group: 'workspace', label: 'nav.all', icon: 'list' },
+  { id: 'inbox', path: '/inbox', group: 'workspace', label: 'nav.inbox', icon: 'inbox', primary: true, hosted: true },
+  { id: 'all', path: '/all', group: 'workspace', label: 'nav.all', icon: 'list', hosted: true },
   { id: 'activity', path: '/activity', group: 'workspace', label: 'nav.activity', icon: 'activity', primary: true },
   { id: 'digests', path: '/digests', group: 'workspace', label: 'nav.digests', icon: 'digests' },
-  { id: 'traces', path: '/traces', group: 'workspace', label: 'nav.traces', icon: 'traces' },
+  { id: 'traces', path: '/traces', group: 'workspace', label: 'nav.traces', icon: 'traces', hosted: true },
   { id: 'rules', path: '/rules', group: 'manage', label: 'nav.rules', icon: 'rules' },
   { id: 'policies', path: '/policies', group: 'manage', label: 'nav.policies', icon: 'policies' },
   { id: 'channels', path: '/channels', group: 'manage', label: 'nav.channels', icon: 'channels' },
   { id: 'integrations', path: '/integrations', group: 'manage', label: 'nav.integrations', icon: 'integrations' },
   { id: 'users', path: '/users', group: 'manage', label: 'nav.users', icon: 'users' },
-  { id: 'analytics', path: '/analytics', group: 'manage', label: 'nav.analytics', icon: 'analytics' },
+  { id: 'analytics', path: '/analytics', group: 'manage', label: 'nav.analytics', icon: 'analytics', hosted: true },
   { id: 'preferences', path: '/preferences', group: 'personal', label: 'nav.preferences', icon: 'preferences' },
-  { id: 'settings', path: '/settings', group: 'personal', label: 'nav.settings', icon: 'settings', primary: true },
-  { id: 'help', path: '/help', group: 'personal', label: 'nav.help', icon: 'help' },
+  { id: 'settings', path: '/settings', group: 'personal', label: 'nav.settings', icon: 'settings', primary: true, hosted: true },
+  { id: 'help', path: '/help', group: 'personal', label: 'nav.help', icon: 'help', hosted: true },
 ]
 
 /** The screen shown at "/". */
@@ -64,4 +66,12 @@ export const HOME_PATH = '/inbox'
 
 export function navByPath(path: string): NavItem | undefined {
   return NAV_ITEMS.find((item) => item.path === path)
+}
+
+/**
+ * The screens to offer. A person of a hosted workspace sees only the screens that a hosted
+ * workspace can use now; the service refuses the others.
+ */
+export function navFor(hosted: boolean): NavItem[] {
+  return hosted ? NAV_ITEMS.filter((item) => item.hosted) : NAV_ITEMS
 }

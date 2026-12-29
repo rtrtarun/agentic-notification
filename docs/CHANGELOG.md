@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Open sign-up with single sign-on for hosted workspaces, Go and console (`feature/m50e-google-signup`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 3 of the MVP path for hosted sign-up.
+  - With `HOSTED_MODE=on` and single sign-on (for example Google), a new person whose email the provider verified gets an account and a hosted workspace of their own. A person of `OIDC_ALLOWED_DOMAINS`, and each existing account, stays in the deployment's own workspace.
+  - New setting `HOSTED_SIGNUP_LIMIT` (default `100`): the maximum number of people who can sign up. `0` closes sign-up. Over the limit, a new person gets no account, and the console says that sign-up is full.
+  - A signed-in person of a hosted workspace reads only the rows of the workspace, as a workspace key does. Each other route answers `403`. A suspended workspace answers `403` to its people at once.
+  - `GET /api/auth/status` adds `hostedSignup`. `GET /api/auth/me` adds `workspace` for a person of a hosted workspace.
+  - The console shows a hosted person only the screens that a hosted workspace can use now.
+  - New table `memberships`. The service makes it at start-up (`IF NOT EXISTS`).
 - Milestone 47c: single sign-on in Java (`feature/m47c-java-sso`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
   - The Java service signs people in through an OpenID Connect provider, as the Go service does. It has `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`, and `GET /api/auth/status` now reports the provider.
   - Java reads the Go settings `OIDC_*`, `ENTRA_TENANT_ID`, `AUTH_SECRET`, `PUBLIC_URL` and `CONSOLE_URL`. The transaction cookie has the Go format.
