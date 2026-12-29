@@ -28,12 +28,12 @@ This page is the full list for the Go service. Production values are in the [dep
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | none (in memory) | PostgreSQL connection string. Migrations run at start under an advisory lock. Without it everything is lost on restart |
+| `DATABASE_URL` | none (in memory) | PostgreSQL connection string. Migrations run at start under an advisory lock; the Go service then builds the indexes of the large tables with `CREATE INDEX CONCURRENTLY`. For a managed database use `sslmode=verify-full` (see [deployment](deployment.md#managed-postgresql-and-redis-milestone-49a)). Without it everything is lost on restart |
 | `MIGRATE_ON_START` | `true` | The Go service creates or updates the schema when it starts. Set `false` when the service runs with a database role without DDL rights. Then run `cmd/migrate` with the owner role before each rollout (Go first). See [deployment.md](deployment.md#least-privilege-database-roles-milestone-49h) |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size |
 | `DB_CONN_MAX_LIFETIME` | `30m` | Recycle connections after this long |
 | `EVENT_RETENTION` | `2160h` (90 days) | Events older than this are deleted hourly. `0` disables retention. Keep it at 7 days or more when action links are on. Go and Java both delete (Java since 43a). On a shared database, set the same value on both |
-| `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
+| `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open. `rediss://` uses TLS; both services check the certificate and the host name |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate |
 | `RULES_PATH` | built-in rules | YAML policy rules (attention classes are validated) |
 | `CONFIG_REFRESH_INTERVAL` | `10s` | How often a replica reloads the rules, the overrides and (Go only) the workspace preferences from the store. `0` turns the reload off; then a change on one replica reaches the others at their restart. Minimum `1s`. Both services |
@@ -153,3 +153,6 @@ The stdio MCP server is a separate binary that calls the service over HTTP.
 |---|---|
 | `TEST_DATABASE_URL` | PostgreSQL for `go test -tags integration`; integration tests skip without it |
 | `TEST_REDIS_URL` | Redis for the integration tests that need it |
+| `CONTRACT_ON_DATABASE` | With any value, the Go contract suite uses PostgreSQL: one new database on the `TEST_DATABASE_URL` server for each contract file |
+| `MIGRATION_LOCK_ROWS` | Row counts, for example `1000000,5000000`, that turn on `TestMigrationLockTime` |
+| `LIVE_DATABASE_URL`, `LIVE_REDIS_URL`, `LIVE_POOLED`, `PRODUCTION_DATABASE_HOST`, `PRODUCTION_REDIS_HOST`, `LIVE_CHECK_ONLY`, `SKIP_JAVA` | Settings of `scripts/verify_managed_db.sh`; the top of the script explains each one |

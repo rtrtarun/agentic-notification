@@ -87,6 +87,7 @@ com.agentpulse.notification
 - The ports (`EventRepository`, `NotificationProvider`, `Classifier`, `Preferences`, `Budget`, `Outbox`, `Deduper`) are interfaces. `Preferences` has no Java implementation yet; the invariant is still tested against it.
 - **The Go service owns the schema.** Java never creates or alters a table; it waits up to 60 seconds for `events`. `go run ./cmd/migrate` (in the Go module) creates the schema on its own, and the Go service migrates on start.
 - Redis keys are Go's (`dedup:` plus the dedup key; the budget key and script), so an event seen by one service is a duplicate for the other and both count one budget.
+- A `rediss://` address uses TLS. The service checks the certificate and that it names the host, as the Go service does (milestone 49a).
 - Where Go's encoding rules leak into answers, Java copies them: JSON keys match without regard to case, whole-number floats are written without `.0`, ids from Go's `json.RawMessage` are echoed byte for byte, and lists break ties as Go's do.
 
 ## Configuration

@@ -6,9 +6,11 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 
 **State (2026-12-27): 49g is merged (PR #72). 49h is built. It awaits review** (branch `chore/m49h-security-scan`). The other phases are not started.
 
+**49a (2026-12-28):** the repository part is built (branch `feature/m49a-managed-stores`). Nothing was run against a managed service.
+
 | Phase | Scope | Status |
 |---|---|---|
-| 49a | Managed PostgreSQL and Redis; migration lock time | not started |
+| 49a | Managed PostgreSQL and Redis; migration lock time | repository part built, awaiting review; owner actions open |
 | 49b | Language models: Ollama and Claude | not started |
 | 49c | Delivery providers: SMTP, Novu, SNS | not started |
 | 49d | OpenID providers: Keycloak and one hosted provider | not started |
@@ -18,6 +20,81 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 | 49h | Security review and scanning | built, awaiting review |
 | 49i | AWS deployment templates and guide | not started |
 | 49j | AWS deployment, drills and smoke checks (owner-run) | not started |
+
+## Phase 49a: managed PostgreSQL and Redis
+
+### What was built
+- **Concurrent index builds** (`pkg/db/indexes.go`). Eight indexes moved out of the migration transaction. They are all the indexes that release 0.40.0 does not have. `db.BuildIndexes` builds them with `CREATE INDEX CONCURRENTLY`. It removes an invalid index and builds it again.
+- **Migration lock.** `MigrateLocked` now tries the advisory lock again and again, and it also waits while an index build runs. `cmd/migrate` and the Go service build the indexes after the migration. `cmd/migrate` has a limit of 2 hours (before: 60 seconds).
+- **`scripts/verify_managed_db.sh`** runs the Go integration suite, the Go contract suite and the Java tests against managed services. It stops at the production host. It never prints a URL.
+- **Go contract suite on PostgreSQL** (`CONTRACT_ON_DATABASE`): one new database for each contract file.
+- **Java Redis over TLS.** `rediss://` now checks that the certificate names the host.
+- **Outage tests** (`pkg/server/outage_integration_test.go`): a TCP proxy cuts Redis or PostgreSQL while the service runs.
+- **Lock-time test** (`pkg/db/lock_time_integration_test.go`), opt-in.
+- **Kubernetes:** the Go deployment has a startup probe of 30 minutes. The secret example uses `sslmode=verify-full` and `rediss://`.
+- Docs: `deployment.md` "Managed PostgreSQL and Redis", `runbook.md`, `configuration.md`, `manual/`, `EDGE_CASES.md`, `pkg/db/README.md`.
+
+### Decisions made while building
+- **The service builds the indexes before it listens.** This is the simplest option. A build in the background needs its own lifetime control. For a large table, run `./migrate` before the rollout.
+- **A failed build does not stop the service.** No index in the list is unique, and no query needs one to be correct. `cmd/migrate` fails on the same error.
+- **Only the indexes after release 0.40.0 moved.** A deployed database has the older indexes already.
+- **The lock queries have no parameter.** With a parameter, `lib/pq` keeps a portal open in the transaction. The portal keeps a snapshot, and the concurrent build waits for it for ever. A test found this.
+- **The indexes planned in 47f and 50b** go into `largeTableIndexes` when those phases add them. A unique index must not go there.
+- **The script requires `PRODUCTION_DATABASE_HOST`.** It cannot know the production host by itself. The pooled and the direct host of one Neon endpoint count as one host.
+- **The Java Redis timeout did not change.** A Redis that hangs can still delay a `critical` event in Java (see `java-service.md`). That fix needs its own change.
+
+### Database changes
+No schema change. Eight indexes are now built by `db.BuildIndexes`, not in the migration transaction. Java has no change to its SQL.
+
+### APIs
+None.
+
+### Lock-time measurements
+The test writes one `critical` event at a time while the indexes build. The table gives the longest time of one write.
+
+| Events | Plain `CREATE INDEX` in one transaction: build | Longest write wait | `CREATE INDEX CONCURRENTLY`: build | Longest write wait |
+|---|---|---|---|---|
+| 1,000,000 | 45.7 s | 45.7 s | 46.7 s | 1.2 s |
+| 5,000,000 | @5PB@ | @5PW@ | @5CB@ | @5CW@ |
+| 10,000,000 | @10PB@ | @10PW@ | @10CB@ | @10CW@ |
+
+Measured on 2026-12-28: `postgres:16-alpine` with default settings, Docker on Windows 11. Other containers and builds ran on the machine at the same time, so the times are high and not exact. A managed service gives different times. The result does not depend on that: the plain build is far above the limit of 5 seconds in the plan.
+
+### Results on managed services
+
+| Service | Path | Date | Version | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|---|
+| Local PostgreSQL 16 with `binary_parameters=yes` | direct | 2026-12-29 | `postgres:16-alpine` | most packages | `attention`, `db`, `learning`, `preferences`, `rules`, `server` (finding MS5) | to come (MS5) |
+| Neon PostgreSQL | direct | not run | | | | |
+| Neon PostgreSQL | pooler | not run | | | | |
+| Managed Redis | `rediss://` | not run | | | | |
+
+### Owner actions
+0. **First:** look at the production `DATABASE_URL`. If it has `binary_parameters=yes`, remove it (finding MS5). Then save a rule in the console and confirm that it is kept.
+1. Make a Neon project or branch that holds no real data. Use a role with `CREATEDB` and `CREATEROLE`.
+2. Make a managed Redis with TLS and a password that supports `EVAL` (the plan names Upstash).
+3. Run `scripts/verify_managed_db.sh` with the direct host. [The guide](../deployment.md#managed-postgresql-and-redis-milestone-49a) gives the command.
+4. After the MS5 fix, run it again with the pooled host and `LIVE_POOLED=1`.
+5. Optional: add `MIGRATION_LOCK_ROWS=1000000,5000000,10000000`. Check the storage and compute cost of the plan first.
+6. During a load run, restart the managed database and then the Redis. Send `critical` events during each restart. Each one must arrive, or the sender must get a `5xx`.
+7. Record the results in the table above. Give each finding an ID in `implementation-sync.md`.
+8. Set `sslmode=verify-full` in the production `DATABASE_URL`. If you add Redis in production, use `rediss://`.
+9. Before you upgrade production from 0.40.0, run `./migrate` as a one-off job.
+
+### Open questions
+- **Are pooled connections supported?** Not now (finding MS5). Recommendation: use the direct host. Decide after the MS5 fix and owner action 4.
+- **The MS5 fix.** The plan asks for a separate `fix/` PR, so this phase does not contain it. Recommendation: do it next, because it can affect the live service.
+- **Java contract suite on the managed database.** The Java runner can use a running service only for all files together, and the files need an empty store each. Recommendation: keep the Java store tests (action 3) and add this later if it is necessary.
+
+### Not done in this phase
+- No managed service was used. All tests ran on local containers.
+- No failover was done on a managed database. The outage tests cut the connection only.
+- TLS to PostgreSQL was not tested. No local server had a certificate.
+
+### Tests
+- **Unit:** the index list is concurrent and not unique, and the definitions are fixed (`migrate_test.go`). `JedisKeyStoreTlsTest` (Java).
+- **Integration:** `TestBuildIndexesRebuildsAnInvalidIndex`, `TestMigrateAllIsSafeUnderConcurrentStartup`, `TestCriticalWritesContinueDuringAnIndexBuild`, `TestMigrationLockTime`.
+- **Critical path:** `TestCriticalIsDeliveredWhileRedisIsDown`, `TestCriticalIsNeverAcceptedWithoutDeliveryWhileTheDatabaseIsDown`, and the write during a build.
 
 ## Phase 49g: backup and restore drills (self-hosted)
 

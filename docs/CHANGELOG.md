@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49a: managed PostgreSQL and Redis, the repository part (`feature/m49a-managed-stores`; record: [milestones/milestone-49.md](milestones/milestone-49.md)). Nothing was run against a managed service yet.
+  - The eight indexes that release 0.40.0 does not have are now built with `CREATE INDEX CONCURRENTLY`. Before, the upgrade blocked writes to `events`, `critical` events included (45.7 seconds at 1 million events on a test machine).
+  - A replica now waits for the migration lock and for a running index build before it changes the schema. `cmd/migrate` has a limit of 2 hours.
+  - Java: a `rediss://` connection now checks that the certificate names the host.
+  - New `scripts/verify_managed_db.sh` checks both services against managed PostgreSQL and Redis. The Go contract suite can run on PostgreSQL (`CONTRACT_ON_DATABASE`).
+  - New tests cut Redis and PostgreSQL during `critical` sends.
+  - **Found, not fixed (MS5):** with `binary_parameters=yes`, the Go service cannot write `JSONB` values. Do not set this parameter until the fix PR.
+  - `k8s/go/deployment.yaml` has a startup probe. The secret example uses `sslmode=verify-full` and `rediss://`.
 - Milestone 45b, finding F2, Java (`feature/m45b-java-critical-reserve`; record: [milestones/milestone-45.md](milestones/milestone-45.md)): the Java service now reserves a critical event before it sends it, as the Go service does.
   - Before, two concurrent requests with one id could both send the alert. On a shared database, Java also answered `duplicate` to a reservation that a stopped Go process left behind.
   - The event has the status `sending` and a lease of 2 minutes. A repeat during the send answers `503` with `Retry-After: 5`. MCP `publish_event` returns a tool error.
