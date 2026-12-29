@@ -392,7 +392,7 @@ func TestAdminCreatedBootstrapAndSSOAccountsAreVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.user(t, "made@corp.com", RoleMember)
-	_, _, sso, err := f.s.LoginFederated(ctx, "https://idp", "sub", "sso@corp.com", "S", []string{"corp.com"}, "ip")
+	_, _, sso, err := f.s.LoginFederated(ctx, "https://idp", "sub", "sso@corp.com", true, "S", []string{"corp.com"}, "ip")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,4 +475,38 @@ func TestSenderIsBoundedAndCloseGivesUp(t *testing.T) {
 	}
 	sender.enqueue(PurposeResetPassword, func(context.Context) error { return nil }) // has no effect after Close
 	sender.Close(time.Second)
+}
+
+func TestAnSSOLinkMarksOnlyAnAccountWithoutAPasswordAsVerified(t *testing.T) {
+	f := newMailFixture(t, true)
+	ctx := context.Background()
+	if err := f.store.CreateUser(ctx, User{ID: "u1", Email: "plain@corp.com", Role: RoleMember, Status: StatusActive}); err != nil {
+		t.Fatal(err)
+	}
+	// Another person signed up with this address and chose the password. An admin approved it.
+	if err := f.store.CreateUser(ctx, User{ID: "u2", Email: "taken@corp.com", Role: RoleMember, Status: StatusActive, PasswordHash: mustHash(t, goodPass)}); err != nil {
+		t.Fatal(err)
+	}
+
+	for email, want := range map[string]bool{"plain@corp.com": true, "taken@corp.com": false} {
+		_, _, got, err := f.s.LoginFederated(ctx, "https://idp", "sub-"+email, email, true, "", nil, "ip")
+		if err != nil || got.EmailVerified != want {
+			t.Fatalf("%s: verified = %t, %v", email, got.EmailVerified, err)
+		}
+		if u, err := f.store.UserByEmail(ctx, email); err != nil || u.EmailVerified != want {
+			t.Fatalf("%s: stored %+v, %v", email, u, err)
+		}
+	}
+	if _, _, _, err := f.s.Login(ctx, "taken@corp.com", goodPass, "ip"); !errors.Is(err, ErrEmailNotVerified) {
+		t.Fatalf("the link must not make the password work: %v", err)
+	}
+}
+
+func mustHash(t *testing.T, password string) string {
+	t.Helper()
+	hash, err := HashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hash
 }

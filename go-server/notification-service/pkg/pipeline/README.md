@@ -16,10 +16,17 @@ Only one request at a time sends a critical event. This applies to console event
    - `criticalDeliveryTimeout` (60 seconds) limits the send and the SMTP fallback. It is shorter than `criticalLease`.
    - Known limit: with about 6 or more recipients, a hanging Novu can use the whole 60 seconds. Then SMTP is not tried.
    - The delivery log row has its own 2-second context.
-   - The steps before the send (`Lookup`, tenant rules, dedup) still use the request context. A disconnect there still stops the request.
+   - The steps before the send (`Lookup`, tenant rules, dedup) still use the request context. A disconnect during the tenant rules read stops the request. A disconnect during `Lookup` does not stop a critical console event.
 4. `Complete` on success, `Release` on failure or panic, both on a fresh bounded context. A failed `Release` leaves the row until the lease passes.
 
-If `Reserve` fails for another reason, the event is **sent anyway** (owner decision, 2026-12-27). Other reasons are a read-only database, a full disk, a statement timeout or a rejected payload. The service writes a warn log with `event_id` only, sends the event inline. Then it runs `Save` and `Complete`, in this order, as best effort. A reservation that commits late thus does not stay `sending`. If those fail, the request answers as a failed save did before 45a, and the retry sends again. The duplicate guard is lost only while the database refuses writes. A failed `Lookup` still fails the request, as the duplicate check did before.
+If `Reserve` fails for another reason, the event is **sent anyway** (owner decision, 2026-12-27). Other reasons are a read-only database, a full disk, a statement timeout or a rejected payload. The service writes a warn log with `event_id` only, sends the event inline. Then it runs `Save` and `Complete`, in this order, as best effort. A reservation that commits late thus does not stay `sending`. If those fail, the request answers as a failed save did before 45a, and the retry sends again. The duplicate guard is lost only while the database refuses writes.
+
+`Lookup` is bounded by `lookupTimeout` (5 seconds). If it fails or gives no answer (owner decision A1, 2026-12-28):
+
+- A `critical` event goes on to `Reserve`. The reservation refuses a repeat. The service writes a warn log with `event_id` only.
+- Any other event fails the request. The service sends nothing and stores nothing.
+
+The service runs policy before it decides, because policy gives the class. A tenant event also needs its tenant rules. If that read fails, the request fails for each class. The time limit uses the request context, and the `lib/pq` driver stops a read only when the database server obeys the cancel request.
 
 A process that stops during a send leaves a `sending` row. The first retry after the lease takes over the row. The service logs the takeover at warn, with `event_id`, and sends the event. If a lease passed during a live send, the event would be sent twice. It would never be lost. Non-critical events are not reserved. `Save` replaces a stale reservation. Their delivery jobs are unique per event and channel.
 - A dedup store outage fails open: the event is treated as unique.

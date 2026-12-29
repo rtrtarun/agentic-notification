@@ -261,6 +261,7 @@ The console has a command palette (Ctrl+K or Cmd+K), themes, languages and live 
 
 - **Agent steps:** `POST /api/events` with `traceId`, `parentEventId`, `agentName`, `severity` and telemetry in `metadata`.
 - **Traces:** `/api/traces` groups the steps into runs, with the depth, the totals and the worst class.
+- **Agent registry (Go only):** `/api/agents` lists the agents, with the owner, the team, the last time and the counts of the last 24 hours. It is only descriptive. It does not control access or ingestion.
 - **MCP:** four tools: `publish_event`, `get_recent_events`, `notify_user` and `explain_decision`.
 - **Python SDK:** `sdk/python/agentpulse.py` sends steps with the trace ids.
 

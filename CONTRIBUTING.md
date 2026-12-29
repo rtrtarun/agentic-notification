@@ -70,6 +70,7 @@ Never write that something is verified unless you ran it. A check that could not
 - One milestone per pull request, reviewed before the next begins.
 - In the description, say what changed, which commands you ran and their results, and anything you could not verify.
 - Do not commit build output (`dist/`, `*.tsbuildinfo`, binaries, `__pycache__`), secrets or `.env` files.
+- The secrets in the Compose files are published defaults for local development only. Set your own values in your shell or in a `.env` file; `deploy/env.example` lists the names. A new secret setting goes in the list of secret settings (`pkg/config/secrets.go`, and `Config.java` if Java reads it), so that it accepts `<NAME>_FILE`.
 
 ## Security
 

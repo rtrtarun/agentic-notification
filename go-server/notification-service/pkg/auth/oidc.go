@@ -39,11 +39,18 @@ type OIDCConfig struct {
 	Scopes      []string
 }
 
+// MaxWaitingSignIns is the number of sign-ins that can wait for the identity
+// provider at the same time. A slow provider must not use all request handlers
+// and delay critical events.
+const MaxWaitingSignIns = 4
+
 // OIDC runs the authorization-code flow with PKCE and verifies the ID token.
 type OIDC struct {
 	cfg    OIDCConfig
 	client *http.Client
 	now    func() time.Time
+	// waiting holds one token for each sign-in that can wait for the provider.
+	waiting chan struct{}
 
 	mu        sync.Mutex
 	discovery *discovery
@@ -63,19 +70,23 @@ type Claims struct {
 	Issuer  string
 	Subject string
 	Email   string
-	Name    string
+	// EmailVerified is true only when the ID token has the boolean email_verified == true
+	// and Email comes from the email claim.
+	EmailVerified bool
+	Name          string
 }
 
 // Errors from the sign-in flow. Messages are safe to log, not to show a person.
 var (
 	ErrOIDCState = errors.New("sign-in session expired or was tampered with")
 	ErrOIDCToken = errors.New("identity token rejected")
+	// ErrOIDCBusy means that MaxWaitingSignIns sign-ins already wait for the provider.
+	ErrOIDCBusy = errors.New("too many sign-ins wait for the identity provider")
 )
 
 // NewOIDC validates the configuration and returns a provider. Nothing is fetched until first use.
 func NewOIDC(cfg OIDCConfig) (*OIDC, error) {
-	u, err := url.Parse(cfg.Issuer)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if !isHTTPS(cfg.Issuer) {
 		return nil, errors.New("oidc issuer must be an https address")
 	}
 	if cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.RedirectURL == "" {
@@ -89,8 +100,25 @@ func NewOIDC(cfg OIDCConfig) (*OIDC, error) {
 	}
 	return &OIDC{
 		cfg: cfg, now: time.Now, keys: map[string]*rsa.PublicKey{},
-		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		waiting: make(chan struct{}, MaxWaitingSignIns),
+		client:  &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
+}
+
+func isHTTPS(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && u.Scheme == "https" && u.Host != ""
+}
+
+// reserve takes a place for one sign-in that can wait for the provider. It never
+// waits: it returns ErrOIDCBusy when all places are in use.
+func (o *OIDC) reserve() (release func(), err error) {
+	select {
+	case o.waiting <- struct{}{}:
+		return func() { <-o.waiting }, nil
+	default:
+		return nil, ErrOIDCBusy
+	}
 }
 
 // WithHTTPClient replaces the client used to reach the provider, for a proxy or for tests.
@@ -119,6 +147,11 @@ type Transaction struct {
 // Begin starts a sign-in: it returns the provider address to send the browser to
 // and the transaction to remember.
 func (o *OIDC) Begin(ctx context.Context) (string, Transaction, error) {
+	release, err := o.reserve()
+	if err != nil {
+		return "", Transaction{}, err
+	}
+	defer release()
 	d, err := o.discover(ctx)
 	if err != nil {
 		return "", Transaction{}, err
@@ -149,6 +182,11 @@ func (o *OIDC) Complete(ctx context.Context, tx Transaction, state, code string)
 	if tx.State == "" || tx.Expires < o.now().Unix() || !hmac.Equal([]byte(tx.State), []byte(state)) || code == "" {
 		return Claims{}, ErrOIDCState
 	}
+	release, err := o.reserve()
+	if err != nil {
+		return Claims{}, err
+	}
+	defer release()
 	d, err := o.discover(ctx)
 	if err != nil {
 		return Claims{}, err
@@ -197,8 +235,10 @@ type jwtClaims struct {
 	NotBefore float64         `json:"nbf"`
 	Nonce     string          `json:"nonce"`
 	Email     string          `json:"email"`
-	Username  string          `json:"preferred_username"`
-	Name      string          `json:"name"`
+	// Any type, so that only a JSON boolean counts: the string "true" does not.
+	EmailVerified any    `json:"email_verified"`
+	Username      string `json:"preferred_username"`
+	Name          string `json:"name"`
 	// Entra ID's stable per-tenant object id; the subject is only unique per application.
 	OID string `json:"oid"`
 }
@@ -255,13 +295,16 @@ func (o *OIDC) verifyIDToken(ctx context.Context, raw, nonce string) (Claims, er
 		subject = c.OID
 	}
 	email := c.Email
+	// email_verified speaks about the email claim only, never about preferred_username.
+	verified, _ := c.EmailVerified.(bool)
+	verified = verified && c.Email != ""
 	if email == "" && strings.Contains(c.Username, "@") {
 		email = c.Username
 	}
 	if subject == "" {
 		return Claims{}, fmt.Errorf("%w: no subject", ErrOIDCToken)
 	}
-	return Claims{Issuer: c.Issuer, Subject: subject, Email: email, Name: c.Name}, nil
+	return Claims{Issuer: c.Issuer, Subject: subject, Email: email, EmailVerified: verified, Name: c.Name}, nil
 }
 
 // audienceHas accepts "aud" as a string or a list.
@@ -293,6 +336,10 @@ func (o *OIDC) discover(ctx context.Context) (*discovery, error) {
 	}
 	if d.Issuer != o.cfg.Issuer || d.AuthorizationEndpoint == "" || d.TokenEndpoint == "" || d.JWKSURI == "" {
 		return nil, errors.New("identity provider discovery document does not match the configured issuer")
+	}
+	// The client secret goes to the token endpoint, and the signing keys come from the key address.
+	if !isHTTPS(d.TokenEndpoint) || !isHTTPS(d.JWKSURI) {
+		return nil, errors.New("identity provider token and key addresses must be https")
 	}
 	o.discovery = &d
 	return o.discovery, nil

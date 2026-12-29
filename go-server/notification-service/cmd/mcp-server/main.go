@@ -6,6 +6,8 @@
 //
 //	AGENTPULSE_URL      the service address, for example https://agentpulse.example.com
 //	AGENTPULSE_API_KEY  the API key the tools act with
+//
+// AGENTPULSE_API_KEY_FILE can name a file that holds the key, in place of AGENTPULSE_API_KEY.
 package main
 
 import (
@@ -16,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/agentpulse/notification-service/pkg/config"
 	"github.com/agentpulse/notification-service/pkg/mcp"
 )
 
@@ -27,7 +30,7 @@ var version = "dev"
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	backend, err := mcp.NewHTTPBackend(os.Getenv("AGENTPULSE_URL"), os.Getenv("AGENTPULSE_API_KEY"))
+	backend, err := newBackend()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mcp-server:", err)
 		os.Exit(2)
@@ -36,6 +39,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, "mcp-server:", err)
 		os.Exit(1)
 	}
+}
+
+// newBackend builds the client of the service from the environment.
+func newBackend() (*mcp.HTTPBackend, error) {
+	key, err := config.Secret("AGENTPULSE_API_KEY")
+	if err != nil {
+		return nil, err
+	}
+	return mcp.NewHTTPBackend(os.Getenv("AGENTPULSE_URL"), key)
 }
 
 // serve answers each line of in on out until in ends or ctx is cancelled.

@@ -2,14 +2,14 @@
 
 Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each phase is one PR. The PR targets `master`. Work stops after each phase for review.
 
-**State (2026-12-28): phases 47g and 47h are merged. Phase 47a is built and waits for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
+**State (2026-12-29): phases 47a, 47g and 47h are merged. Phase 47d is built and waits for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
 
 | Phase | Scope | Services | Status |
 |---|---|---|---|
-| 47a | Password reset and email verification | Go, console | built. Waits for review (branch `feature/m47a-password-reset`) |
+| 47a | Password reset and email verification | Go, console | merged (PR #97) |
 | 47b | The same in Java | Java | not started |
 | 47c | Single sign-on in Java | Java | not started |
-| 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | not started. Needs the Slack app scope (owner action D2) |
+| 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | built. Waits for review (branch `feature/m47d-address-resolution`). Needs the Slack app scope (owner action D2) |
 | 47e | Personal digests on each person's schedule | Go | not started |
 | 47f | App users' preferences and digests | Go | waits for Taskify (D6) |
 | 47g | Component test harness for the console | console | merged |
@@ -172,6 +172,62 @@ Results on 2026-12-28:
 
 ---
 
+## Phase 47d: what was built
+
+### Goals
+- One resolver finds the address of a person at the time of sending. Nothing stores it.
+- A signed-in person can see where their personal messages go, and can send a test message.
+- No service sends a personal job to the workspace targets.
+
+### What was built
+- **`pkg/recipients`:** `Resolver` for console people and app users, and `Personal` for the two routes.
+- **Dispatcher:** each job with a recipient uses the resolver.
+- **Slack:** `SlackBotProvider.ByEmail` (`users.lookupByEmail`). The process keeps each answer for one hour.
+- **Setting:** `PERSONAL_DELIVERY=off|on`, default `off`.
+- **Routes:** `GET /api/me/delivery` and `POST /api/me/delivery/test`.
+- **Java:** the claim of the delivery queue skips a job with a `recipient_id`, in PostgreSQL and in memory.
+
+### Database changes
+None.
+
+### Decisions made while building
+- **An account that can receive messages.** The account must be active and approved. With `AUTH_EMAIL_VERIFICATION=required`, the address must also be verified (decision D1). This applies to email and to Slack.
+- **Java job record.** `Delivery.Job` has a new field `recipientId`, so that the memory store can obey the same rule.
+- **Test limit.** The limit of one test in 10 seconds is in the process.
+- **Error texts.** The plan text `person has no <channel> address` replaces the two older texts for app users.
+
+### Tests
+- Unit tests in `pkg/recipients`, `pkg/delivery`, `pkg/server` and `pkg/config`, and in Java `DeliveryTest`.
+- Java `PostgresRecipientJobsTest` against PostgreSQL 16. It fails without the filter.
+- Results before the merge of `master`: all Go packages pass, total coverage 83.0%. `golangci-lint` reports 0 issues. The strict documentation build passes.
+- Java: 644 tests, 0 failures, 5 skipped. The coverage checks pass.
+- After the changes for decisions D3 to D5 (2026-12-29): all Go packages pass, total coverage 83.0%. `golangci-lint` reports 0 issues. The `delivery` integration tests pass on PostgreSQL 16.
+- After the merge of PR #96 to #98 and the change for decision D1: all Go packages pass, total coverage 83.1%. `golangci-lint` reports 0 issues. The `delivery` and `recipients` integration test commands pass.
+- Not run: `-race` (this machine has no C compiler).
+- `TestPersonalDeliveryTestReachesThePersonAndLeavesCriticalInline` shows that a critical event is delivered inline at the same time.
+- No contract file: the routes are Go only.
+
+### Owner decisions (2026-12-28)
+| # | Decision |
+|---|---|
+| D1 | After PR #97 (47a) and this PR are both merged, personal messages go only to verified addresses when `AUTH_EMAIL_VERIFICATION=required`. Built on 2026-12-29, after the merge of PR #97. |
+| D2 | The limit of one test message in 10 seconds in each process is accepted. |
+| D3 | Three more tests are necessary before the merge: `TestCriticalSendNeverWaitsForAPersonLookup`, `TestCriticalIsDeliveredWhileTheDispatcherIsBlockedOnAPersonalJob` and `TestPostgresWorkspaceJobHasNullRecipient`. |
+| D4 | The rollback procedure in `deployment.md` deletes the `dead` personal jobs before a rollback. |
+| D5 | With `DISPATCHER_ENABLED=false`, the test route answers `503`, not `202`. |
+
+These numbers are for the decisions about PR #99. They are not the D1 to D5 of the plan.
+
+### Not done in this phase
+- No check against the real Slack API or a real mail server.
+
+### Review checklist
+- [ ] Add the scope `users:read.email` to the Slack app.
+- [ ] Set `PERSONAL_DELIVERY=on` on a test deployment. Send a test message.
+- [ ] With `required`, an unverified person gets no personal message.
+
+---
+
 ## Milestone 47 phases not yet built
 
-47b to 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.
+47b, 47c, 47e, 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.

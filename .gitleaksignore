@@ -24,3 +24,5 @@ cdfbf502b763c43723f43150d3c36f972b67da10:docs/milestones/milestone-46.md:curl-au
 # Fake sentinel values in the 45h start-up log tests. The tests prove that these values never appear in a log line.
 e97fa2ff8da64737c83bbc35d5c473e0421c8b67:go-server/notification-service/pkg/server/auth_setup_test.go:generic-api-key:18
 e97fa2ff8da64737c83bbc35d5c473e0421c8b67:java-server/notification-service/src/test/java/com/agentpulse/notification/application/AccountsTest.java:generic-api-key:303
+# The longer fake sentinel key of the same Java start-up log test (45g: the old one was under 32 characters).
+92c77a278db68c95bc32baa7087050b69b2b4f41:java-server/notification-service/src/test/java/com/agentpulse/notification/application/AccountsTest.java:generic-api-key:303

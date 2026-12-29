@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,12 +52,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(explainPrefix, protected(s.explainHandler))
 	mux.Handle(attentionStatusPath, protected(s.attentionStatusHandler))
 	mux.Handle(mePreferencesPath, protected(s.mePreferencesHandler))
+	mux.Handle(meDeliveryPath, protected(s.meDeliveryHandler))
+	mux.Handle(meDeliveryTestPath, protected(s.meDeliveryTestHandler))
 	mux.Handle(apiEventsPath, protected(s.rateLimited(groupEvents, s.apiEventsHandler)))
 	mux.Handle(mcpPath, protected(s.rateLimited(groupMCP, s.mcpHandler)))
 	// One closure for both patterns, so a run and the list share a bucket.
 	traces := s.rateLimited(groupTraces, s.tracesHandler)
 	mux.Handle(tracesPrefix, protected(traces))
 	mux.Handle(tracesPrefix+"/", protected(traces))
+	mux.Handle(agentsPrefix, protected(s.agentsHandler))
 	mux.Handle(learningPrefix, protected(s.learningHandler))
 	mux.Handle(learningPrefix+"/", protected(s.learningHandler))
 	mux.Handle(adjustmentsPrefix, protected(s.adjustmentsHandler))
@@ -111,7 +115,17 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle(apidocs.DocsPath+"/", docs)
 		mux.Handle(apidocs.SpecPath, docs)
 	}
-	return requestIDMiddleware(s.tracer.Middleware(traceRoute, mux))
+	// A path under /api/agents/ holds an agent name. The mux would redirect a name such as ".."
+	// to a clean path, so these paths go to the handler as they are, and it refuses the name.
+	agentItem := protected(s.agentsHandler)
+	routes := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, agentsPrefix+"/") {
+			agentItem.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	return requestIDMiddleware(s.tracer.Middleware(traceRoute, routes))
 }
 
 // Run serves HTTP until ctx is cancelled, then shuts down gracefully,

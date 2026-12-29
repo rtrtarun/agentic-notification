@@ -394,6 +394,22 @@ func Migrate(ctx context.Context, db Execer) error {
 		// 45a), written by pkg/event for pkg/pipeline. NULL for every other row. decision_status has
 		// no CHECK constraint, so the new value needs none; the Java service does not name the column.
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ`,
+
+		// Registered agents per tenant (milestone 50b), owned by pkg/agents. The list is only
+		// descriptive: ingestion does not read it. The Java service does not name this table.
+		`CREATE TABLE IF NOT EXISTS agents (
+			tenant_id    TEXT NOT NULL DEFAULT 'default',
+			name         TEXT NOT NULL,
+			display_name TEXT NOT NULL DEFAULT '',
+			owner        TEXT NOT NULL DEFAULT '',
+			team         TEXT NOT NULL DEFAULT '',
+			description  TEXT NOT NULL DEFAULT '',
+			status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+			created_by   TEXT NOT NULL DEFAULT '',
+			created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (tenant_id, name)
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
