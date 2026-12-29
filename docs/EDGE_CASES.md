@@ -114,6 +114,9 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-82 | A request tries to make a locked rule through the API. | The service refuses. | `TestCreateCannotForgeALockedRule` |
 | EC-83 | The API reference is off. | `/docs` and `/openapi.json` answer `404`. | `TestAPIDocsAreOffByDefault` |
 | EC-84 | A route exists but is not in the API description. | CI fails. | `TestEveryRouteIsDocumented` |
+| EC-85 | The identity provider does not say that the email is verified. | No account is linked or made. A linked identity signs in. | `TestSingleSignOnNeedsAVerifiedEmail` |
+| EC-86 | Four sign-ins wait for a slow identity provider, and one more arrives. | It gets `503` at once. | `TestTheFifthWaitingSignInGets503AtOnce` |
+| EC-87 | The discovery document gives an `http` token address. | The sign-in fails. | `TestTokenAndKeyAddressesMustBeHTTPS` |
 
 ## How to add a case
 

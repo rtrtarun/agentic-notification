@@ -1125,6 +1125,7 @@ paths:
       responses:
         '302': {description: Go to the identity provider.}
         '404': {description: Single sign-on is not configured.}
+        '503': {description: Four sign-ins already wait for the identity provider.}
   /api/auth/oidc/callback:
     get:
       tags: [Accounts]
@@ -1133,6 +1134,7 @@ paths:
       responses:
         '302': {description: Signed in. Go to the console.}
         '400': {description: The sign-in state is not correct.}
+        '503': {description: Four sign-ins already wait for the identity provider.}
   /api/auth/logout:
     post:
       tags: [Accounts]

@@ -22,6 +22,9 @@ const (
 	oidcCookie    = "attn_oidc"
 	csrfHeader    = "X-CSRF-Token"
 	apiKeyLabel   = "api-key"
+
+	errSignInBusy           = "too many sign-ins wait for the identity provider; start the sign-in again in a moment"
+	signInRetryAfterSeconds = "5"
 )
 
 type principalKey struct{}
@@ -288,6 +291,10 @@ func (s *Server) oidcStartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authURL, tx, err := s.oidc.Begin(r.Context())
+	if errors.Is(err, auth.ErrOIDCBusy) {
+		s.writeSignInBusy(w, r)
+		return
+	}
 	if err != nil {
 		s.logFor(r.Context()).Error("sso start failed", "error", err)
 		s.redirectToConsole(w, r, "failed")
@@ -325,12 +332,16 @@ func (s *Server) oidcCallbackHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims, err := s.oidc.Complete(r.Context(), tx, q.Get("state"), q.Get("code"))
+	if errors.Is(err, auth.ErrOIDCBusy) {
+		s.writeSignInBusy(w, r)
+		return
+	}
 	if err != nil {
 		s.logFor(r.Context()).Warn("sso sign-in rejected", "error", err)
 		s.redirectToConsole(w, r, "failed")
 		return
 	}
-	token, sess, _, err := s.auth.LoginFederated(r.Context(), claims.Issuer, claims.Subject, claims.Email, claims.Name, s.cfg.OIDCAllowedDomains, clientIP(r))
+	token, sess, _, err := s.auth.LoginFederated(r.Context(), claims.Issuer, claims.Subject, claims.Email, claims.EmailVerified, claims.Name, s.cfg.OIDCAllowedDomains, clientIP(r))
 	if err != nil {
 		if !errors.Is(err, auth.ErrNotAllowed) {
 			s.logFor(r.Context()).Error("sso login failed", "error", err)
@@ -340,6 +351,13 @@ func (s *Server) oidcCallbackHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setSessionCookie(w, r, token, sess.ExpiresAt)
 	s.redirectToConsole(w, r, "")
+}
+
+// writeSignInBusy refuses a sign-in at once, because too many already wait for the provider.
+func (s *Server) writeSignInBusy(w http.ResponseWriter, r *http.Request) {
+	s.logFor(r.Context()).Warn("sso sign-in refused", "error", auth.ErrOIDCBusy)
+	w.Header().Set("Retry-After", signInRetryAfterSeconds)
+	util.WriteJSON(w, http.StatusServiceUnavailable, util.ErrorResponse{Error: errSignInBusy})
 }
 
 // redirectToConsole sends the browser back to the console, with a plain outcome word and no detail.

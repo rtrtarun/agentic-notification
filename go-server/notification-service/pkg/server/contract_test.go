@@ -3,12 +3,17 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -94,16 +99,72 @@ func TestContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var idp *http.Client
+			if bytes.Contains(raw, []byte(fakeIssuer)) {
+				provider := startFakeIssuer(t)
+				idp = provider.Client()
+				raw = bytes.ReplaceAll(raw, []byte(fakeIssuer), []byte(provider.URL))
+			}
 			var file contractFile
 			if err := json.Unmarshal(raw, &file); err != nil {
 				t.Fatalf("parse %s: %v", path, err)
 			}
-			runContractFile(t, file)
+			runContractFile(t, file, idp)
 		})
 	}
 }
 
-func newContractServer(t *testing.T, env map[string]string) http.Handler {
+// fakeIssuer stands, in a file's settings and expectations, for the address of the fake identity
+// provider that the runner starts.
+const fakeIssuer = "{{fakeIssuer}}"
+
+// startFakeIssuer serves a discovery document, signing keys and tokens. It is https, as the service
+// requires. An authorization code "<subject>~<email>~<claim>" gives a signed ID token. <claim> sets
+// email_verified: "true" and "false" are booleans, "string" is the text "true", "none" leaves it out.
+// The token endpoint refuses each other code. See docs/contract/README.md.
+func startFakeIssuer(t *testing.T) *httptest.Server {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer": srv.URL, "authorization_endpoint": srv.URL + "/authorize",
+			"token_endpoint": srv.URL + "/token", "jwks_uri": srv.URL + "/keys",
+		})
+	})
+	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{"kty": "RSA", "kid": "k1",
+			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes())}}})
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(r.PostFormValue("code"), "~")
+		if len(parts) != 3 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		claims := map[string]any{"iss": srv.URL, "aud": "contract-client", "sub": parts[0], "email": parts[1],
+			"nonce": "contract-nonce", "exp": time.Now().Add(time.Hour).Unix()}
+		if v, ok := map[string]any{"true": true, "false": false, "string": "true"}[parts[2]]; ok {
+			claims["email_verified"] = v
+		}
+		header, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": "k1"})
+		body, _ := json.Marshal(claims)
+		signing := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(body)
+		sum := sha256.Sum256([]byte(signing))
+		sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": signing + "." + base64.RawURLEncoding.EncodeToString(sig)})
+	})
+	srv = httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newContractServer(t *testing.T, env map[string]string, idp *http.Client) http.Handler {
 	t.Helper()
 	t.Setenv("API_KEY", contractKey)
 	t.Setenv("GITHUB_WEBHOOK_SECRET", contractSecret)
@@ -128,11 +189,14 @@ func newContractServer(t *testing.T, env map[string]string) http.Handler {
 		t.Fatalf("NewServer: %v", err)
 	}
 	t.Cleanup(func() { _ = s.closeAll() })
+	if s.oidc != nil && idp != nil {
+		s.oidc.WithHTTPClient(idp) // trusts the fake provider's certificate
+	}
 	return s.Handler()
 }
 
-func runContractFile(t *testing.T, file contractFile) {
-	handler := newContractServer(t, file.Env)
+func runContractFile(t *testing.T, file contractFile, idp *http.Client) {
+	handler := newContractServer(t, file.Env, idp)
 	vars := map[string]string{}
 	lastStep := time.Now().UTC()
 	for _, step := range file.Steps {
