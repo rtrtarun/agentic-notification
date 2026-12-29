@@ -127,10 +127,10 @@ The changes are additive and you can run them again.
 - The retention loop deletes tokens that were used or expired more than seven days ago. It does this also when event retention is off.
 
 ### Decisions made while building
-- **A new verification link goes to a pending account.** The plan says that pending accounts get no mail. A new sign-up is pending, so this rule applies only to reset links.
+- **Pending accounts get mail.** The plan says that they get no mail. A new sign-up is pending, so it must get the verification link. It can also get a reset link (decision C1).
 - **The account search runs after the answer.** The plan moves only the send. This change also makes the answer time the same.
 - **Two new store operations change one field each.** `SetPassword` and `SetEmailVerified` prevent a lost update from an admin edit. `UpdateUser` does not change `email_verified`.
-- **The mail limit is in the database.** It holds with more than one replica. It counts reset and verification mails together.
+- **The mail limit is in the database.** It holds with more than one replica. It counts the reset mails and the verification mails separately (decision C1).
 - **The service ignores `required` without mail settings.** The plan says that both features are off. The service writes a warning at start-up.
 - **Account mail has no agent footer** in SMTP messages.
 - **The console shows a badge** "Email not verified" on the Users screen.
@@ -153,15 +153,21 @@ Results on 2026-12-28:
 - The Java service (phase 47b).
 - Translations of the new text (phase 47j).
 
-### Open questions
-1. A verification link proves the address. It does not prove who chose the password. A person can sign up with the address of another person. The admin approval stays necessary. Is more protection necessary?
-2. An admin approval does not verify the address. With `required`, an approved but unverified person cannot sign in. Is that correct?
-3. The limit for each address uses the connecting address. Behind a proxy, all people share one limit.
+### Owner decisions (2026-12-28)
+- **C1: no more protection against a sign-up with the address of a different person now.** The condition: the owner of the mailbox can take the account back with a password reset.
+  - The first build did not do this. A pending account got no reset mail, and a reset did not verify the address.
+  - Now a pending account can reset its password. A reset marks the address as verified, stops the old password and ends all sessions.
+  - Disabled and rejected accounts cannot reset.
+  - Each purpose now has its own limit of three mails in one hour. Thus requests for verification links cannot stop a reset mail.
+  - Tests: `TestResetGivesASquattedAccountBackToTheMailboxOwner` and `TestResetEndsTheSessionOfASquatter`.
+- **C2: an admin approval does not verify the address.** This is correct. No change.
+- **C3: the limits for each client address.** After this phase and phase 45c (trusted proxy, PR #104) are merged, the 47a limits use the client address from 45c. This is not built yet. Until then, all people behind a proxy share one limit.
 
 ### Review checklist
 - [ ] With Mailpit, a reset link sets a new password and ends old sessions.
 - [ ] A second use of the link gets `400`.
 - [ ] With `required`, a new sign-up cannot sign in before the link.
+- [ ] Sign up with an address, then reset its password. The first password does not work.
 - [ ] An unknown email and a known email get the same answer.
 
 ---

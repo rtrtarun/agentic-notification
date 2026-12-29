@@ -11,6 +11,8 @@ People: accounts, passwords, sessions, roles, sign-in throttling, an audit trail
 - Account links (milestone 47a): `RequestReset`, `ConfirmReset`, `RequestVerification`, `Verify` and `PurgeTokens`. `WithAccountMail` turns them on.
   - The table `auth_tokens` holds the SHA-256 of each token. A token works one time. A reset link works for 30 minutes and a verification link for 48 hours.
   - A new reset link cancels the older reset links of the account.
+  - A pending account can reset its password. A reset marks the address as verified and ends all sessions.
+  - An account gets a maximum of three mails of each purpose in one hour.
   - The answer to a request is the same for each email. The service finds the account and sends the mail after the answer.
 - `Mailer` and `MailSender` send account mail. `MailSender` uses one goroutine, a buffer of 100 and a time limit of 10 seconds. `Close` empties the buffer.
   - `pkg/server` connects `Mailer` to the email provider. Account mail is not an event and does not use the pipeline.

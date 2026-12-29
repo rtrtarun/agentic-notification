@@ -196,9 +196,11 @@ Set `AUTH_BOOTSTRAP_EMAIL` and `AUTH_BOOTSTRAP_PASSWORD` once to create the firs
 2. Search the logs for `account mail failed`. The line shows the `stage` and, for SMTP, the `smtp_code`.
 3. Search the logs for `account mail dropped`. It shows that too many mails wait.
 4. Examine the SMTP or Novu settings. Send a test on the Channels screen.
-5. Tell the person to wait one hour. An account gets a maximum of three account mails in one hour.
+5. Tell the person to wait one hour. An account gets a maximum of three reset mails and three verification mails in one hour.
 
-The service sends no mail to a disabled or rejected account. It sends no reset mail to a pending account or to a single sign-on account. The request answers `202` in all these cases.
+The service sends no mail to a disabled or rejected account. It sends no reset mail to a single sign-on account. The request answers `202` in all these cases.
+
+A person can find that a different person made an account with their address. Tell the person to use "Forgot your password?". The reset gives the account to the owner of the mailbox. Examine the request before you approve it.
 
 With `AUTH_EMAIL_VERIFICATION=required`, a person without the mail stays `unverified`. Set the value to `off` to let approved people sign in.
 

@@ -22,7 +22,8 @@ const (
 	ResetTokenTTL = 30 * time.Minute
 	// VerifyTokenTTL is how long an email verification link works.
 	VerifyTokenTTL = 48 * time.Hour
-	// MailsPerHour is the maximum number of account mails that one account gets in one hour.
+	// MailsPerHour is the maximum number of mails of one purpose that one account gets in one hour.
+	// Thus requests for verification links cannot stop a password reset.
 	// The service ignores more requests and tells nobody.
 	MailsPerHour = 3
 	// TokenRetention is the time that the store keeps a used or expired token.
@@ -144,8 +145,15 @@ func (s *Service) countRequest(l *Limiter, ip string) error {
 	return nil
 }
 
-// mailReset sends a reset link. It sends nothing to an unknown, disabled, pending or rejected account.
-// It also sends nothing to an account without a password (single sign-on only).
+// canReset tells if a password reset can change the account. A pending account can reset.
+// Thus the owner of a mailbox can take back an account that a different person made with that address.
+// A disabled or rejected account and an account without a password (single sign-on only) cannot reset.
+func canReset(u User) bool {
+	return !u.Disabled && u.Status != StatusRejected && u.PasswordHash != ""
+}
+
+// mailReset sends a reset link. It sends nothing to an unknown address.
+// It also sends nothing to an account that canReset refuses.
 func (s *Service) mailReset(ctx context.Context, email string) error {
 	u, err := s.store.UserByEmail(ctx, email)
 	if errors.Is(err, ErrNotFound) {
@@ -154,7 +162,7 @@ func (s *Service) mailReset(ctx context.Context, email string) error {
 	if err != nil {
 		return err
 	}
-	if !u.Active() || u.PasswordHash == "" {
+	if !canReset(u) {
 		return nil
 	}
 	token, err := s.issueToken(ctx, u.ID, PurposeResetPassword, ResetTokenTTL, true)
@@ -208,6 +216,7 @@ func (s *Service) issueToken(ctx context.Context, userID, purpose string, ttl ti
 }
 
 // ConfirmReset sets a new password with a reset token and ends all sessions of the person.
+// The link proves the address, so the account becomes verified. An admin approval stays necessary.
 // If the password does not obey the rules, the token stays usable.
 func (s *Service) ConfirmReset(ctx context.Context, token, password, ip string) error {
 	if !s.PasswordResetEnabled() {
@@ -223,7 +232,7 @@ func (s *Service) ConfirmReset(ctx context.Context, token, password, ip string) 
 	if err != nil {
 		return err
 	}
-	if !u.Active() || u.PasswordHash == "" {
+	if !canReset(u) {
 		return ErrInvalidLink
 	}
 	hash, err := HashPassword(password)
@@ -235,6 +244,10 @@ func (s *Service) ConfirmReset(ctx context.Context, token, password, ip string) 
 	}
 	if err := s.store.DeleteUserSessions(ctx, u.ID); err != nil {
 		return fmt.Errorf("end sessions after a password reset: %w", err)
+	}
+	// The password and the sessions change first. A failure here leaves no access for an old password.
+	if err := s.store.SetEmailVerified(ctx, u.ID); err != nil {
+		return fmt.Errorf("mark the email verified after a password reset: %w", err)
 	}
 	s.audit(ctx, u.Email, "password_reset", u.ID, ip, "")
 	return nil

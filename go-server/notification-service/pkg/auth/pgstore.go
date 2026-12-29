@@ -233,8 +233,8 @@ func (p *PostgresStore) IssueToken(ctx context.Context, issue TokenIssue) (bool,
 		return false, fmt.Errorf("lock user for a token: %w", err)
 	}
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM auth_tokens WHERE user_id = $1 AND created_at > $2`,
-		t.UserID, issue.Since).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM auth_tokens WHERE user_id = $1 AND purpose = $2 AND created_at > $3`,
+		t.UserID, t.Purpose, issue.Since).Scan(&n); err != nil {
 		return false, fmt.Errorf("count tokens: %w", err)
 	}
 	if n >= issue.Max {

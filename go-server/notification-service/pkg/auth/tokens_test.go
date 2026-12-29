@@ -131,7 +131,7 @@ func TestResetMailGoesOnlyToAccountsThatCanUseIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, email := range []string{"unknown@corp.com", " Active@Corp.com ", "disabled@corp.com", "rejected@corp.com", "pending@corp.com", "sso@corp.com", strings.Repeat("a", 400)} {
+	for _, email := range []string{"unknown@corp.com", " Active@Corp.com ", "disabled@corp.com", "rejected@corp.com", "sso@corp.com", strings.Repeat("a", 400)} {
 		if err := f.s.RequestReset(ctx, email, "ip"); err != nil {
 			t.Fatalf("%s: %v", email, err)
 		}
@@ -141,6 +141,92 @@ func TestResetMailGoesOnlyToAccountsThatCanUseIt(t *testing.T) {
 		t.Fatalf("mails = %+v, want one to the active account", mails)
 	}
 	tokenIn(t, mails[0], "reset-password")
+}
+
+// Person A signs up with the address of person B and does not verify it. B takes the account back.
+func TestResetGivesASquattedAccountBackToTheMailboxOwner(t *testing.T) {
+	const squatterPass, ownerPass = "the password of person A", "the password of person B"
+	for name, required := range map[string]bool{"verification required": true, "verification off": false} {
+		required := required
+		t.Run(name, func(t *testing.T) {
+			f := newMailFixture(t, required)
+			ctx := context.Background()
+			if err := f.s.SignUp(ctx, "b@corp.com", "A", squatterPass, "ip-a"); err != nil {
+				t.Fatal(err)
+			}
+			sent := 0
+			if required {
+				sent = 1
+				f.wait(t, sent)
+				// A cannot use the limit of verification mails to stop the reset mail of B.
+				for i := 0; i < MailsPerHour+1; i++ {
+					if err := f.s.RequestVerification(ctx, "b@corp.com", "ip-a"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				sent = MailsPerHour
+				f.wait(t, sent)
+			}
+			if err := f.s.RequestReset(ctx, "b@corp.com", "ip-b"); err != nil {
+				t.Fatal(err)
+			}
+			token := tokenIn(t, f.wait(t, sent+1), "reset-password")
+			if err := f.s.ConfirmReset(ctx, token, ownerPass, "ip-b"); err != nil {
+				t.Fatal(err)
+			}
+			u, err := f.store.UserByEmail(ctx, "b@corp.com")
+			if err != nil || !u.EmailVerified || u.Status != StatusPending {
+				t.Fatalf("after the reset: %+v %v, want verified and pending", u, err)
+			}
+			if _, _, _, err := f.s.Login(ctx, "b@corp.com", squatterPass, "ip-a"); !errors.Is(err, ErrInvalidCredentials) {
+				t.Fatalf("the password of A: %v", err)
+			}
+			if _, _, _, err := f.s.Login(ctx, "b@corp.com", ownerPass, "ip-b"); !errors.Is(err, ErrPendingApproval) {
+				t.Fatalf("the password of B: %v, want pending", err)
+			}
+		})
+	}
+}
+
+// An admin approved the account of A, and A has a session. The reset of B ends it.
+func TestResetEndsTheSessionOfASquatter(t *testing.T) {
+	f := newMailFixture(t, true)
+	ctx := context.Background()
+	if err := f.s.SignUp(ctx, "b@corp.com", "A", goodPass, "ip-a"); err != nil {
+		t.Fatal(err)
+	}
+	f.wait(t, 1)
+	u, err := f.store.UserByEmail(ctx, "b@corp.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := StatusActive
+	if _, err := f.s.UpdateUser(ctx, "admin", u.ID, UserPatch{Status: &active}); err != nil {
+		t.Fatal(err)
+	}
+	// A can sign in to an unverified account only while verification is off.
+	f.s.mail.RequireVerification = false
+	session, _, _, err := f.s.Login(ctx, "b@corp.com", goodPass, "ip-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.mail.RequireVerification = true
+
+	if err := f.s.RequestReset(ctx, "b@corp.com", "ip-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.ConfirmReset(ctx, tokenIn(t, f.wait(t, 2), "reset-password"), newPass, "ip-b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.Authenticate(ctx, session); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("the session of A: %v", err)
+	}
+	if _, _, _, err := f.s.Login(ctx, "b@corp.com", goodPass, "ip-a"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("the password of A: %v", err)
+	}
+	if _, _, got, err := f.s.Login(ctx, "b@corp.com", newPass, "ip-b"); err != nil || !got.EmailVerified {
+		t.Fatalf("B signs in: %+v %v", got, err)
+	}
 }
 
 func TestPasswordReset(t *testing.T) {

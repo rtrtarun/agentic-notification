@@ -252,7 +252,10 @@ func tokenContract(t *testing.T, s Store) {
 	issue("r2", "u-admin", PurposeResetPassword, contractNow.Add(time.Minute), time.Hour, true)
 	refused("r1", PurposeResetPassword, contractNow.Add(time.Minute), "a voided token")
 
-	// The limit counts the two purposes and cancelled tokens. It resets after the window.
+	// The limit counts cancelled tokens and counts each purpose alone. It resets after the window.
+	if !issue("r2b", "u-admin", PurposeResetPassword, contractNow.Add(90*time.Second), time.Hour, false) {
+		t.Fatal("a verification token must not use the reset limit")
+	}
 	if issue("r3", "u-admin", PurposeResetPassword, contractNow.Add(2*time.Minute), time.Hour, true) {
 		t.Fatal("a fourth mail within the hour must be refused")
 	}

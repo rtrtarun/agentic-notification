@@ -98,7 +98,7 @@ type Store interface {
 	// SetEmailVerified marks the email address of an account as verified.
 	SetEmailVerified(ctx context.Context, userID string) error
 
-	// IssueToken saves a token in one step, if the account is below its limit.
+	// IssueToken saves a token in one step, if the account is below its limit for that purpose.
 	// At the limit, it saves nothing and returns false.
 	IssueToken(ctx context.Context, issue TokenIssue) (bool, error)
 	// ConsumeToken uses a token of that purpose one time and returns its user id.
@@ -345,7 +345,7 @@ func (m *MemoryStore) IssueToken(_ context.Context, issue TokenIssue) (bool, err
 	}
 	n := 0
 	for _, other := range m.tokens {
-		if other.UserID == t.UserID && other.CreatedAt.After(issue.Since) {
+		if other.UserID == t.UserID && other.Purpose == t.Purpose && other.CreatedAt.After(issue.Since) {
 			n++
 		}
 	}
