@@ -24,16 +24,57 @@ This page is the full list for the Go service. Production values are in the [dep
 | `OVERRIDES_ADMIN_ONLY` | `false` | Limits creating always and never notify overrides to admins |
 | `API_DOCS_ENABLED` | `false` | `true` serves the interactive API reference at `/docs` and the OpenAPI description at `/openapi.json`, with no key. Docker Compose turns it on. The pages describe the API and hold no data; leave it off on a public production service |
 
+## Secrets from files (milestone 45g)
+
+Each secret setting also accepts `<NAME>_FILE`. Its value is the path of a file that holds the secret. This is the convention of Docker and Kubernetes secret mounts.
+
+| Setting | File form | Services |
+|---|---|---|
+| `ACTIONS_CALLBACK_SECRET` | `ACTIONS_CALLBACK_SECRET_FILE` | Go |
+| `AGENTPULSE_API_KEY` | `AGENTPULSE_API_KEY_FILE` | `cmd/mcp-server` |
+| `ACTIONS_SIGNING_SECRET` | `ACTIONS_SIGNING_SECRET_FILE` | Go |
+| `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY_FILE` | Go |
+| `API_KEY` | `API_KEY_FILE` | Go and Java |
+| `AUTH_BOOTSTRAP_PASSWORD` | `AUTH_BOOTSTRAP_PASSWORD_FILE` | Go and Java |
+| `AUTH_SECRET` | `AUTH_SECRET_FILE` | Go |
+| `AWS_ACCESS_KEY_ID` | `AWS_ACCESS_KEY_ID_FILE` | Go and Java |
+| `AWS_SECRET_ACCESS_KEY` | `AWS_SECRET_ACCESS_KEY_FILE` | Go and Java |
+| `AWS_SESSION_TOKEN` | `AWS_SESSION_TOKEN_FILE` | Go and Java |
+| `DATABASE_URL` | `DATABASE_URL_FILE` | Go and Java |
+| `GITHUB_WEBHOOK_SECRET` | `GITHUB_WEBHOOK_SECRET_FILE` | Go and Java |
+| `NOVU_API_KEY` | `NOVU_API_KEY_FILE` | Go and Java |
+| `OIDC_CLIENT_SECRET` | `OIDC_CLIENT_SECRET_FILE` | Go |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `OTEL_EXPORTER_OTLP_HEADERS_FILE` | Go and Java |
+| `REDIS_URL` | `REDIS_URL_FILE` | Go and Java |
+| `SLACK_BOT_TOKEN` | `SLACK_BOT_TOKEN_FILE` | Go |
+| `SLACK_WEBHOOK_URL` | `SLACK_WEBHOOK_URL_FILE` | Go and Java |
+| `SMS_HTTP_HEADERS` | `SMS_HTTP_HEADERS_FILE` | Go and Java |
+| `SMTP_PASSWORD` | `SMTP_PASSWORD_FILE` | Go and Java |
+| `TEAMS_WEBHOOK_URL` | `TEAMS_WEBHOOK_URL_FILE` | Go and Java |
+
+Rules:
+
+- The service removes one trailing newline from the content of the file.
+- The service refuses to start if you set a setting and its `_FILE` form. An empty variable counts as unset.
+- The service refuses to start if it cannot read the file, or if the file is empty or has only spaces.
+- The service refuses to start if a secret is `change-me`, the placeholder of the committed examples.
+- The service refuses to start if `DATABASE_URL` or `REDIS_URL` is a URL that does not parse.
+- The service logs a warning if `API_KEY` or `GITHUB_WEBHOOK_SECRET` is `local-dev-key`, `local-dev-webhook-secret` or `contract-key`.
+- The service logs a warning if `SMTP_PASSWORD` is `password`, the default of the Compose files.
+- The service logs a warning if `API_KEY` has fewer than 32 characters.
+- An error or a warning names the setting. It never shows a value or a path.
+- The service reads each file one time, at start-up. Restart the service after a change.
+
 ## Storage and scaling
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | none (in memory) | PostgreSQL connection string. Migrations run at start under an advisory lock. Without it everything is lost on restart |
+| `DATABASE_URL` | none (in memory) | PostgreSQL connection string. Migrations run at start under an advisory lock; the Go service then builds the indexes of the large tables with `CREATE INDEX CONCURRENTLY`. For a managed database use `sslmode=verify-full` (see [deployment](deployment.md#managed-postgresql-and-redis-milestone-49a)). Without it everything is lost on restart |
 | `MIGRATE_ON_START` | `true` | The Go service creates or updates the schema when it starts. Set `false` when the service runs with a database role without DDL rights. Then run `cmd/migrate` with the owner role before each rollout (Go first). See [deployment.md](deployment.md#least-privilege-database-roles-milestone-49h) |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size |
 | `DB_CONN_MAX_LIFETIME` | `30m` | Recycle connections after this long |
 | `EVENT_RETENTION` | `2160h` (90 days) | Events older than this are deleted hourly. `0` disables retention. Keep it at 7 days or more when action links are on. Go and Java both delete (Java since 43a). On a shared database, set the same value on both |
-| `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open |
+| `REDIS_URL` | none (in process) | Shares the dedup window, the attention budget and (Go only) live updates across replicas. Start-up fails if set but unreachable; at run time an outage fails open. `rediss://` uses TLS; both services check the certificate and the host name |
 | `DEDUP_WINDOW` | `10m` | How long a repeated event counts as a duplicate |
 | `RULES_PATH` | built-in rules | YAML policy rules (attention classes are validated) |
 | `CONFIG_REFRESH_INTERVAL` | `10s` | How often a replica reloads the rules, the overrides and (Go only) the workspace preferences from the store. `0` turns the reload off; then a change on one replica reaches the others at their restart. Minimum `1s`. Both services |
@@ -46,7 +87,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `DEFAULT_NOTIFY_EMAIL` | none | The workspace's email recipients, a comma list. Never used for an app tenant's people |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` | none | Email over SMTP |
 | `SMTP_REQUIRE_STARTTLS` | `false` | `true` refuses to send mail over a plaintext connection |
-| `NOVU_API_KEY` | none | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email |
+| `NOVU_API_KEY` | none | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email. A Novu trigger counts only when the reply says that it is `processed` |
 | `NOVU_API_URL` | `https://api.novu.co` | Novu address |
 | `NOVU_WORKFLOW_ID` | `attention-orchestration` | Novu workflow to trigger |
 | `SLACK_WEBHOOK_URL` | none | Slack incoming webhook |
@@ -74,12 +115,14 @@ This page is the full list for the Go service. Production values are in the [dep
 | `ATTENTION_PROVIDER` | `heuristic` | `heuristic`, `ollama` or `claude`. A model that fails falls back to the heuristic; see `GET /api/attention/status`. Tenant (`/v1/`) events always use the heuristic |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | none | When the provider is `ollama` |
 | `ANTHROPIC_API_KEY` | none | Required when the provider is `claude` |
-| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name |
+| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name. The model must accept disabled thinking; see [Language models](deployment.md#language-models-milestone-49b-go-only) |
 | `ATTENTION_TIMEOUT` | `5s` | Deadline for one model call |
 | `ATTENTION_MAX_CALLS_PER_MIN` | `60` | Rate cap on model calls |
 | `ATTENTION_BUDGET_PER_HOUR` | `10` | Standard interruptions per rolling hour; `0` turns the budget off. Events over it are held for the digest, never dropped |
 | `ATTENTION_ASYNC` | `false` | Move the attention step to a background worker, off the ingest path |
 | `ATTENTION_WORKER_INTERVAL` | `2s` | How often that worker polls |
+
+Docker Compose gives these model settings from your shell to the Go service: `ATTENTION_PROVIDER`, `OLLAMA_URL`, `OLLAMA_MODEL`, `ANTHROPIC_API_KEY`, `ATTENTION_MODEL`, `ATTENTION_TIMEOUT` and `ATTENTION_MAX_CALLS_PER_MIN`. An empty value gives the default. [Language models](deployment.md#language-models-milestone-49b-go-only) gives the model choice, the timeout, the spend limit and the live checks.
 
 ### Learning
 
@@ -102,14 +145,18 @@ The API key keeps working alongside accounts.
 |---|---|---|
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | none | Creates the first admin, together, only when no account exists |
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. A sign-up gets no session or data until an admin approves it |
+| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address before sign-in, and personal messages go only to verified addresses. It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. Go only |
+| `PERSONAL_DELIVERY` | `off` | Go only. `on` lets the service create personal jobs for console people (today: the test message). Set it `on` only after all replicas are upgraded. `off` or `on`; other values stop the start |
 | `AUTH_SESSION_TTL` | `12h` | Session length |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false` |
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Put the console and the service on one site and keep `lax` ([one site](deployment.md#console-and-api-on-one-site)). Use `none` only when they are on different sites. `none` forces `Secure`, Safari can still block the cookie, and Go and Java log a warning at start-up |
 | `AUTH_SECRET` | random at each start | Signs single sign-on state. Set it when single sign-on is on, or a sign-in in progress fails across a restart or between replicas |
 | `PUBLIC_URL` | none | The service's own address, for single sign-on redirects |
-| `CONSOLE_URL` | none | Where single sign-on returns the person to |
+| `CONSOLE_URL` | none | The console address. Single sign-on returns the person to it. Password reset and verification links open it. Without it and an email provider, password reset is off. Include the console path, for example `https://console.<domain>/console/` ([console path](deployment.md#console-path-console-or-the-root-path)) |
 | `ENTRA_TENANT_ID` or `OIDC_ISSUER` | none | Single sign-on with Microsoft Entra ID or any OpenID Connect provider |
 | `OIDC_NAME`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_DOMAINS` | none | The provider's label, client, secret and the email domains allowed in |
+
+The provider must send the boolean claim `email_verified` in the ID token. Without it, only identities that are already linked can sign in. No account is linked or made. Microsoft Entra ID normally does not send this claim. No setting turns off this check.
 
 ## App integrations (`/v1/`, Go only)
 
@@ -122,7 +169,7 @@ These are for the [tenant API](app-integration.md). Each secret is at least 32 b
 | `ACTIONS_CALLBACK_ALLOW_INSECURE` | `false` | Tests only. Allows http and turns off the private-address block, so a callback could reach internal hosts. Leave unset |
 | `ACTIONS_PUBLIC_BASE_URL` | none | Where action links point, for example `https://attention.example.com`. Unset means emails carry no action links |
 | `ACTIONS_SIGNING_SECRET` | none | Required with `ACTIONS_PUBLIC_BASE_URL` and different from `ACTIONS_CALLBACK_SECRET`. Signs link tokens. **Rotating it voids every open link** |
-| `SLACK_BOT_TOKEN` | none (Slack direct messages off) | A Slack bot token (`xoxb-...`) of an app with the `chat:write` scope, installed in the deployment's one Slack workspace. Sends app users direct messages at their contact's `slackUserId`. Must start with `xoxb-` or start fails. A secret: never logged |
+| `SLACK_BOT_TOKEN` | none (Slack direct messages off) | A Slack bot token (`xoxb-...`) of an app with the `chat:write` scope, installed in the deployment's one Slack workspace. Sends app users direct messages at their contact's `slackUserId`. With the scope `users:read.email`, it also finds console people by their email. Must start with `xoxb-` or start fails. A secret: never logged |
 | `SLACK_API_URL` | `https://slack.com/api` | Tests only; leave unset. Only https on `slack.com`, or `localhost` and `127.0.0.1` for a fake Slack, are accepted |
 
 ## Observability and process
@@ -147,9 +194,28 @@ The stdio MCP server is a separate binary that calls the service over HTTP.
 | `AGENTPULSE_URL` | none | The service address, Go or Java |
 | `AGENTPULSE_API_KEY` | none | The service's API key |
 
+## Console build
+
+These values are not service settings. The console build reads them. They are public, because they go into the built files.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CONSOLE_BASE_PATH` | none | A GitHub repository variable. The Pages workflow gives it to the build as `VITE_BASE`. Set `/console/` on a custom domain. Empty means `/<repository>/console/`. See [console path: `/console/` or the root path](deployment.md#console-path-console-or-the-root-path) |
+| `VITE_BASE` | `/` | The path where the console is served. Start and end it with `/`. Leave it empty to serve the console at the root path |
+| `BACKEND_URL` | none | A GitHub repository variable. The Pages workflow gives it to the build as `VITE_BACKEND_URL`. Without it, the console opens in demo mode |
+
 ## Tests only
 
 | Variable | Purpose |
 |---|---|
 | `TEST_DATABASE_URL` | PostgreSQL for `go test -tags integration`; integration tests skip without it |
 | `TEST_REDIS_URL` | Redis for the integration tests that need it |
+| `CONTRACT_ON_DATABASE` | With any value, the Go contract suite uses PostgreSQL: one new database on the `TEST_DATABASE_URL` server for each contract file |
+| `MIGRATION_LOCK_ROWS` | Row counts, for example `1000000,5000000`, that turn on `TestMigrationLockTime` |
+| `LIVE_DATABASE_URL`, `LIVE_REDIS_URL`, `LIVE_POOLED`, `PRODUCTION_DATABASE_HOST`, `PRODUCTION_REDIS_HOST`, `LIVE_CHECK_ONLY`, `SKIP_JAVA` | Settings of `scripts/verify_managed_db.sh`; the top of the script explains each one |
+| `LIVE_SMTP_HOST`, `LIVE_SMTP_PORT`, `LIVE_SMTP_USERNAME`, `LIVE_SMTP_PASSWORD`, `LIVE_SMTP_SENDER`, `LIVE_EMAIL_TO` | The real mail server and test mailbox of the live checks (milestone 49c). The services do not read these variables |
+| `LIVE_NOVU_API_KEY`, `LIVE_NOVU_WORKFLOW_ID`, `LIVE_NOVU_API_URL` | The real Novu account of the live checks |
+| `LIVE_AWS_REGION`, `LIVE_AWS_ACCESS_KEY_ID`, `LIVE_AWS_SECRET_ACCESS_KEY`, `LIVE_AWS_SESSION_TOKEN`, `LIVE_SMS_TO` | The real Amazon SNS account and verified number of the live checks |
+| `VERIFY_API_KEY`, `VERIFY_WEBHOOK_SECRET` | `scripts/verify_delivery.py` only; default: the local Compose values |
+
+The live checks send real messages. The [runbook](runbook.md#check-the-delivery-providers-with-real-accounts) gives the steps.

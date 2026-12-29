@@ -632,3 +632,107 @@ func TestCriticalLateReservationCommitStillEndsSent(t *testing.T) {
 		})
 	}
 }
+
+// Owner decision A1 (2026-12-28): a failed duplicate read does not stop a critical event. The
+// reservation refuses the repeat.
+func TestCriticalFailedLookupSendsTheAlertOnce(t *testing.T) {
+	repo := event.NewInMemoryRepository()
+	store := &flakyRepo{EventStore: repo, existsErr: errors.New("db down secret-detail")}
+	provider := &recordingProvider{}
+	logs := &bytes.Buffer{}
+	p := newPipelineWith(store, provider, []policy.Rule{criticalPRRule}).
+		WithLogger(slog.New(slog.NewTextHandler(logs, nil)))
+
+	out, err := p.Handle(context.Background(), prEvent("c1"))
+	if err != nil || len(provider.sent) != 1 || out.DecisionState.Status != event.DecisionSent {
+		t.Fatalf("err = %v, sends %d", err, len(provider.sent))
+	}
+	wantState(t, repo, "c1", event.ReservationDone)
+	if _, err := p.Handle(context.Background(), prEvent("c1")); !errors.Is(err, ErrDuplicateDelivery) || len(provider.sent) != 1 {
+		t.Fatalf("repeat: %v, sends %d", err, len(provider.sent))
+	}
+	if !strings.Contains(logs.String(), "event_id=c1") || strings.Contains(logs.String(), "secret-detail") {
+		t.Errorf("warning must name the event id only:\n%s", logs.String())
+	}
+}
+
+func TestCriticalFailedLookupWithAHeldReservationSendsNothing(t *testing.T) {
+	repo := event.NewInMemoryRepository()
+	if err := repo.Reserve(context.Background(), prEvent("c1"), criticalLease); err != nil {
+		t.Fatal(err)
+	}
+	store := &flakyRepo{EventStore: repo, existsErr: errors.New("db down")}
+	provider := &recordingProvider{}
+	p := newPipelineWith(store, provider, []policy.Rule{criticalPRRule})
+
+	if _, err := p.Handle(context.Background(), prEvent("c1")); !errors.Is(err, ErrDeliveryInProgress) || len(provider.sent) != 0 {
+		t.Fatalf("err = %v, sends %d", err, len(provider.sent))
+	}
+}
+
+func TestTenantFailedLookup(t *testing.T) {
+	down := errors.New("db down")
+	critical := func() event.Event {
+		e := tevt("tc1", "task.updated")
+		e.Payload["priority"] = "p1_critical"
+		return e
+	}
+
+	t.Run("a critical event is sent once", func(t *testing.T) {
+		r := newTenantRig(t)
+		r.withRules(criticalTenantRule())
+		r.p.eventRepo = &flakyRepo{EventStore: r.repo, existsErr: down}
+
+		out := r.handle(t, critical())
+		if r.provider.sentCount() != 1 || out.DecisionState.Status != event.DecisionSent {
+			t.Fatalf("sends %d, status %s", r.provider.sentCount(), out.DecisionState.Status)
+		}
+		if _, err := r.p.Handle(context.Background(), critical()); !errors.Is(err, ErrDuplicateDelivery) || r.provider.sentCount() != 1 {
+			t.Fatalf("repeat: %v, sends %d", err, r.provider.sentCount())
+		}
+	})
+
+	t.Run("a standard event answers the error", func(t *testing.T) {
+		r := newTenantRig(t)
+		r.p.eventRepo = &flakyRepo{EventStore: r.repo, existsErr: down}
+
+		if _, err := r.p.Handle(context.Background(), tevt("e1", "task.assigned")); !errors.Is(err, down) {
+			t.Fatalf("err = %v", err)
+		}
+		wantState(t, r.repo, "e1", event.ReservationAbsent)
+		if r.provider.sentCount() != 0 {
+			t.Fatalf("sends = %d", r.provider.sentCount())
+		}
+	})
+}
+
+// hungLookup answers only when the context of the read ends.
+type hungLookup struct{ EventStore }
+
+func (hungLookup) Lookup(ctx context.Context, _ string) (event.ReservationState, error) {
+	select {
+	case <-ctx.Done():
+		return event.ReservationAbsent, ctx.Err()
+	case <-time.After(3 * lookupTimeout):
+		return event.ReservationAbsent, errors.New("the duplicate read was never bounded")
+	}
+}
+
+// The request has no deadline here, so only lookupTimeout can end the read.
+func TestCriticalHungLookupStillSendsTheAlert(t *testing.T) {
+	repo := event.NewInMemoryRepository()
+	provider := &recordingProvider{}
+	p := newPipelineWith(hungLookup{repo}, provider, []policy.Rule{criticalPRRule})
+
+	start := time.Now()
+	out, err := p.Handle(context.Background(), prEvent("c1"))
+	took := time.Since(start)
+
+	if err != nil || len(provider.sent) != 1 || out.DecisionState.Status != event.DecisionSent {
+		t.Fatalf("err = %v, sends %d", err, len(provider.sent))
+	}
+	if took < lookupTimeout || took > lookupTimeout+3*time.Second {
+		t.Fatalf("took %v, want about %v", took, lookupTimeout)
+	}
+	wantState(t, repo, "c1", event.ReservationDone)
+}

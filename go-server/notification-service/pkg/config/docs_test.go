@@ -110,6 +110,12 @@ func TestEveryEnvironmentVariableIsDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan sources: %v", err)
 	}
+	// The code reads these names through Secret, so the pattern does not find them.
+	// AGENTPULSE_API_KEY belongs to cmd/mcp-server, not to the service.
+	for _, n := range append(secretSettings(), "AGENTPULSE_API_KEY") {
+		names[n] = true
+		names[n+secretFileSuffix] = true
+	}
 	if len(names) < 50 {
 		t.Fatalf("found only %d variables; the scan pattern is probably broken", len(names))
 	}

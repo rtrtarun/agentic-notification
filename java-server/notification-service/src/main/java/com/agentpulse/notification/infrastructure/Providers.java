@@ -8,6 +8,8 @@ import com.agentpulse.notification.application.Ports.PortException;
 import com.agentpulse.notification.application.Ports.SmsGateway;
 import com.agentpulse.notification.application.Sms;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.mail.Authenticator;
 import jakarta.mail.Message;
@@ -20,6 +22,8 @@ import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -52,6 +56,8 @@ public final class Providers {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String NOVU_TRIGGER_PATH = "/v1/events/trigger";
     private static final int MAX_NOVU_REPLY = 64 * 1024;
+    /** The shape of a Novu trigger status. Only a reply value of this shape goes into an error. */
+    private static final Pattern NOVU_STATUS = Pattern.compile("[a-z_]{1,64}");
     private static final Pattern ADDRESS = Pattern.compile("[^\\s<>\"'(),;:\\[\\]]+@[^\\s<>\"'(),;:\\[\\]]+");
 
     private Providers() {}
@@ -114,7 +120,9 @@ public final class Providers {
     /**
      * Email through Novu's trigger API: one trigger per email recipient, a no-op without recipients. Every recipient
      * is tried. A 429, a 5xx or a network failure can be retried; any other non-2xx reply, redirects included
-     * (never followed: one could carry the key), is permanent. No error names the key, the address or the reply.
+     * (never followed: one could carry the key), is permanent. A 2xx reply counts only when its body says that the
+     * trigger is acknowledged and "processed"; otherwise it can be retried. No error names the key or the address,
+     * and from the reply it takes only the status word.
      */
     public static NotificationProvider novu(String apiUrl, String apiKey, String workflow) {
         return novu(apiUrl, apiKey, workflow, TIMEOUT);
@@ -153,8 +161,10 @@ public final class Providers {
                     // The cause is dropped on purpose: a rejected header value is quoted in it, and it holds the key.
                     throw new PortException("novu could not be reached", null);
                 }
-                int status = post(client, request, timeout);
+                Reply reply = post(client, request, timeout);
+                int status = reply.status();
                 if (status / 100 == 2) {
+                    checkNovuReply(reply.body());
                     return;
                 }
                 if (status == 429 || status >= 500) {
@@ -171,14 +181,44 @@ public final class Providers {
     }
 
     /**
-     * Sends the request and returns the reply status. The timeout covers the whole exchange, the reply body included;
-     * once a status has arrived it decides the outcome, whatever happens to the body.
+     * Novu answers 2xx also when it does not run the workflow, so the trigger counts only when it is acknowledged
+     * and its status is "processed", as in Go. The failure is not permanent: nothing was sent, and the operator
+     * can correct the workflow.
      */
-    private static int post(HttpClient client, HttpRequest request, Duration timeout) {
+    private static void checkNovuReply(byte[] body) {
+        String status = "unknown";
+        try {
+            JsonNode data = JSON.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(body)
+                    .path("data");
+            JsonNode acknowledged = data.path("acknowledged");
+            if (acknowledged.isBoolean() || acknowledged.isMissingNode() || acknowledged.isNull()) {
+                String word = data.path("status").isTextual() ? data.path("status").asText() : "";
+                if (acknowledged.asBoolean() && word.equals("processed")) {
+                    return;
+                }
+                if (NOVU_STATUS.matcher(word).matches()) {
+                    status = word;
+                }
+            }
+        } catch (IOException notJson) {
+            // The status stays "unknown". The parser error quotes the reply, so it is dropped.
+        }
+        throw new PortException("novu did not process the trigger (status " + status + ")", null);
+    }
+
+    /** A reply status and the first {@code MAX_NOVU_REPLY} bytes of the body that arrived in time. */
+    private record Reply(int status, byte[] body) {}
+
+    /**
+     * Sends the request and returns the reply. The timeout covers the whole exchange, the reply body included;
+     * once a status has arrived it is returned, whatever happens to the body.
+     */
+    private static Reply post(HttpClient client, HttpRequest request, Duration timeout) {
         AtomicInteger status = new AtomicInteger();
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
         CompletableFuture<HttpResponse<Void>> reply = client.sendAsync(request, info -> {
             status.set(info.statusCode());
-            return discardAtMost(MAX_NOVU_REPLY);
+            return keepAtMost(body, MAX_NOVU_REPLY);
         });
         try {
             reply.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -191,11 +231,11 @@ public final class Providers {
         if (status.get() == 0) {
             throw new PortException("novu could not be reached", null);
         }
-        return status.get();
+        return new Reply(status.get(), body.toByteArray());
     }
 
-    /** Reads and throws away a reply body, and stops reading once it passes {@code max} bytes. */
-    private static HttpResponse.BodySubscriber<Void> discardAtMost(int max) {
+    /** Copies a reply body into {@code kept} up to {@code max} bytes, and stops reading once it passes that. */
+    private static HttpResponse.BodySubscriber<Void> keepAtMost(ByteArrayOutputStream kept, int max) {
         CompletableFuture<Void> done = new CompletableFuture<>();
         return new HttpResponse.BodySubscriber<>() {
             private Flow.Subscription subscription;
@@ -216,6 +256,9 @@ public final class Providers {
             public void onNext(List<ByteBuffer> buffers) {
                 for (ByteBuffer b : buffers) {
                     read += b.remaining();
+                    byte[] chunk = new byte[Math.min(b.remaining(), max - kept.size())];
+                    b.get(chunk);
+                    kept.writeBytes(chunk);
                 }
                 if (read > max) {
                     subscription.cancel();

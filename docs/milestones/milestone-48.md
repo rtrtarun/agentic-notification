@@ -138,6 +138,8 @@ New tests from the review:
 - Personal digests (`?scope=me`) do not use the lease.
 - Without a database, each process has its own leases.
 
+- Each Go replica deletes old account link tokens at start and then each hour, as before. This job does not use the lease, because Java does not delete these tokens.
+
 **Critical events.** No critical path uses a lease. A lease store that fails skips one run. Ingestion and critical delivery continue.
 
 **Code.** Go: `pkg/schedule`; `pkg/attention/digest.go`; `pkg/learning/tuning.go`; `pkg/server/retention.go`; `pkg/server/server.go`. Java: `application/Leases`, `infrastructure/ScheduleLeases`, `Digests`, `Tuning.Background`, `Retention`, `AttentionApi`, `Database`, `Main`.

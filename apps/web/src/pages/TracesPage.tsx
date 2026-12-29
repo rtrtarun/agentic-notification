@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../app/AppState'
+import { AgentsPanel } from '../features/manage/AgentsPanel'
 import { LoadGate, useLoad } from '../features/manage/useLoad'
 import { classLabel, eventLabel } from '../lib/events'
 import { useI18n } from '../lib/i18n/I18nContext'
@@ -7,6 +8,32 @@ import { barWidths, formatCost, formatDuration, tracesClientFor, type TraceDetai
 
 /** AgentPulse: each run of an AI agent as an ordered timeline, with what it cost and what the platform decided about every step. */
 export default function TracesPage() {
+  const { t } = useI18n()
+  const [tab, setTab] = useState<'runs' | 'agents'>('runs')
+
+  return (
+    <section className="mpage" aria-labelledby="tr-title">
+      <div className="mpage-head">
+        <div>
+          <h1 className="page-title" id="tr-title">
+            {t('tr.title')}
+          </h1>
+          <p className="mpage-lede">{t('tr.lede')}</p>
+        </div>
+        <div className="segmented" role="group" aria-label={t('tr.ag.views')}>
+          {(['runs', 'agents'] as const).map((value) => (
+            <button key={value} type="button" className="segment" aria-pressed={tab === value} onClick={() => setTab(value)}>
+              {t(value === 'runs' ? 'tr.runs' : 'tr.ag.tab')}
+            </button>
+          ))}
+        </div>
+      </div>
+      {tab === 'runs' ? <RunsPanel /> : <AgentsPanel />}
+    </section>
+  )
+}
+
+function RunsPanel() {
   const { t } = useI18n()
   const { settings } = useApp()
   const client = useMemo(() => tracesClientFor(settings), [settings])
@@ -19,15 +46,7 @@ export default function TracesPage() {
   }, [state.data, selected])
 
   return (
-    <section className="mpage" aria-labelledby="tr-title">
-      <div className="mpage-head">
-        <div>
-          <h1 className="page-title" id="tr-title">
-            {t('tr.title')}
-          </h1>
-          <p className="mpage-lede">{t('tr.lede')}</p>
-        </div>
-      </div>
+    <>
       <LoadGate state={state} onRetry={reload}>
         {(runs) =>
           runs.length === 0 ? (
@@ -49,7 +68,7 @@ export default function TracesPage() {
         }
       </LoadGate>
       <p className="form-help">{t('tr.criticalNote')}</p>
-    </section>
+    </>
   )
 }
 

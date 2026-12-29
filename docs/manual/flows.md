@@ -59,7 +59,7 @@ sequenceDiagram
 5. The pipeline applies the rules, dedup and the attention steps ([LLD 4.1](lld.md#41-workspace-path)).
 6. The pipeline saves the event. The stream tells the open consoles to refresh.
 
-**Failure.** If a channel of a critical event fails, or the save fails, the service releases the dedup key. It answers `500`. GitHub sends the webhook again. The service processes it as a new event.
+**Failure.** If a channel of a critical event fails, or the save fails, the service releases the dedup key. It answers `500`. GitHub does not redeliver the webhook automatically. An operator redelivers it ([runbook](../runbook.md#redeliver-a-failed-github-webhook)). The service processes the redelivery as a new event.
 
 The service reserves a critical event as `sending` before it sends the event. If a channel fails, the service deletes the reservation. If the database refuses the reservation, the service sends the event anyway. It then saves the event if it can. If the process stops during the send, the reservation expires after 2 minutes. The next delivery then sends the event.
 
@@ -110,7 +110,7 @@ Both paths use one dispatcher, so the tools are the same.
 flowchart LR
     A["Rule: critical"] --> B["Dedup: tag a thread,<br/>never merge"]
     B --> C["Send now on every<br/>configured channel"]
-    C --> D{"one or more sent?"}
+    C --> D{"all sent?"}
     D -- yes --> E["status sent, save"]
     D -- no --> F["release dedup key,<br/>error to the caller"]
 ```
@@ -119,7 +119,7 @@ flowchart LR
 2. Dedup gives a key and a thread. The pipeline does not merge the event.
 3. The pipeline skips overrides, preferences, quiet hours, the budget and the worker.
 4. `deliverCritical` sends through all configured channels at the same time.
-5. If one channel or more accepts the message, the status is `sent`.
+5. If each channel accepts the message, the status is `sent`. If one channel fails, the delivery fails and the caller gets an error. The sender then sends the event again.
 6. The service writes a direct row to the delivery log. It never queues a critical event.
 
 **Tenant critical event.** The service reads the person's email and sends to that one address. A Slack direct message follows in the background. See [flow 18](#18-app-notification-post-v1notify).
@@ -286,8 +286,10 @@ sequenceDiagram
 2. The service sends the browser to the identity provider.
 3. The provider sends the browser to `GET /api/auth/oidc/callback` with a code.
 4. The service exchanges the code. It checks the RS256 signature, the issuer, the audience, the expiry and the nonce.
-5. The service finds the account by issuer and subject. Or it links the account by email. Or it makes a new account, if the domain is on `OIDC_ALLOWED_DOMAINS`.
+5. The service finds the account by issuer and subject. If there is no link, the ID token must have `email_verified` set to the boolean `true`. The service then links the account by email. Or it makes a new account, if the domain is on `OIDC_ALLOWED_DOMAINS`.
 6. The service makes a session and sends the browser to `CONSOLE_URL`.
+
+A maximum of four sign-ins can wait for the provider at the same time. The next one gets `503`.
 
 Set `AUTH_SECRET` when you use single sign-on. If you do not set it, a sign-in fails after a restart or on a different replica.
 
@@ -437,7 +439,7 @@ sequenceDiagram
 **Start.**
 
 1. Read and check all settings. A bad value stops the start, with the name of the setting.
-2. Connect to PostgreSQL. Run the migrations under the advisory lock.
+2. Connect to PostgreSQL. Run the migrations under the advisory lock. Then build the missing indexes of the large tables.
 3. Connect to Redis, if it is set. If Redis is unreachable, the start fails.
 4. Load the rules. Make all services ([LLD 2](lld.md#2-composition-root)).
 5. Start the HTTP server, the dispatcher, the worker, the retention loop and the schedules.

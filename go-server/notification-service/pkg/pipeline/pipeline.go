@@ -50,6 +50,11 @@ const criticalLease = 2 * time.Minute
 // written but reported as cancelled would hold an unsent alert for the whole lease.
 const reserveTimeout = 5 * time.Second
 
+// lookupTimeout bounds the duplicate read before the reservation, well inside the request timeout,
+// so a database that does not answer cannot hold back a critical event for the whole request. The
+// Java service uses the same limit.
+const lookupTimeout = 5 * time.Second
+
 // criticalDedupTimeout bounds the dedup check of a critical event, which runs before its inline
 // send. A healthy Redis answers in a few milliseconds, so 250 ms also covers a new connection or a
 // short pause, and it is a delay that no person notices. After it, the event is treated as unique.
@@ -280,14 +285,19 @@ func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, er
 	if !evt.IsDefaultTenant() {
 		return p.handleTenant(ctx, evt)
 	}
-	stale, err := p.checkRedelivery(ctx, evt.ID)
-	if err != nil {
-		return evt, err
+	stale, readErr := p.checkRedelivery(ctx, evt.ID)
+	if isRefusal(readErr) {
+		return evt, readErr
 	}
 
+	received := evt
 	_, policySpan := p.tracer.Start(ctx, "policy.Evaluate")
 	evt, adaptive := p.applyPolicy(evt)
 	policySpan.End(nil)
+	// Before dedup: an event that is refused here must leave no dedup entry.
+	if err := p.afterFailedRead(evt, readErr); err != nil {
+		return received, err
+	}
 	dedupCtx, dedupSpan := p.tracer.Start(ctx, "dedup.Check")
 	duplicate := p.applyDedup(dedupCtx, &evt)
 	dedupSpan.End(nil)
@@ -337,8 +347,11 @@ func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, er
 }
 
 // checkRedelivery refuses an id that is done or being sent. It reports whether a send that
-// never finished left the id behind.
+// never finished left the id behind. An error that is not a refusal (see isRefusal) means that the
+// read failed; afterFailedRead then decides.
 func (p *Pipeline) checkRedelivery(ctx context.Context, id string) (stale bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
 	state, err := p.eventRepo.Lookup(ctx, id)
 	if err != nil {
 		return false, fmt.Errorf("check duplicate delivery: %w", err)
@@ -350,6 +363,23 @@ func (p *Pipeline) checkRedelivery(ctx context.Context, id string) (stale bool, 
 		return false, ErrDeliveryInProgress
 	}
 	return state == event.ReservationStale, nil
+}
+
+// isRefusal reports whether err says that the id is done or being sent.
+func isRefusal(err error) bool {
+	return errors.Is(err, ErrDuplicateDelivery) || errors.Is(err, ErrDeliveryInProgress)
+}
+
+// afterFailedRead takes the result of checkRedelivery once policy has decided the class. A failed
+// read does not stop a critical event: it goes on to the reservation, which refuses a repeat while
+// the store accepts writes (see sendReserved). Every other event answers the error.
+func (p *Pipeline) afterFailedRead(evt event.Event, readErr error) error {
+	if readErr == nil || evt.AttentionClass != event.AttentionCritical {
+		return readErr
+	}
+	// The id only: a store error can quote the event.
+	p.logger.Warn("duplicate read failed; continuing to the critical reservation", "event_id", evt.ID)
+	return nil
 }
 
 // sendReserved delivers a critical event once, however many requests carry it: it reserves the

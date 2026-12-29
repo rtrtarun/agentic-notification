@@ -104,7 +104,7 @@ Things that have broken, or will break, if forgotten.
 - **`-race` needs cgo.** On Windows without a C compiler, run without `-race` and say so; CI runs it.
 - **Git Bash path rewriting** mangles Docker volume paths: prefix with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)`.
 - **Integration tests share one database** and run in parallel across packages. A test that must see every row uses `dbtest.OpenIsolated`, not `dbtest.Open`.
-- **`env.txt` and `.env*` hold secrets.** Never read, print or commit them.
+- **`env.txt` and `.env*` hold secrets.** Never read, print or commit them. `.gitignore` excludes both. A new secret setting goes in the secret lists (`pkg/config/secrets.go`, `Config.java`), so that it accepts `<NAME>_FILE`.
 
 ---
 

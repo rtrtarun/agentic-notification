@@ -643,7 +643,13 @@ class SacredInvariantTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            x.sendResponseHeaders(status, -1);
+            // Novu counts a trigger only when the reply says that it is processed.
+            byte[] reply = status / 100 == 2
+                    ? "{\"data\":{\"acknowledged\":true,\"status\":\"processed\"}}"
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                    : new byte[0];
+            x.sendResponseHeaders(status, reply.length == 0 ? -1 : reply.length);
+            x.getResponseBody().write(reply);
             x.close();
         });
         novu.start();

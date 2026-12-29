@@ -14,6 +14,9 @@ import (
 	"github.com/agentpulse/notification-service/pkg/notification"
 )
 
+// novuProcessed is the reply of a trigger that Novu runs.
+const novuProcessed = `{"data":{"acknowledged":true,"status":"processed"}}`
+
 type triggerLog struct {
 	mu     sync.Mutex
 	bodies []map[string]any
@@ -34,7 +37,7 @@ func novuServer(t *testing.T, status int) (*NovuProvider, *triggerLog, *httptest
 		log.auth, log.path, log.method = r.Header.Get("Authorization"), r.URL.Path, r.Method
 		log.mu.Unlock()
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(`{"data":{"acknowledged":true}}`))
+		_, _ = w.Write([]byte(novuProcessed))
 	}))
 	t.Cleanup(srv.Close)
 	p, err := NewNovuProvider(srv.URL+"/", "novu-secret", "alerts")
@@ -117,6 +120,7 @@ func TestNovuOneFailingRecipientDoesNotStopTheOthers(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, novuProcessed)
 	}))
 	defer srv.Close()
 	p, _ := NewNovuProvider(srv.URL, "k", "")
@@ -143,6 +147,22 @@ func TestNovuDoesNotFollowRedirectsWithTheKey(t *testing.T) {
 func TestNovuUnreachableGivesAGenericError(t *testing.T) {
 	p, _ := NewNovuProvider("http://127.0.0.1:1", "k", "")
 	if err := p.Send(context.Background(), emailRequest("a@corp.com")); err == nil || !strings.Contains(err.Error(), "could not be reached") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A reply that is larger than the limit is cut, does not parse and counts as a failure.
+func TestNovuReadsOnlyALimitedReply(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"pad":"`+strings.Repeat("x", maxNovuReply)+`","data":{"acknowledged":true,"status":"processed"}}`)
+	}))
+	defer srv.Close()
+	p, err := NewNovuProvider(srv.URL, "k", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.Send(context.Background(), emailRequest("a@corp.com"))
+	if err == nil || errors.Is(err, ErrPermanent) || err.Error() != "novu did not process the trigger (status unknown)" {
 		t.Fatalf("err = %v", err)
 	}
 }

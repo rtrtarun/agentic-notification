@@ -113,10 +113,12 @@ func (p *Pipeline) handleTenant(ctx context.Context, evt event.Event) (event.Eve
 	if p.tenants == nil {
 		return evt, ErrTenantsNotConfigured
 	}
-	stale, err := p.checkRedelivery(ctx, evt.ID)
-	if err != nil {
-		return evt, err
+	stale, readErr := p.checkRedelivery(ctx, evt.ID)
+	if isRefusal(readErr) {
+		return evt, readErr
 	}
+	received := evt
+	var err error
 	// The stored time is fixed here, not by the store, so the tokens of action links made before
 	// the event is saved (the inline email of a critical event) are the ones made after.
 	evt.CreatedAt = p.tenantStoredTime(evt.CreatedAt)
@@ -131,6 +133,9 @@ func (p *Pipeline) handleTenant(ctx context.Context, evt event.Event) (event.Eve
 	_, policySpan := p.tracer.Start(ctx, "policy.Evaluate")
 	evt, adaptive, bypass := p.applyTenantPolicy(evt, tenantRules)
 	policySpan.End(nil)
+	if err := p.afterFailedRead(evt, readErr); err != nil {
+		return received, err
+	}
 	dedupCtx, dedupSpan := p.tracer.Start(ctx, "dedup.Check")
 	duplicate := p.applyDedup(dedupCtx, &evt)
 	dedupSpan.End(nil)

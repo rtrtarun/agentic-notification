@@ -199,7 +199,7 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
                 + "attention_state = 'done', trace_id = ?, parent_event_id = ?, agent_name = ?, reserved_until = NULL "
                 + "WHERE id = ? AND tenant_id = 'default' AND decision_status = 'sending'";
         String payload = payload(event);
-        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = boundedConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setQueryTimeout(FINISH_TIMEOUT_SECONDS);
             int next = bindValues(ps, 1, event, status(event), payload);
             ps.setString(next, event.getId());
@@ -212,7 +212,7 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
     @Override
     public void release(Event event) {
         String sql = "DELETE FROM events WHERE id = ? AND tenant_id = 'default' AND decision_status = 'sending'";
-        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = boundedConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setQueryTimeout(FINISH_TIMEOUT_SECONDS);
             ps.setString(1, event.getId());
             ps.executeUpdate();

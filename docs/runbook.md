@@ -8,14 +8,14 @@ For whoever is on call. Each section is a symptom, what it means, and what to do
 - `GET /health` needs no key. `GET /metrics` (Prometheus text) needs `X-API-Key`.
 - State: PostgreSQL (events), optional Redis (dedup window). Everything else is stateless.
 - `GET /health` also returns `version`, the release the image was built from (`dev` for a build outside the publish workflow). Compare it with `VERSION` and the image tag to see what is running.
-- Kill switch: scale the Deployment to 0, or unset `GITHUB_WEBHOOK_SECRET` (webhooks return 503 and GitHub retries later).
+- Kill switch: scale the Deployment to 0, or unset `GITHUB_WEBHOOK_SECRET`. Then webhooks return 503. GitHub does not redeliver them automatically. After the stop, [redeliver the failed GitHub webhooks](#redeliver-a-failed-github-webhook).
 
 ## Alerts to set up
 
 Page on burn rate, not raw thresholds:
 
 - Error ratio: `sum(rate(http_requests_total{code="5xx",route="/webhooks/github"}[5m])) / sum(rate(http_requests_total{route="/webhooks/github"}[5m]))` above 2% for 10 minutes.
-- Latency: P99 `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))` above 8s on `/webhooks/github`. GitHub gives up at 10s and redelivers.
+- Latency: P99 `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))` above 8s on `/webhooks/github`. GitHub stops after 10 seconds and records a failed delivery. It does not redeliver it automatically ([redeliver a failed GitHub webhook](#redeliver-a-failed-github-webhook)).
 - Target SLOs (adjust to your contract): webhook availability 99.5%, P99 under 5s.
 
 ## The console
@@ -34,6 +34,19 @@ The API key is entered in the browser and kept per tab. Rotate it by changing `A
 
 ## Symptoms
 
+### The service does not start and names a secret setting (milestone 45g)
+The message names the setting. It never shows the value.
+
+| Message | Action |
+|---|---|
+| `<NAME> is the placeholder "change-me"; set a real value` | Set a real value. If the setting is optional, remove it |
+| `set <NAME> or <NAME>_FILE, not both` | Remove one of the two. Look in the Deployment, the Secret and the Compose file |
+| `<NAME>_FILE names a file that cannot be read: ...` | Make sure that the path is correct and that the secret is mounted. The containers do not run as root, so the file mode must let the user read it |
+| `<NAME>_FILE names an empty file` | Write the value into the secret. Restart |
+| `DATABASE_URL is not a valid URL` or `REDIS_URL is not a valid URL` | Look for a space or a second newline in the value. Encode special characters of the password |
+
+A warning about a published local default or a short `API_KEY` does not stop the service. Set a long random value: `openssl rand -hex 32`. To rotate a secret, see [the table](deployment.md#secrets-and-variables).
+
 ### Callers get 429 `rate limit exceeded` (milestone 45d)
 Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one route group. The answer has `Retry-After`, in seconds. The service did not receive the request. It stored and sent nothing.
 
@@ -41,7 +54,7 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 - **Route groups:** `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `POST /v1/notify`, and all other `/v1/` writes. Each group has its own count. `GET` requests of `/v1/` have no limit.
 - **Callers:** all holders of the API key share one caller. Each signed-in person is one caller. All signed webhooks are one caller.
 - **Fix:** stop the sender that loops, or increase `RATE_LIMIT_PER_MINUTE`, or set it to `0`. Then restart the service.
-- **GitHub does not send a failed delivery again.** Open the webhook page in GitHub and select **Redeliver** for each delivery that got `429`.
+- **GitHub does not redeliver a failed delivery automatically.** Redeliver each delivery that got `429`. See [Redeliver a failed GitHub webhook](#redeliver-a-failed-github-webhook).
 - **Critical events:** a caller that is over its limit gets `429` for a critical event too. The sender must send it again.
 - **Several replicas:** each replica has its own count. The effective limit is higher.
 - **Python SDK:** it does not send a refused call again. With `raise_errors=False` (the default), it logs a warning and drops the call. Thus a critical agent step that gets `429` on `/api/events` is lost. Set `RATE_LIMIT_PER_MINUTE` so that each caller stays under the limit.
@@ -74,7 +87,10 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 - **Tool calls are refused in `claude -p`:** allow them with `--allowedTools mcp__<name>__publish_event,...` (the server name you gave `claude mcp add`).
 
 ### Logs show `bind message has N result formats but query has M columns` or `prepared statement "" requires N`
-The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host and add `binary_parameters=yes` to `DATABASE_URL`, then redeploy.
+The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host, then redeploy. Do not add `binary_parameters=yes`: with it, `JSONB` writes fail (next section).
+
+### Saving rules or preferences fails with `unsupported jsonb version number` (finding MS5)
+`DATABASE_URL` has `binary_parameters=yes`. Remove the parameter and redeploy. Use the direct host.
 
 ### Callbacks are not arriving (tenant apps, milestone 40b-2)
 - **Nothing is sent:** `ACTIONS_CALLBACK_SECRET` is unset (no sender is registered) or this process has `DISPATCHER_ENABLED=false` (the start-up log warns). Callbacks run only on the Go dispatcher.
@@ -111,7 +127,28 @@ Signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the secret in the GitH
 `API_KEY` is unset. Set it from the Secret. `ALLOW_UNAUTHENTICATED_API=true` exists for local development only.
 
 ### Webhooks return 500
-Look up the `request_id` in the logs. `deliver critical event` means every channel failed (the error lists each one); GitHub will redeliver and the retry runs again. `persist event` means PostgreSQL is failing; check the database. A failed attempt does not mark the event as seen, so the retry is processed, not dropped.
+Look up the `request_id` in the logs. `deliver critical event` means every channel failed (the error lists each one). `persist event` means PostgreSQL is failing; check the database. A failed attempt does not mark the event as seen, so a redelivery is processed, not dropped. GitHub does not redeliver it automatically. Fix the cause, then follow [Redeliver a failed GitHub webhook](#redeliver-a-failed-github-webhook).
+
+### Redeliver a failed GitHub webhook
+GitHub does not automatically redeliver a failed webhook delivery. A delivery fails when the service answers with a `4xx` or `5xx` status, does not answer in 10 seconds, or is down. An operator must redeliver each failed delivery by hand. GitHub can redeliver only deliveries from the last 3 days. A redelivery has the same `X-GitHub-Delivery`, thus the same event id. If the service already processed the event, the redelivery answers `200 duplicate` and sends nothing.
+
+**Redeliver in the GitHub UI:**
+
+1. Open the monitored repository, then **Settings**, then **Webhooks**.
+2. Select the URL of the service webhook.
+3. Open **Recent Deliveries**.
+4. Select a failed delivery.
+5. Select **Redeliver**.
+6. Make sure that the new answer is `202`, or `200` with `duplicate`.
+7. Do steps 4 to 6 again for each failed delivery.
+
+**Redeliver with the GitHub REST API** (for many deliveries, or a script):
+
+1. List the failed deliveries: `GET /repos/{owner}/{repo}/hooks/{hook_id}/deliveries?status=failure`.
+2. For each delivery `id`, send `POST /repos/{owner}/{repo}/hooks/{hook_id}/deliveries/{delivery_id}/attempts`. GitHub answers `202`.
+3. Make sure that the new attempt shows `202`, or `200` with `duplicate`.
+
+With the GitHub CLI, step 2 is `gh api -X POST repos/{owner}/{repo}/hooks/{hook_id}/deliveries/{delivery_id}/attempts`.
 
 ### Critical alerts are not arriving
 - A disconnect of the sender does not stop a critical send. The send has its own 60-second deadline, not `REQUEST_TIMEOUT`.
@@ -133,8 +170,8 @@ The request names a host or domain outside `NOTIFY_ALLOWED_WEBHOOK_HOSTS` / `NOT
 - Both services give this answer and write the two warn logs in these sections. The Java service has no `/v1/notify`.
 - Meaning: another request is sending the same critical event right now. The event has the same webhook delivery id, agent event id or `/v1/notify` key. The answer has `Retry-After: 5`. This request did not send or store anything.
 - Expected: a sender that retries gets `200 duplicate` after the first send finishes. If the first send failed, the retry sends the event. A short run of these answers is normal when a channel is slow.
-- Stuck: an event shows `Sending now` in the console and does not change. A crashed send keeps its reservation for 2 minutes after the reservation was made (`events.reserved_until`). The first retry after that takes over the reservation and sends the alert. The service writes a warn log `took over a reservation whose send never finished`. If no retry arrives, nothing sends the alert. Resend the event from its source. For example, redeliver the GitHub webhook.
-- A crash during a send delays the alert by up to 2 minutes. The alert then needs a retry from the sender. GitHub does not send a failed webhook again automatically. The Python SDK never retries. After a crash, look for `Sending now` events and resend them.
+- Stuck: an event shows `Sending now` in the console and does not change. A crashed send keeps its reservation for 2 minutes after the reservation was made (`events.reserved_until`). The first retry after that takes over the reservation and sends the alert. The service writes a warn log `took over a reservation whose send never finished`. If no retry arrives, nothing sends the alert. Resend the event from its source. For a GitHub event, [redeliver the webhook](#redeliver-a-failed-github-webhook).
+- A crash during a send delays the alert by up to 2 minutes. The alert then needs a retry from the sender. GitHub does not redeliver a failed webhook automatically. The Python SDK never retries. After a crash, look for `Sending now` events and resend them.
 - Do not delete a `sending` row by hand while its send can still run. Deleting it allows a second send.
 
 ### Warn log `critical reservation failed; sending without the duplicate guard` (milestones 45a and 45b)
@@ -148,6 +185,21 @@ The request names a host or domain outside `NOTIFY_ALLOWED_WEBHOOK_HOSTS` / `NOT
 Start-up fails if `REDIS_URL` is set and unreachable. At runtime the service keeps working and treats events as unique (`dedup check failed; treating event as unique`), so duplicates may get through but nothing is suppressed.
 
 A Redis that hangs can slow `standard` and `background` events for some seconds. The dedup check does not delay a `critical` event for more than 250 ms. This applies to `redis://` and to `rediss://` (TLS). The service then writes the same warn log and sends the event.
+
+### The database restarts or fails over
+Requests fail for a short time with `500` or `503`. The dispatcher and the attention worker try again, and queued jobs stay in the database. A `critical` event is sent inline, or the sender gets a `5xx` and must send it again. Delivery of a `critical` event is at least once.
+
+### Start-up is slow or waits after an upgrade (milestone 49a)
+The service builds the missing indexes of the large tables before it listens. A second replica waits for the first one. A start also waits while any index build runs in the database. Look at the progress:
+
+```sql
+SELECT pid, phase, blocks_done, blocks_total FROM pg_stat_progress_create_index WHERE datname = current_database();
+```
+
+A build waits for transactions that started before it. Find a long one in `pg_stat_activity` (`xact_start`). Do not use `CREATE INDEX` without `CONCURRENTLY` on a live table.
+
+### Log shows `index build failed`
+The service runs, but some queries are slower. The next start removes the invalid index and builds it again. You can also run `./migrate`. A `statement_timeout` on the database role stops a long build; remove it for the role that migrates.
 
 ### Database is full or slow
 Retention deletes events older than `EVENT_RETENTION` (default 90 days) every hour. Lower it, or investigate with `pg_stat_activity`.
@@ -185,14 +237,34 @@ Preferences (Preferences screen, `GET`/`PUT /api/preferences`) apply to standard
 ### Standard events are not being delivered
 Check `NOTIFY_STANDARD_CHANNELS` (empty means standard events are only recorded) and that the named channel is configured on Channels. Muted, held, quiet-hours and merged events are not delivered by design. Open Channels > Deliveries: *Waiting* means the dispatcher has not reached the job or it is backing off; *Gave up* shows the redacted error and a Retry button. A job is dead at once if its number is invalid or its channel was un-configured after queuing.
 
+### Email through Novu fails with `novu did not process the trigger`
+Novu accepted the request but did not run the workflow. The status in the error tells why, for example `trigger_not_active` or `no_workflow_active_steps_defined`. Activate the workflow `NOVU_WORKFLOW_ID` in Novu and check that it has an email step. `status unknown` means that the reply had no readable status. SMTP sends the email if it is configured. The queue tries a queued job again, 5 times in total.
+
 ### SMS
 `SMS_GATEWAY=mock` only logs (the Channels screen shows "Mock"). For production set `SMS_GATEWAY=sns` with `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (SNS must be out of the SMS sandbox for the account), or `http` with `SMS_HTTP_URL`, `SMS_HTTP_HEADERS` and `SMS_HTTP_BODY`. Numbers are E.164 and come only from `SMS_RECIPIENTS`. `SMS_DAILY_LIMIT` (default 50) caps queued texts per UTC day; critical events are never capped.
 
 ### Signing in and accounts
 Set `AUTH_BOOTSTRAP_EMAIL` and `AUTH_BOOTSTRAP_PASSWORD` once to create the first admin (nothing happens if an account already exists). People then sign in at the console; admins add others under Users & Access. A person who is locked out waits fifteen minutes; an admin can reset their password. If the only admin is lost, add a new database row or start a fresh service with the bootstrap settings and an empty `users` table. List the console's origin in `CORS_ALLOWED_ORIGINS`. Put the console and the service on one site, so the default `AUTH_COOKIE_SAMESITE=lax` works ([one site](deployment.md#console-and-api-on-one-site)). `none` is only for two sites; it forces `Secure` and the service logs a warning at start-up.
 
+### Reset or verification emails do not arrive (milestone 47a)
+1. Read `GET /api/auth/status`. If `passwordReset` is `false`, set `CONSOLE_URL` and an email provider.
+2. Search the logs for `account mail failed`. The line shows the `stage` and, for SMTP, the `smtp_code`.
+3. Search the logs for `account mail dropped`. It shows that too many mails wait.
+4. Examine the SMTP or Novu settings. Send a test on the Channels screen.
+5. Tell the person to wait one hour. An account gets a maximum of three reset mails and three verification mails in one hour.
+
+The service sends no mail to a disabled or rejected account. It sends no reset mail to a single sign-on account. The request answers `202` in all these cases.
+
+A person can find that a different person made an account with their address. Tell the person to use "Forgot your password?". The reset gives the account to the owner of the mailbox. Examine the request before you approve it.
+
+With `AUTH_EMAIL_VERIFICATION=required`, a person without the mail stays `unverified`. Set the value to `off` to let approved people sign in.
+
 ### Single sign-on (Microsoft Entra ID)
-Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the service log, never in the address.
+Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the audit log or the service log, never in the address.
+
+A first sign-in needs `email_verified` set to `true` in the ID token. This applies to a link to an existing account and to a new account. Microsoft Entra ID normally does not send this claim, so a first sign-in with Entra ID is refused. The audit log then shows `email not verified by identity provider`. Identities that are already linked sign in as before.
+
+A `503` from `/api/auth/oidc/*` means that four sign-ins already wait for the provider. Examine the provider.
 
 ### An event was not delivered because of an override
 Open the event: its decision reason names the override ("never notify override for github / star"). Preferences > Always and never notify lists every override with who chose it; remove it there. Critical events ignore overrides, so a missing critical alert is a different problem (see "Critical alerts are not arriving"). To stop members from creating overrides set `OVERRIDES_ADMIN_ONLY=true`.
@@ -210,15 +282,21 @@ Read the `decisionStatus` and reason of the event first (the 202 answer carries 
 - `digest` (or `held`): a mute in the person's preferences (a mute holds even an event sent with `bypassDigest`; only a critical event overrides it), a background rule or a digest-only `channels` list, or the request or rule allowed only webhook (not delivered to app users), or only Slack for a person with no Slack id or on a service without `SLACK_BOT_TOKEN`. `GET /v1/tenants/{tenantId}/users/{userId}/preferences` and `GET /v1/rules?tenantId=` show the settings.
 - `budget_exceeded`: the person used their hour's interruptions (`ATTENTION_BUDGET_PER_HOUR`, counted per person). In-app is unaffected.
 - `delayed`: the person is in quiet hours; the email job is due when the window ends.
-- `queued` but nothing arrived: no Go dispatcher is running (`DISPATCHER_ENABLED=false` everywhere), or the job is dead. `GET /api/deliveries` does not list tenant jobs; look in `delivery_jobs` where `tenant_id <> 'default'` (`status`, `last_error`, addresses are masked as `<email>`). "recipient has no email contact" means the contact was removed after queueing.
+- `queued` but nothing arrived: no Go dispatcher is running (`DISPATCHER_ENABLED=false` everywhere), or the job is dead. `GET /api/deliveries` does not list tenant jobs; look in `delivery_jobs` where `tenant_id <> 'default'` (`status`, `last_error`, addresses are masked as `<email>`). "person has no email address" means that the contact was removed after the job entered the queue.
 - Taskify reports 503 for a critical event: the inline email failed (the log says `tenant notify failed` with the masked reason). Nothing was stored; Taskify's retry sends it again once the mail server answers.
 - Logs and spans never carry a tenant id, user id, title, body or address; use the `event_id` (the answer's `id`).
+
+### A personal test message does not arrive (milestone 47d)
+1. Call `GET /api/me/delivery`. Read `reason` for the channel.
+2. If the answer to the test is `409`, set `PERSONAL_DELIVERY=on`.
+3. If the answer to the test is `503`, set `DISPATCHER_ENABLED=true` on the service that you call. If the job stays `pending`, make sure that a Go dispatcher runs.
+4. Read `last_error` of the job in `GET /api/deliveries`. For `slack error: missing_scope`, add the scope `users:read.email` to the Slack app.
 
 ### Slack DMs are not arriving (`POST /v1/notify`, milestone 40d-2)
 Check in this order. Tenant Slack messages are not listed in `/api/channels` or `/api/deliveries`; look in `delivery_jobs` where `tenant_id <> 'default'` and `channel = 'slack'` (`status`, `last_error`), and for a critical event in the log (`critical slack direct message failed`, with the same code).
 - No job at all: `SLACK_BOT_TOKEN` is unset (the start-up log says `Slack direct messages ... are disabled`), the person's contact has no `slackUserId`, or the request or a rule excludes `slack` from `channels`. The event's reason shows how it was routed.
 - Job `pending` with attempts: Slack is rate limiting or down. `slack rate limited the request` waits at least Slack's `Retry-After`; `slack returned status 5xx` and network errors retry with backoff (30 s doubling to 1 h, five attempts).
-- Job `dead`, by `last_error`: `slack error: invalid_auth`, `not_authed` or `token_revoked`: the token is wrong, revoked or from another app; set a new `SLACK_BOT_TOKEN` and restart; dead jobs are not retried by themselves, see the requeue steps below. `account_inactive`: the bot's account was deactivated. `channel_not_found` or `user_not_found`: the `slackUserId` is wrong or belongs to a different Slack workspace than the bot; fix the contact. `invalid_blocks` or `msg_too_long`: a service bug or an extreme body; report it. `slack direct messages are not configured`: a job was queued, then the token was removed. `recipient has no Slack contact`: the contact was changed after queueing. `unknown_error`: Slack answered with a code the service does not keep.
+- Job `dead`, by `last_error`: `slack error: invalid_auth`, `not_authed` or `token_revoked`: the token is wrong, revoked or from another app; set a new `SLACK_BOT_TOKEN` and restart; dead jobs are not retried by themselves, see the requeue steps below. `account_inactive`: the bot's account was deactivated. `channel_not_found` or `user_not_found`: the `slackUserId` is wrong or belongs to a different Slack workspace than the bot; fix the contact. `invalid_blocks` or `msg_too_long`: a service bug or an extreme body; report it. `slack direct messages are not configured`: a job was queued, then the token was removed. `person has no slack address`: the contact changed after the job entered the queue. `unknown_error`: Slack answered with a code the service does not keep.
 - A critical event with no Slack message: it is best-effort by design (the email is the delivery); check the log line above. The email and the answer to the app are not affected by Slack.
 - **Many Slack jobs `dead` after a token problem:** a revoked or invalid token (`invalid_auth`, `not_authed`, `token_revoked`, `missing_scope`) dead-letters every pending tenant Slack job, and fixing the token does not revive them. After setting the new `SLACK_BOT_TOKEN` and restarting, requeue them like callbacks (only for events you still want delivered):
   `UPDATE delivery_jobs SET status = 'pending', attempts = 0, next_attempt_at = NOW(), last_error = '' WHERE channel = 'slack' AND tenant_id <> 'default' AND status = 'dead' AND last_error LIKE 'slack error: %';`
@@ -240,68 +318,86 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
      - Both services read the same Secret.
 5. Verify: `/health` is 200, then send a signed test webhook.
 
-**Upgrade to milestone 43b.** The migration builds the index `events_tenant_created_id_idx`.
+**Upgrade across milestones 40b, 43b, 43c and 43d (from 49a).** The service builds the eight indexes of these milestones with `CREATE INDEX CONCURRENTLY`. Writes continue during the build. You do not have to build them by hand.
 
-- The migration is one transaction. Its `ALTER TABLE events` statements lock the table until the commit.
-- Thus all reads and writes of `events` wait, not only writes. This includes the duplicate check of a critical event on an old replica.
-- The wait lasts for the full migration. The index build adds about 0.7 seconds for each 100,000 events (measured on a test machine). The build occurs one time.
-- A waiting request can reach its time limit and fail. GitHub does not send a failed webhook again automatically.
+- The service builds them before it listens. With more than 1 million events, run `./migrate` as a one-off job before the rollout. The old version continues to serve during the build.
+- The migration transaction before the build is short. Its `ALTER TABLE` statements lock the table until the commit.
+- The [milestone record](milestones/milestone-49.md#lock-time-measurements) gives the measured times.
+- If a build fails, see "Log shows `index build failed`".
 
-To prevent the long wait, build the index before the upgrade. The old version continues to work during this build.
+## Check the delivery providers with real accounts
 
-1. Run this statement outside a transaction. Do not change the definition:
+Milestone 49c. These checks send **real** email and text messages, and they can cost money. Only the owner runs them.
 
-   ```sql
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_tenant_created_id_idx
-     ON events (tenant_id, created_at DESC, id COLLATE "C" DESC);
-   ```
+**Rules for each run**
 
-2. Make sure that the index is valid. The result must be `t`:
+- Use one test mailbox and one test number that you own.
+- Set the credentials in your shell only. Do not put them in a file in the repository, a log or a record.
+- Keep Amazon SNS in the SMS sandbox. Verify the destination number there first.
+- Record the service, the version, the date and the result only. Do not record an address or a number.
 
-   ```sql
-   SELECT indisvalid FROM pg_index WHERE indexrelid = 'events_tenant_created_id_idx'::regclass;
-   ```
+**Prepare**
 
-3. If the result is `f`, the build failed. Run `DROP INDEX CONCURRENTLY events_tenant_created_id_idx;` and do step 1 again. The migration does not repair an invalid index.
-4. Upgrade the service. The migration finds the index and does not build it again. The short lock of each migration stays.
+1. Publish the SPF and DKIM records of the sender domain.
+2. Create a Novu workflow with the identifier `attention-orchestration` and one email step. The step uses `title`, `message`, `agent` and `group` from the payload.
+3. Verify the destination number in the SNS sandbox of one region.
 
-**Upgrade to milestone 43d.** The migration builds three smaller indexes in the same transaction. On a test machine with 100,000 events, the two indexes of `events` took 0.25 seconds. For a large database, build them before the upgrade. Run each statement outside a transaction:
+**Variables of the live tests**
 
-```sql
-CREATE INDEX CONCURRENTLY IF NOT EXISTS events_merged_into_idx ON events (merged_into) WHERE merged_into IS NOT NULL;
-CREATE INDEX CONCURRENTLY IF NOT EXISTS events_repository_idx ON events (tenant_id, repository, created_at DESC);
-CREATE INDEX CONCURRENTLY IF NOT EXISTS event_trail_at_idx ON event_trail (at DESC);
+| Variable | Needed for | Value |
+|---|---|---|
+| `LIVE_SMTP_HOST`, `LIVE_SMTP_PORT`, `LIVE_SMTP_USERNAME`, `LIVE_SMTP_PASSWORD`, `LIVE_SMTP_SENDER` | SMTP | The mail server. The port is `587` if you do not set it. The tests require STARTTLS |
+| `LIVE_EMAIL_TO` | SMTP, Novu | The test mailbox |
+| `LIVE_NOVU_API_KEY`, `LIVE_NOVU_WORKFLOW_ID`, `LIVE_NOVU_API_URL` | Novu | The last two are optional |
+| `LIVE_AWS_REGION`, `LIVE_AWS_ACCESS_KEY_ID`, `LIVE_AWS_SECRET_ACCESS_KEY`, `LIVE_AWS_SESSION_TOKEN` | SNS | The session token is only for temporary keys |
+| `LIVE_SMS_TO` | SNS | The verified number, for example `+91...` |
+
+A test is skipped when one of its variables is not set.
+
+**Run the adapter checks**
+
+For the Go service, from `go-server/notification-service`:
+
+```bash
+go test -tags live -count=1 -run Live -v ./pkg/delivery/ ./pkg/sms/
 ```
 
-Then make sure that each index is valid, as in step 2 above.
+With all variables set, this command sends 6 emails and 3 text messages.
 
-**Upgrade to milestone 43c.** The migration builds the indexes `events_trace_steps_idx`, `events_held_idx` and `events_source_idx`.
+For the Java service, from the repository root in Git Bash:
 
-- The wait is as for milestone 43b. The three builds add about 1.8 seconds for each 100,000 events (measured on a test machine).
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/app" -v m2cache:/root/.m2 \
+  $(env | grep -o '^LIVE_[A-Z_]*' | sed 's/^/-e /') \
+  -w /app/java-server/notification-service maven:3.9-eclipse-temurin-17 mvn -Plive test
+```
 
-To prevent the long wait, build the indexes before the upgrade.
+With all variables set, this command sends 5 emails and 2 text messages. The profile `live` runs the live tests only.
 
-1. Run each statement outside a transaction. Do not change the definitions:
+**Run the end-to-end check**
 
-   ```sql
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_trace_steps_idx
-     ON events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL;
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_held_idx
-     ON events (tenant_id, created_at)
-     WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical';
-   CREATE INDEX CONCURRENTLY IF NOT EXISTS events_source_idx
-     ON events (tenant_id, source, created_at DESC);
-   ```
+1. Start the service with its usual settings (`SMTP_*`, `NOVU_*`, `SMS_*`, `AWS_*`). Set `SMTP_REQUIRE_STARTTLS=true` and `SMS_DAILY_LIMIT=5`. The Compose file holds placeholder SMTP values, so run the binary or add a local override file.
+2. Write the service log to a file.
+3. Set `LIVE_EMAIL_TO`, `LIVE_SMS_TO` and the secrets to the values that the service uses.
+4. Run the script:
 
-2. Make sure that each index is valid. Each result must be `t`:
+```bash
+python scripts/verify_delivery.py --go http://localhost:8080 --expect email,sms --send --log-file go.log
+```
 
-   ```sql
-   SELECT indexrelid::regclass, indisvalid FROM pg_index
-    WHERE indexrelid::regclass::text IN ('events_trace_steps_idx', 'events_held_idx', 'events_source_idx');
-   ```
+Without `--send`, the script sends nothing. It reads `/health` and the channel list. Add `--java <url>` for the Java service.
 
-3. If a result is `f`, run `DROP INDEX CONCURRENTLY` for that index. Then do step 1 again.
-4. Upgrade the service.
+**Check by hand**
+
+1. Open the test mailbox. Check that each message is in the inbox, not in spam. Check the SPF and DKIM results in the message headers.
+2. Open the Novu dashboard. Check that there is one subscriber for each recipient and no failed step.
+3. Daily cap: set `NOTIFY_STANDARD_CHANNELS=sms` and `SMS_DAILY_LIMIT=5`. Send 6 standard events. Five arrive. Channels > Deliveries shows the sixth as *Gave up*, with `daily limit of 5 sms messages reached`.
+4. Send one more critical event. It must arrive, because the cap does not apply to it.
+5. SNS errors: set `LIVE_SMS_TO` to a number that is not verified. Run `TestLiveSNS`. Record the status that SNS gives.
+6. Search the service log for the number. The mock gateway masks it, and no other line may hold it.
+
+Record each result in [milestone 49](milestones/milestone-49.md#phase-49c-delivery-providers).
+**Upgrade to milestone 50b.** The service builds the index `events_agent_idx` with `CREATE INDEX CONCURRENTLY`, as the indexes above. Writes continue during the build. You do not have to build it by hand. With more than 1 million events, run `./migrate` as a one-off job before the rollout.
 
 ## Backup and recovery
 
