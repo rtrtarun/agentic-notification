@@ -15,4 +15,10 @@ Guarantees (all tested):
 - The model sees redacted event titles and flags, never comment bodies or raw payloads.
 - Digest groups, counts and event IDs always come from the heuristic; the model only supplies wording.
 
+## Tests
+
+- `recorder_test.go` has a test-only `Completer` wrapper. It records each outbound prompt, and it stops at a call limit.
+- `adapter_fallback_test.go` runs the real Ollama and Claude clients against a fake server. A critical event makes no call. A failure or a timeout gives the heuristic answer.
+- `live_test.go` (build tag `live`) runs against a real model. It checks the answers, the redaction, the critical path, the timeout, the breaker and the rate cap. It skips without `LIVE_*` variables. See [deployment.md](../../../../../docs/deployment.md#language-models-milestone-49b-go-only).
+
 `Model.Status()` feeds `GET /api/attention/status`. A new provider only has to implement `Completer`. See [docs/milestones/milestone-26.md](../../../../../docs/archived/milestones/milestone-26.md).

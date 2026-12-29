@@ -55,8 +55,11 @@ func buildMessage(from string, req notification.NotificationRequest) []byte {
 	fmt.Fprintf(&msg, "To: %s\r\n", strings.Join(req.EmailRecipients, ", "))
 	fmt.Fprintf(&msg, "Subject: %s\r\n", headerSafe(req.Title))
 	msg.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n")
-	fmt.Fprintf(&msg, "%s\r\n\r\nAgent: %s\r\nOwner: %s\r\nGroup: %s\r\n",
-		req.Message, req.Agent.Name, req.Agent.Owner, req.Agent.Group)
+	fmt.Fprintf(&msg, "%s\r\n", req.Message)
+	// Account mail has no agent. Thus it gets no agent footer.
+	if req.Agent != (notification.AgentInfo{}) {
+		fmt.Fprintf(&msg, "\r\nAgent: %s\r\nOwner: %s\r\nGroup: %s\r\n", req.Agent.Name, req.Agent.Owner, req.Agent.Group)
+	}
 	return msg.Bytes()
 }
 

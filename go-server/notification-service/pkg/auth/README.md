@@ -4,10 +4,19 @@ People: accounts, passwords, sessions, roles, sign-in throttling, an audit trail
 
 - `HashPassword` / `VerifyPassword` / `CheckPassword` — argon2id, 12 to 256 characters. A dummy hash keeps unknown-account logins as slow as real ones.
 - `Service` — `Bootstrap` (first admin only when no account exists), `Login`, `LoginFederated`, `Authenticate`, `Logout`, `CreateUser`, `UpdateUser` (the last enabled admin cannot be removed; disabling or a password change ends sessions), `ChangePassword`, `Audit`.
-- `Store` — users, identities, sessions, audit. `MemoryStore` and `PostgresStore` (tables `users`, `user_identities`, `sessions`, `audit_log`). Sessions store the SHA-256 of the cookie token.
+- `Store` — users, identities, sessions, account tokens, audit. `MemoryStore` and `PostgresStore` (tables `users`, `user_identities`, `sessions`, `auth_tokens`, `audit_log`). Sessions store the SHA-256 of the cookie token.
 - `Limiter` — locks an account after 5 failures in 15 minutes and an address at 25. In process.
 - `OIDC` — authorization code with PKCE and nonce for any OpenID Connect provider. RS256 only; issuer, audience, expiry and nonce checked; keys cached. `EntraIssuer(tenant)` builds a Microsoft Entra ID issuer. `SealTransaction` / `OpenTransaction` keep the in-flight state in a signed cookie.
 - `ValidCSRF` — constant-time comparison with the session's token.
+- Account links (milestone 47a): `RequestReset`, `ConfirmReset`, `RequestVerification`, `Verify` and `PurgeTokens`. `WithAccountMail` turns them on.
+  - The table `auth_tokens` holds the SHA-256 of each token. A token works one time. A reset link works for 30 minutes and a verification link for 48 hours.
+  - A new reset link cancels the older reset links of the account.
+  - A pending account can reset its password. A reset marks the address as verified and ends all sessions.
+  - An account gets a maximum of three mails of each purpose in one hour.
+  - The answer to a request is the same for each email. The service finds the account and sends the mail after the answer.
+- `Mailer` and `MailSender` send account mail. `MailSender` uses one goroutine, a buffer of 100 and a time limit of 10 seconds. `Close` empties the buffer.
+  - `pkg/server` connects `Mailer` to the email provider. Account mail is not an event and does not use the pipeline.
+  - The logs hold no address, no link and no provider error text.
 
 Errors are deliberately uniform: `ErrInvalidCredentials` covers an unknown email, a wrong password, a disabled account and an SSO-only account.
 
