@@ -26,6 +26,10 @@ These methods read events of any age. They read the default workspace only. They
 - `InMemoryRepository.ListAll` returns all events of the console workspace. The memory inbox store uses it (milestone 43d).
 - `Storable` tells if PostgreSQL can hold a text.
 
+## Agent activity (milestone 50b)
+
+`AgentActivity(ctx, tenantID, name, since)` reads the agents that the events of one tenant name. It returns the last time of each agent from all events. It counts the steps, the failed steps and the worst class from the events after `since`. A `name` that is not empty limits the result. The index `events_agent_idx` serves it. `agentContract` (`agents_contract_test.go`) runs on the two stores.
+
 ## Traces, digests and integrations (milestone 43c)
 
 `ReportReader` is part of `Repository`. It reads the default workspace only, and events of any age.

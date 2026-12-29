@@ -4,7 +4,7 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-28): 45a, 45d, 45f and 45h are merged. The live move of 45h is an owner action. 45b is built and awaits review.** See the table for the other phases.
+**State (2026-12-28): 45a, 45d, 45f and 45h are merged. The live move of 45h is an owner action. 45b and 45g are built and await review.** See the table for the other phases.
 
 | Finding | Phase | Scope | Services | Status |
 |---|---|---|---|---|
@@ -14,7 +14,7 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 | F1 | 45d | Inbound rate limits and a new contract file | Go | merged |
 | F1 | 45e | Inbound rate limits | Java | not started |
 | F6 | 45f | Connect to the address that was checked | Java | merged |
-| L1 | 45g | Secret management | Both, compose, k8s, docs | not started |
+| L1 | 45g | Secret management | Both, compose, k8s, docs | built, awaiting review |
 | F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | merged (PR #90); not deployed |
 
 ## Phase 45a: reserve, then deliver, for critical events (Go)
@@ -366,3 +366,42 @@ Not done. Write one row for each browser after the move.
 - [ ] The owner steps keep `AUTH_COOKIE_SAMESITE=none` until the new console is live (step 17), and say that the console does not work from step 6 until step 19.
 - [ ] With the console and the API on one site and `AUTH_COOKIE_SAMESITE=lax`, sign-in persists in Chrome, Firefox and Safari (owner, recorded above).
 - [ ] `AUTH_COOKIE_SAMESITE=none` is removed from Render (owner).
+
+## Phase 45g: secret management (L1)
+
+### What was built
+- **`<NAME>_FILE`** for each secret setting. Go reads 20 settings, and Java reads 14. `cmd/mcp-server` reads `AGENTPULSE_API_KEY_FILE`. The list is in [configuration.md](../configuration.md#secrets-from-files-milestone-45g).
+- **Start-up refusals:** `change-me`, both forms of one setting, a file that cannot be read, an empty file, and a `DATABASE_URL` or `REDIS_URL` that does not parse.
+- **Start-up warnings:** a published local default, and an `API_KEY` with fewer than 32 characters.
+- **Compose:** each secret is `${NAME:-default}`. The defaults did not change. `deploy/env.example` lists the names.
+- **Kubernetes:** `k8s/secret.example.yaml` shows the `_FILE` mount. The Secret already holds `SMTP_PASSWORD` (milestone 46d), so no manifest changed.
+- **Docs:** the secret table with rotation steps in [deployment.md](../deployment.md#secrets-and-variables).
+
+### Decisions made while building
+- **A URL check for `DATABASE_URL` and `REDIS_URL`.** The URL parser of a driver shows a bad URL, with its password, in its error. The check stops the start first.
+- **An empty variable counts as unset.** So `API_KEY=` with `API_KEY_FILE` is permitted.
+- **A secret file has a limit of 64 KiB.**
+- **Compose does not take `DATABASE_URL` from the shell.** It takes only `POSTGRES_PASSWORD`. So a production URL in your shell or `.env` cannot reach the local containers.
+- **gitleaks is already in CI** (milestone 49h). This phase adds no job.
+
+### Owner decisions (2026-12-28)
+- **F1:** keep the `_FILE` form of `ACTIONS_CALLBACK_SECRET`.
+- **F2:** `AWS_ACCESS_KEY_ID` has a `_FILE` form, in Go and in Java.
+- **F3:** `AGENTPULSE_API_KEY` of `cmd/mcp-server` has a `_FILE` form. The MCP server also refuses `change-me`.
+- **F4:** the Compose default `SMTP_PASSWORD=password` gives the same start-up warning as the other published local defaults, in Go and in Java.
+
+### Database changes
+None.
+
+### API changes
+None.
+
+### Tests
+- Go: `TestNewBackendReadsTheKeyFromAFile`, `TestEverySecretSettingAcceptsAFile`, `TestLoadConfigReadsSecretFiles`, `TestSecretFileTrimsOnlyOneNewline`, `TestSecretRefusesBadSettingsWithoutTheValue`, `TestSecretWarnings`, `TestNewServerWarnsOnLocalDefaultSecretsWithoutTheValue`.
+- Java: `SecretSettingTest`.
+- Critical path: not touched.
+
+### Owner actions
+1. Rotate the Neon password and the Slack webhook that were shared on 2026-11-07, if you did not do it.
+2. Before the next rollout, make sure that no live secret is `change-me`, and that no setting has both forms.
+3. If the live `API_KEY` has fewer than 32 characters, make a longer one.

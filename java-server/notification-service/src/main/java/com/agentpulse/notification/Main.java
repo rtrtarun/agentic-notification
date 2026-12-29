@@ -77,10 +77,12 @@ public final class Main {
     private Main() {}
 
     public static void main(String[] args) throws Exception {
-        Config config = Config.load(System.getenv());
+        // Read the <NAME>_FILE secrets one time, for both loaders.
+        Map<String, String> env = Config.resolveSecrets(System.getenv());
+        Config config = Config.load(env);
         Clock clock = Clock.systemUTC();
         // Span export is off unless OTEL_EXPORTER_OTLP_ENDPOINT is set; a bad setting stops the start, as Go does.
-        OtlpExporter.Settings otel = OtlpExporter.Settings.load(System.getenv());
+        OtlpExporter.Settings otel = OtlpExporter.Settings.load(env);
         OtlpExporter spanExporter = otel.enabled() ? new OtlpExporter(otel, config.appVersion()) : null;
         Telemetry.Tracer tracer = new Telemetry.Tracer(clock, spanExporter);
         if (spanExporter != null) {

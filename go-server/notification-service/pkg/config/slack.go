@@ -15,8 +15,8 @@ const slackBotTokenPrefix = "xoxb-"
 
 // loadSlackBot reads the settings of Slack direct messages for app users (milestone 40d-2).
 // Errors name the setting and never repeat a value: the token is a secret.
-func loadSlackBot(cfg *Config) error {
-	cfg.SlackBotToken = strings.TrimSpace(os.Getenv("SLACK_BOT_TOKEN"))
+func loadSlackBot(cfg *Config, token string) error {
+	cfg.SlackBotToken = strings.TrimSpace(token)
 	cfg.SlackAPIURL = DefaultSlackAPIURL
 	if cfg.SlackBotToken != "" && !strings.HasPrefix(cfg.SlackBotToken, slackBotTokenPrefix) {
 		return errors.New("SLACK_BOT_TOKEN must be a bot token that starts with xoxb-")

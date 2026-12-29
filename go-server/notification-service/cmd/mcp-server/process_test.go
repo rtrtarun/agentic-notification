@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -52,5 +53,24 @@ func TestMainAnswersToolCallsOnStdioWithTheConfiguredServiceAndKey(t *testing.T)
 	}
 	if !strings.Contains(string(reply), `"id":1`) || strings.Contains(string(reply), `"isError":true`) {
 		t.Fatalf("reply = %s", reply)
+	}
+}
+
+func TestNewBackendReadsTheKeyFromAFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(path, []byte("test-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTPULSE_URL", "http://localhost:8080")
+	t.Setenv("AGENTPULSE_API_KEY", "")
+	t.Setenv("AGENTPULSE_API_KEY_FILE", path)
+	if _, err := newBackend(); err != nil {
+		t.Fatalf("a key from a file: %v", err)
+	}
+
+	t.Setenv("AGENTPULSE_API_KEY", "test-key")
+	_, err := newBackend()
+	if err == nil || !strings.Contains(err.Error(), "not both") || strings.Contains(err.Error(), "test-key") {
+		t.Fatalf("want a refusal of both forms without the value, got %v", err)
 	}
 }

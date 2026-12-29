@@ -45,6 +45,8 @@ type Repository interface {
 
 	// ReportReader serves traces, digests and integrations (report.go).
 	ReportReader
+	// AgentReader serves the agent registry (agents.go).
+	AgentReader
 }
 
 // Purger deletes events older than a cutoff, enforcing the retention policy.

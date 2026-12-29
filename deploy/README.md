@@ -13,6 +13,10 @@ Then run the Go service (`go run ./cmd/notification-service` in `go-server/notif
 
 To run everything in containers instead (PostgreSQL, Redis, the Go service and the Java service), use the root `docker-compose.yml`: `docker compose up --build`. Going live, secrets and releases are in [docs/deployment.md](../docs/deployment.md).
 
+## Secrets
+
+The Compose files have published secret defaults for local development only. Set your own values in your shell or in a `.env` file. `env.example` lists the names. Compose passes only the names that a file lists under `environment`. Do not set `<NAME>_FILE` for a setting that the Compose file also sets; set that setting to an empty value first.
+
 ## Metrics
 
 `prometheus/prometheus.yml` is an example scrape configuration. `grafana/attention-overview.json` is a dashboard to import. No Prometheus or Grafana container ships with the project. See [docs/metrics.md](../docs/metrics.md).
