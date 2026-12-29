@@ -308,13 +308,17 @@ class PostgresReservationTest {
         }
     }
 
-    /** The search path of this one connection has only a temporary events table. Thus it has no schedule_leases. */
+    /**
+     * The search path of this one connection has only temporary events and users tables. Thus it has no schedule_leases.
+     * The users table is necessary because the start checks users.email_verified before schedule_leases.
+     */
     @Test
     void theStartRefusesASchemaWithoutScheduleLeases() throws Exception {
         try (HikariDataSource one = Database.connect(System.getenv("TEST_DATABASE_URL"))) {
             one.setMaximumPoolSize(1);
             try (Connection c = one.getConnection(); Statement s = c.createStatement()) {
                 s.execute("CREATE TEMP TABLE events (LIKE public.events)");
+                s.execute("CREATE TEMP TABLE users (LIKE public.users)");
                 s.execute("SET search_path TO pg_temp");
             }
             PortException e = assertThrows(PortException.class, () -> Database.waitForSchema(one, Duration.ZERO));

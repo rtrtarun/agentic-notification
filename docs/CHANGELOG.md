@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 47c: single sign-on in Java (`feature/m47c-java-sso`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - The Java service signs people in through an OpenID Connect provider, as the Go service does. It has `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback`, and `GET /api/auth/status` now reports the provider.
+  - Java reads the Go settings `OIDC_*`, `ENTRA_TENANT_ID`, `AUTH_SECRET`, `PUBLIC_URL` and `CONSOLE_URL`. The transaction cookie has the Go format.
+  - Java does not start with a single sign-on setting that is not usable, as Go does not.
+  - As in Go, a link to an account or a new account needs the boolean `email_verified == true` (owner decision S1).
+  - When four sign-ins wait for the provider, the next one gets `503` with `Retry-After` (L1). The token and key addresses must use `https` (L2).
+  - Contract file `36-sso-email-verified.json` now runs on Java. New files `38-sso.json` and `39-sso-off.json` run on both services. Both runners have a new check, `redirect`.
+  - Java needs the column `users.email_verified`. Upgrade the Go service first. No schema change in Java, no new library and no change to the critical path.
 - Milestone 50d-lite: a hosted workspace reads only its own data, Go only (`feature/m50d-workspace-reads`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 2 of the MVP path for hosted sign-up.
   - A workspace key can now read `GET /events`, `GET /api/events`, `GET /api/traces`, `GET /api/traces/{id}`, `GET /api/notifications`, `GET /api/notifications/{id}` and `GET /api/analytics`. Each one answers only with the rows of the workspace. The id of a row of another workspace answers `404`.
   - All writes of a workspace key still answer `403`. Each other route still answers `403`.

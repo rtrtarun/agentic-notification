@@ -33,9 +33,19 @@ public final class Accounts {
 
     private Accounts() {}
 
-    /** A person who can sign in. {@code status} empty means active, so older accounts keep working. */
+    /**
+     * A person who can sign in. {@code status} empty means active, so older accounts keep working.
+     * {@code emailVerified} is false only for an account that did not prove its address; {@link Store#updateUser}
+     * does not change it.
+     */
     public record User(String id, String email, String name, String role, String passwordHash, boolean disabled,
-                       String status, Instant createdAt) {
+                       String status, Instant createdAt, boolean emailVerified) {
+        /** An account whose address counts as verified, as the column default does. */
+        public User(String id, String email, String name, String role, String passwordHash, boolean disabled,
+                    String status, Instant createdAt) {
+            this(id, email, name, role, passwordHash, disabled, status, createdAt, true);
+        }
+
         /** Whether the account may sign in: not disabled, and approved. */
         public boolean active() {
             return !disabled && (status == null || status.isEmpty() || STATUS_ACTIVE.equals(status));
@@ -94,7 +104,16 @@ public final class Accounts {
 
         Optional<User> userByEmail(String email);
 
+        /** The account that an identity provider's {@code (issuer, subject)} is linked to. */
+        Optional<User> userByIdentity(String issuer, String subject);
+
+        /** Links an identity to an account; a second link of the same identity replaces the first. */
+        void linkIdentity(String userId, String issuer, String subject);
+
         List<User> listUsers();
+
+        /** Marks the address of an account as verified. */
+        void setEmailVerified(String userId);
 
         /** Replaces name, role, password hash, disabled and status; throws NOT_FOUND for an unknown id. */
         void updateUser(User user);
@@ -124,7 +143,7 @@ public final class Accounts {
     public static final class AccountException extends RuntimeException {
         public enum Kind {
             INVALID_CREDENTIALS, LOCKED, PENDING_APPROVAL, ACCOUNT_REJECTED, SIGNUP_DISABLED, TOO_MANY_SIGNUPS,
-            INVALID_INPUT, WEAK_PASSWORD, EMAIL_TAKEN, LAST_ADMIN, NOT_FOUND, UNAUTHENTICATED
+            INVALID_INPUT, WEAK_PASSWORD, EMAIL_TAKEN, LAST_ADMIN, NOT_FOUND, UNAUTHENTICATED, NOT_ALLOWED
         }
 
         private final Kind kind;
@@ -301,6 +320,81 @@ public final class Accounts {
         }
 
         /**
+         * Starts a session for a person that an identity provider verified, as Go's {@code LoginFederated} does. The
+         * account is found by {@code (issuer, subject)}. Without such a link, {@code emailVerified} must be true. The
+         * account is then found by email (and linked), or created as a member when the email's domain is in
+         * {@code allowedDomains}. An empty list creates nothing.
+         */
+        public Login loginFederated(String issuer, String subject, String email, boolean emailVerified, String name,
+                                    List<String> allowedDomains, String ip) {
+            String normalized = normalize(email);
+            if (issuer == null || issuer.isEmpty() || subject == null || subject.isEmpty()) {
+                throw notAllowed();
+            }
+            Optional<User> linked = store.userByIdentity(issuer, subject);
+            User user = linked.isPresent() ? linked.get()
+                    : linkByEmail(issuer, subject, normalized, emailVerified, name, allowedDomains, ip);
+            if (!user.active()) {
+                audit(user.email(), "login.denied", "", ip, "disabled or not approved");
+                throw notAllowed();
+            }
+            Login login = startSession(user);
+            audit(user.email(), "login", "", ip, "sso");
+            return login;
+        }
+
+        private User linkByEmail(String issuer, String subject, String email, boolean emailVerified, String name,
+                                 List<String> allowedDomains, String ip) {
+            if (!usableClaimEmail(email)) {
+                audit(email, "login.denied", "", ip, "no usable email from identity provider");
+                throw notAllowed();
+            }
+            // An unverified email must not give access to the account that has it, nor make a new one.
+            if (!emailVerified) {
+                audit(email, "login.denied", "", ip, "email not verified by identity provider");
+                throw notAllowed();
+            }
+            Optional<User> existing = store.userByEmail(email);
+            User user;
+            if (existing.isPresent()) {
+                user = existing.get();
+            } else {
+                if (!domainAllowed(email, allowedDomains)) {
+                    audit(email, "login.denied", "", ip, "domain not allowed");
+                    throw notAllowed();
+                }
+                user = new User(newId(), email, cleanName(name), ROLE_MEMBER, "", false, STATUS_ACTIVE, clock.instant());
+                store.createUser(user);
+                audit(email, "user.provisioned", user.id(), ip, "from identity provider");
+            }
+            store.linkIdentity(user.id(), issuer, subject);
+            // The provider verified the address. An unverified account that has a password stays unverified:
+            // another person can have set that password with this address.
+            if (!user.emailVerified() && user.passwordHash().isEmpty()) {
+                store.setEmailVerified(user.id());
+                user = new User(user.id(), user.email(), user.name(), user.role(), user.passwordHash(),
+                        user.disabled(), user.status(), user.createdAt(), true);
+            }
+            return user;
+        }
+
+        private static AccountException notAllowed() {
+            return new AccountException(AccountException.Kind.NOT_ALLOWED, "this account is not allowed to sign in");
+        }
+
+        /** One "@" with text on both sides and no spaces or address punctuation. A dot is not necessary, as in Go. */
+        private static boolean usableClaimEmail(String email) {
+            int at = email.indexOf('@');
+            return at > 0 && at == email.lastIndexOf('@') && at < email.length() - 1
+                    && email.chars().noneMatch(c -> c <= ' ' || "<>\",;:()[]\\".indexOf(c) >= 0);
+        }
+
+        private static boolean domainAllowed(String email, List<String> allowed) {
+            String domain = email.substring(email.lastIndexOf('@') + 1);
+            return allowed.stream().anyMatch(d -> d.trim().equalsIgnoreCase(domain));
+        }
+
+        /**
          * Records a request for an account. It starts as a pending member whose password is already hashed, and
          * nothing can be done with it until an admin approves it. A repeat request for an existing email succeeds
          * silently and changes nothing, so the caller learns nothing about who has an account.
@@ -399,7 +493,8 @@ public final class Accounts {
                 hash = PasswordHasher.hash(patch.password());
                 endSessions = true;
             }
-            User updated = new User(user.id(), user.email(), name, role, hash, disabled, status, user.createdAt());
+            User updated = new User(user.id(), user.email(), name, role, hash, disabled, status, user.createdAt(),
+                    user.emailVerified());
             if (wasActiveAdmin && (!ROLE_ADMIN.equals(role) || !updated.active()) && store.countActiveAdmins() <= 1) {
                 throw new AccountException(AccountException.Kind.LAST_ADMIN, "there must be at least one enabled admin");
             }

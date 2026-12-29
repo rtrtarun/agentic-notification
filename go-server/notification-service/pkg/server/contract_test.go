@@ -74,6 +74,12 @@ type contractStep struct {
 		TextAbsent   []string `json:"textAbsent"`
 		// BodyEmpty requires an answer with no body at all (a JSON-RPC notification's 202).
 		BodyEmpty bool `json:"bodyEmpty"`
+		// Redirect checks the Location header: To is the address without its query, and each
+		// Query entry is one parameter ("*" means present and not empty).
+		Redirect *struct {
+			To    string            `json:"to"`
+			Query map[string]string `json:"query"`
+		} `json:"redirect"`
 		// TextJSON parses result.content[0].text (an MCP tool result) as JSON and subset-matches it.
 		TextJSON json.RawMessage `json:"textJson"`
 		// Traceparent checks the response's W3C traceparent header.
@@ -286,6 +292,22 @@ func runContractFile(t *testing.T, file contractFile, idp *http.Client) {
 		for name, want := range step.Expect.Headers {
 			if got := rr.Header().Get(name); got != want && (want != "*" || got == "") {
 				t.Fatalf("%s: header %s = %q, want %q", step.Name, name, got, want)
+			}
+		}
+		if want := step.Expect.Redirect; want != nil {
+			location, err := url.Parse(rr.Header().Get("Location"))
+			if err != nil {
+				t.Fatalf("%s: bad Location: %v", step.Name, err)
+			}
+			query := location.Query()
+			location.RawQuery = ""
+			if location.String() != want.To {
+				t.Fatalf("%s: redirect to %q, want %q", step.Name, location, want.To)
+			}
+			for name, value := range want.Query {
+				if got := query.Get(name); got != value && (value != "*" || got == "") {
+					t.Fatalf("%s: query %s = %q, want %q", step.Name, name, got, value)
+				}
 			}
 		}
 		for _, want := range step.Expect.TextContains {

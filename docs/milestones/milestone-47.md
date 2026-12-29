@@ -2,13 +2,13 @@
 
 Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each phase is one PR. The PR targets `master`. Work stops after each phase for review.
 
-**State (2026-12-29): phases 47a, 47g and 47h are merged. Phase 47d is built and waits for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
+**State (2026-12-29): phases 47a, 47g and 47h are merged. Phases 47c and 47d are built and wait for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
 
 | Phase | Scope | Services | Status |
 |---|---|---|---|
 | 47a | Password reset and email verification | Go, console | merged (PR #97) |
 | 47b | The same in Java | Java | not started |
-| 47c | Single sign-on in Java | Java | not started |
+| 47c | Single sign-on in Java | Java | built. Waits for review (branch `feature/m47c-java-sso`) |
 | 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | built. Waits for review (branch `feature/m47d-address-resolution`). Needs the Slack app scope (owner action D2) |
 | 47e | Personal digests on each person's schedule | Go | not started |
 | 47f | App users' preferences and digests | Go | waits for Taskify (D6) |
@@ -172,6 +172,51 @@ Results on 2026-12-28:
 
 ---
 
+## Phase 47c: what was built
+
+### Goals
+- The Java service signs people in through an OpenID Connect provider, as the Go service does.
+
+### What was built
+- **Flow and token checks** (`application/Oidc.java`): a port of `pkg/auth/oidc.go`. Authorization code with PKCE (S256) and nonce, RS256 only.
+- **Requests to the provider** (`infrastructure/OidcHttp.java`): `java.net.http.HttpClient`. It accepts https only, does not follow redirects, has a time limit of 10 seconds and reads a maximum of 1 MiB.
+- **Accounts** (`Accounts.Service.loginFederated`): the account is found by `(issuer, subject)`, then by a verified email. If there is none, the service makes a member only for a domain in `OIDC_ALLOWED_DOMAINS`.
+- **HTTP** (`interfaces/AuthApi.java`): the start and callback routes, and `sso` in `GET /api/auth/status`.
+- **Settings:** the Go names. No new library.
+
+### Database changes
+None. Java writes to the table `user_identities` and the column `users.email_verified`. The Go service owns both. Java does not start until the column is there.
+
+### Differences from Go
+- Java refuses a provider key that has less than 1024 bits. The Go library does the same.
+- Java does not read `HTTPS_PROXY`. It uses the Java system properties for a proxy.
+
+### Owner decisions for Java (2026-12-28)
+| # | Decision | Java |
+|---|---|---|
+| S1 | A link to an account, or a new account, needs the boolean `email_verified == true` in the ID token. | Built. A missing claim, the text `"true"` and `false` are refused. An address from `preferred_username` is not verified. A new account is verified. A link marks an account as verified only when the account has no password. |
+| L1 | When four sign-ins already wait for the provider, the next one gets `503` with `Retry-After` at once. | Built, as in Go. |
+| L2 | The token address and the key address of the provider must use `https`. | Built, as in Go. |
+
+S2 and S3 are not decided. Java keeps the Go behaviour.
+
+### Tests
+- `OidcTest`: the refusals of the Go tests (`alg: none`, HS256 with the public key, issuer, audience, expiry, nonce, state, unknown key id).
+- `FederatedLoginTest`, `OidcHttpTest`, `SsoConfigTest`, and `SsoApiTest` (a full sign-in through a fake provider on the loopback address).
+- `PostgresAccountStoreTest`: identity writes on PostgreSQL.
+- Contract files `36-sso-email-verified.json`, `38-sso.json` and `39-sso-off.json`, on both services.
+- The fixture `docs/contract/providers/oidc-transaction.json`: each service makes and opens the same cookie. This is the proof that a sign-in can start on one service and finish on the other.
+- `SacredInvariantTest` did not change.
+- Results on 2026-12-29: Java `mvn clean verify` has 701 tests, 0 failures, 5 skipped (Redis) and line coverage 95.49%. `go test ./...` passes and `golangci-lint` reports 0 issues. `-race` did not run.
+
+### Acceptance criteria
+- [x] The contract files pass in both services, and the Java refusal cases agree with the Go cases.
+- [x] A person signs in to Java through the fake provider.
+- [x] [java-service.md](../java-service.md) does not list single sign-on as missing.
+- [ ] A real provider. Phase 49d does this.
+
+---
+
 ## Phase 47d: what was built
 
 ### Goals
@@ -230,4 +275,4 @@ These numbers are for the decisions about PR #99. They are not the D1 to D5 of t
 
 ## Milestone 47 phases not yet built
 
-47b, 47c, 47e, 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.
+47b, 47e, 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.

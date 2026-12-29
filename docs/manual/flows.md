@@ -280,7 +280,7 @@ sequenceDiagram
 
 ## 14. Single sign-on (OpenID Connect)
 
-**Trigger.** A person selects the single sign-on button. Single sign-on is Go only.
+**Trigger.** A person selects the single sign-on button. The Go and Java services do the same steps.
 
 1. `GET /api/auth/oidc/start` makes the state, the nonce and a PKCE verifier. A signed cookie holds them.
 2. The service sends the browser to the identity provider.
@@ -289,7 +289,7 @@ sequenceDiagram
 5. The service finds the account by issuer and subject. If there is no link, the ID token must have `email_verified` set to the boolean `true`. The service then links the account by email. Or it makes a new account, if the domain is on `OIDC_ALLOWED_DOMAINS`.
 6. The service makes a session and sends the browser to `CONSOLE_URL`.
 
-A maximum of four sign-ins can wait for the provider at the same time. The next one gets `503`.
+A maximum of four sign-ins can wait for the provider at the same time. The next one gets `503` with `Retry-After`.
 
 Set `AUTH_SECRET` when you use single sign-on. If you do not set it, a sign-in fails after a restart or on a different replica.
 

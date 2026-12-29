@@ -2,7 +2,7 @@
 
 > **Status after milestone 40a-4a** (merged to `master` 2026-12-06; released as `0.40.0`; whether the live service has picked them up is in "Where we have deployed" and the log below).
 >
-> Two services exist: the Go service (the one the console talks to) and the Java service (milestones 34 to 39b; see "The Java service" at the end). Both have accounts and sign-up with admin approval, the delivery retry queue, feedback, heuristic Attention Intelligence, learning, agent traces and an MCP server; only the Go service has single sign-on, SMS, Novu, optional Ollama or Claude, analytics and the inbox. The environment variables for all of it are in "Production reference" at the end of this document, and each milestone document lists its own settings.
+> Two services exist: the Go service (the one the console talks to) and the Java service (milestones 34 to 39b; see "The Java service" at the end). Both have accounts and sign-up with admin approval, the delivery retry queue, feedback, heuristic Attention Intelligence, learning, agent traces, an MCP server, single sign-on, SMS, Novu and analytics; only the Go service has optional Ollama or Claude and the inbox. The environment variables for all of it are in "Production reference" at the end of this document, and each milestone document lists its own settings.
 
 The platform has two deployable parts. They are hosted differently.
 
@@ -725,6 +725,7 @@ Image: `ghcr.io/rtrtarun/agentic-notification/notification-service-java` (publis
 - **Rules:** it refuses rules that use `payloadMatch` or per-rule `channels` (Go only). Do not share a `rules.yaml` that uses them.
 - **Do not run both services against one database with different delivery settings.** Both run a dispatcher on `delivery_jobs`; a queued job goes to whichever claims it first and can be dead-lettered by a service that lacks the channel. Run one implementation per database, or configure both alike.
 - **Critical events on one database (milestones 45a and 45b).** Both services store a critical event as `sending` before they send it. Each service obeys the reservation of the other one. Do not run a Java release from before milestone 45b with the Go service on one database. That release treats a `sending` event as a duplicate. So it can lose an alert.
-- **Accounts (milestone 36):** the same sign-in, sign-up with admin approval and sessions as Go, shared database tables, settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`. No CORS and no single sign-on, so the console uses the Go service.
-- **Not in Java:** single sign-on, a language model for Attention Intelligence, analytics (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
+- **Accounts (milestone 36):** the same sign-in, sign-up with admin approval and sessions as Go, shared database tables, settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`. No CORS, so the console uses the Go service.
+- **Single sign-on (milestone 47c):** the settings `OIDC_*`, `ENTRA_TENANT_ID`, `AUTH_SECRET`, `PUBLIC_URL` and `CONSOLE_URL`, as in Go. Register `<PUBLIC_URL>/api/auth/oidc/callback` with the provider. When both services serve one address, set the same `AUTH_SECRET` and `PUBLIC_URL` on both.
+- **Not in Java:** a language model for Attention Intelligence, analytics (agent traces since milestone 39a, MCP since 39b). See [java-service.md](java-service.md).
 - **Smoke checks:** same as the Go service for `/health`, `/events`, `/webhooks/github` and `/notify`; the shared contract in [contract/](contract/README.md) is the reference for behaviour.

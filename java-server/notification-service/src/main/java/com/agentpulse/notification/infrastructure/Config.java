@@ -70,6 +70,7 @@ public record Config(
         String authCookieSecure,
         String authCookieSameSite,
         String authSignup,
+        Sso sso,
         String appVersion,
         List<IpRange> trustedProxies) {
 
@@ -80,6 +81,24 @@ public record Config(
     public static final Duration DEFAULT_RETENTION = Duration.ofDays(90);
     static final String DEFAULT_WEBHOOK_HOSTS = "hooks.slack.com,outlook.office.com,outlook.office365.com,*.webhook.office.com";
     private static final Pattern DURATION_PART = Pattern.compile("(\\d+)(s|m|h)");
+
+    /**
+     * The single sign-on settings, with Go's names. {@code authSecret} signs the transaction cookie; set the same
+     * value on both services when both serve one address.
+     */
+    public record Sso(String authSecret, String publicUrl, String consoleUrl, String entraTenantId, String issuer,
+                      String name, String clientId, String clientSecret, List<String> allowedDomains) {
+        /** Whether single sign-on is asked for: an issuer, a tenant or a client id is set, as in Go. */
+        public boolean enabled() {
+            return !issuer.isEmpty() || !entraTenantId.isEmpty() || !clientId.isEmpty();
+        }
+
+        /** Never prints the secrets. */
+        @Override
+        public String toString() {
+            return "Sso[enabled=" + enabled() + "]";
+        }
+    }
 
     /** The text message settings, with Go's names and defaults. */
     public record Sms(String gateway, List<String> recipients, String httpUrl, Map<String, String> httpHeaders,
@@ -255,6 +274,7 @@ public record Config(
                 choice(env, "AUTH_COOKIE_SECURE", "auto", "auto", "true", "false"),
                 choice(env, "AUTH_COOKIE_SAMESITE", "lax", "lax", "strict", "none"),
                 choice(env, "AUTH_SIGNUP", "off", "off", "approval"),
+                sso(env),
                 text(env, "APP_VERSION").isEmpty() ? "dev" : text(env, "APP_VERSION"),
                 IpRange.parseList(text(env, "TRUSTED_PROXY")));
     }
@@ -360,6 +380,13 @@ public record Config(
         } catch (IllegalArgumentException e) {
             return false;
         }
+    }
+
+    private static Sso sso(Map<String, String> env) {
+        return new Sso(env.getOrDefault("AUTH_SECRET", ""), text(env, "PUBLIC_URL").replaceAll("/+$", ""),
+                text(env, "CONSOLE_URL"), text(env, "ENTRA_TENANT_ID"), text(env, "OIDC_ISSUER"), text(env, "OIDC_NAME"),
+                text(env, "OIDC_CLIENT_ID"), env.getOrDefault("OIDC_CLIENT_SECRET", ""),
+                list(env, "OIDC_ALLOWED_DOMAINS", ""));
     }
 
     private static Sms sms(Map<String, String> env) {

@@ -1,6 +1,5 @@
 {
   "name": "single sign-on links or makes an account only with a verified email (security fix S1)",
-  "goOnly": true,
   "env": {
     "OIDC_ISSUER": "{{fakeIssuer}}",
     "OIDC_CLIENT_ID": "contract-client",

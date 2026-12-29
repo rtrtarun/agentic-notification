@@ -3,6 +3,7 @@ package com.agentpulse.notification.interfaces;
 import com.agentpulse.notification.application.Accounts;
 import com.agentpulse.notification.application.Accounts.AccountException;
 import com.agentpulse.notification.application.Accounts.User;
+import com.agentpulse.notification.application.Oidc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpExchange;
 import org.slf4j.Logger;
@@ -18,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 
 /**
  * Sign-in, self sign-up with admin approval, sessions and account management. Paths, status codes and bodies match
@@ -31,9 +33,23 @@ final class AuthApi {
     static final String SESSION_COOKIE = ApiSupport.SESSION_COOKIE;
     private static final long LOGIN_RETRY_SECONDS = Duration.ofMinutes(15).toSeconds();
     private static final long SIGNUP_RETRY_SECONDS = Duration.ofHours(1).toSeconds();
+    private static final String OIDC_PREFIX = AUTH_PREFIX + "/oidc";
+    private static final String OIDC_COOKIE = "attn_oidc";
+    private static final int OIDC_COOKIE_SECONDS = 600;
+    private static final String SSO_BUSY = "too many sign-ins wait for the identity provider; "
+            + "start the sign-in again in a moment";
+    private static final String SSO_BUSY_RETRY_SECONDS = "5";
+    private static final String SSO_OFF = "single sign-on is not configured";
 
     private final ApiSupport api;
     private final Accounts.Service accounts;
+    private volatile Oidc oidc;
+    private volatile Oidc.Policy policy;
+
+    void withSingleSignOn(Oidc oidc, Oidc.Policy policy) {
+        this.policy = policy;
+        this.oidc = oidc;
+    }
 
     AuthApi(ApiSupport api, Accounts.Service accounts) {
         this.api = api;
@@ -53,6 +69,10 @@ final class AuthApi {
             logout(x);
         } else if (path.equals(AUTH_PREFIX + "/me")) {
             me(x);
+        } else if (path.equals(OIDC_PREFIX + "/start")) {
+            oidcStart(x);
+        } else if (path.equals(OIDC_PREFIX + "/callback")) {
+            oidcCallback(x);
         } else if (path.equals(USERS_PREFIX) || path.startsWith(USERS_PREFIX + "/")) {
             users(x, path.substring(USERS_PREFIX.length()).replaceAll("^/+|/+$", ""));
         } else {
@@ -68,7 +88,13 @@ final class AuthApi {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sessions", true);
         body.put("needsSetup", !accounts.hasUsers());
-        body.put("sso", Map.of("enabled", false));
+        Map<String, Object> sso = new LinkedHashMap<>();
+        sso.put("enabled", oidc != null);
+        if (oidc != null) {
+            sso.put("name", oidc.name());
+            sso.put("startPath", OIDC_PREFIX + "/start");
+        }
+        body.put("sso", sso);
         body.put("signup", accounts.signupEnabled());
         api.reply(x, 200, body);
     }
@@ -211,6 +237,114 @@ final class AuthApi {
                 default -> failed(x, "account request", e);
             }
         }
+    }
+
+    // ---- single sign-on -----------------------------------------------------------------------------------
+
+    /** Sends the browser to the identity provider. Public; as in Go, the method is not examined. */
+    private void oidcStart(HttpExchange x) throws IOException {
+        if (oidc == null) {
+            api.error(x, 404, SSO_OFF);
+            return;
+        }
+        Oidc.Start start;
+        try {
+            start = oidc.begin();
+        } catch (Oidc.BusyException e) {
+            signInBusy(x, e);
+            return;
+        } catch (Oidc.OidcException e) {
+            LOG.error("sso start failed error={}", e.getMessage());
+            redirectToConsole(x, "failed");
+            return;
+        }
+        // SameSite=Lax: the provider's redirect back is a cross-site navigation.
+        x.getResponseHeaders().add("Set-Cookie", OIDC_COOKIE + "=" + Oidc.seal(policy.secret(), start.transaction())
+                + "; Path=" + OIDC_PREFIX + "; Max-Age=" + OIDC_COOKIE_SECONDS + "; HttpOnly" + secureFlag(x)
+                + "; SameSite=Lax");
+        redirect(x, start.url());
+    }
+
+    /** Finishes single sign-on and starts a session. The browser gets an outcome word, never a reason. */
+    private void oidcCallback(HttpExchange x) throws IOException {
+        if (oidc == null) {
+            api.error(x, 404, SSO_OFF);
+            return;
+        }
+        x.getResponseHeaders().add("Set-Cookie", OIDC_COOKIE + "=; Path=" + OIDC_PREFIX + "; Max-Age=0; HttpOnly"
+                + secureFlag(x) + "; SameSite=" + api.sameSite());
+        Map<String, String> query;
+        try {
+            query = Query.parse(x.getRequestURI().getRawQuery());
+        } catch (IllegalArgumentException e) {
+            redirectToConsole(x, "failed");
+            return;
+        }
+        if (!query.getOrDefault("error", "").isEmpty()) {
+            redirectToConsole(x, "denied");
+            return;
+        }
+        Oidc.Claims claims;
+        try {
+            Oidc.Transaction tx = Oidc.open(policy.secret(), api.cookie(x, OIDC_COOKIE));
+            claims = oidc.complete(tx, query.getOrDefault("state", ""), query.getOrDefault("code", ""));
+        } catch (Oidc.BusyException e) {
+            signInBusy(x, e);
+            return;
+        } catch (Oidc.OidcException e) {
+            LOG.warn("sso sign-in rejected error={}", e.getMessage());
+            redirectToConsole(x, "failed");
+            return;
+        }
+        Accounts.Login login;
+        try {
+            login = accounts.loginFederated(claims.issuer(), claims.subject(), claims.email(), claims.emailVerified(),
+                    claims.name(), policy.allowedDomains(), api.clientAddress(x));
+        } catch (RuntimeException e) {
+            if (!(e instanceof AccountException a && a.kind() == AccountException.Kind.NOT_ALLOWED)) {
+                LOG.error("sso login failed error={}", e.getMessage());
+            }
+            redirectToConsole(x, "denied");
+            return;
+        }
+        setCookie(x, login.token(), login.session().expiresAt());
+        redirectToConsole(x, "");
+    }
+
+    /** Refuses a sign-in at once, because too many already wait for the provider. */
+    private void signInBusy(HttpExchange x, Oidc.BusyException e) throws IOException {
+        LOG.warn("sso sign-in refused error={}", e.getMessage());
+        x.getResponseHeaders().set("Retry-After", SSO_BUSY_RETRY_SECONDS);
+        api.error(x, 503, SSO_BUSY);
+    }
+
+    private void redirectToConsole(HttpExchange x, String outcome) throws IOException {
+        redirect(x, consoleAddress(policy.consoleUrl(), outcome));
+    }
+
+    /** The console's address, with {@code signin=<outcome>} in its query when there is an outcome. */
+    static String consoleAddress(String consoleUrl, String outcome) {
+        String dest = consoleUrl.isEmpty() ? "/" : consoleUrl;
+        if (outcome.isEmpty()) {
+            return dest;
+        }
+        int hash = dest.indexOf('#');
+        String fragment = hash < 0 ? "" : dest.substring(hash);
+        String address = hash < 0 ? dest : dest.substring(0, hash);
+        int mark = address.indexOf('?');
+        Map<String, String> query = new TreeMap<>();
+        try {
+            query.putAll(Query.parse(mark < 0 ? "" : address.substring(mark + 1)));
+        } catch (IllegalArgumentException e) {
+            // an unreadable query in the operator's own setting is replaced
+        }
+        query.put("signin", outcome);
+        return (mark < 0 ? address : address.substring(0, mark)) + "?" + Oidc.encodeForm(query) + fragment;
+    }
+
+    private void redirect(HttpExchange x, String location) throws IOException {
+        x.getResponseHeaders().set("Location", location);
+        api.replyEmpty(x, 302);
     }
 
     // ---- helpers ------------------------------------------------------------------------------------------

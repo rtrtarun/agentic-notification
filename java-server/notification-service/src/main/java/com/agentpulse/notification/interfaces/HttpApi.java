@@ -10,6 +10,7 @@ import com.agentpulse.notification.application.Learning;
 import com.agentpulse.notification.application.Tuning;
 import com.agentpulse.notification.application.GitHubNormalizer;
 import com.agentpulse.notification.application.Notify;
+import com.agentpulse.notification.application.Oidc;
 import com.agentpulse.notification.application.Overrides;
 import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.Ports.DeliveryStore;
@@ -133,6 +134,14 @@ public final class HttpApi {
     /** Turns on offline score tuning: the adjustments and runs APIs. {@code trainEvery} is the schedule shown with the runs. */
     public HttpApi withTuning(Tuning.Tuner tuner, Accounts.Service accounts, java.time.Duration trainEvery) {
         this.tuning = new TuningApi(api, tuner, accounts, trainEvery);
+        return this;
+    }
+
+    /** Turns on single sign-on. A null {@code oidc} leaves it off. It needs the accounts service. */
+    public HttpApi withSingleSignOn(Oidc oidc, Oidc.Policy policy) {
+        if (auth != null && oidc != null) {
+            auth.withSingleSignOn(oidc, policy);
+        }
         return this;
     }
 

@@ -17,6 +17,7 @@ import com.agentpulse.notification.application.Tuning;
 import com.agentpulse.notification.application.Heuristic;
 import com.agentpulse.notification.application.MemoryDeduper;
 import com.agentpulse.notification.application.Notify;
+import com.agentpulse.notification.application.Oidc;
 import com.agentpulse.notification.application.Pipeline;
 import com.agentpulse.notification.application.PolicyEngine;
 import com.agentpulse.notification.application.Ports;
@@ -46,6 +47,7 @@ import com.agentpulse.notification.infrastructure.TuningStores;
 import com.agentpulse.notification.infrastructure.MemoryAccountStore;
 import com.agentpulse.notification.infrastructure.MemoryStores;
 import com.agentpulse.notification.infrastructure.Metrics;
+import com.agentpulse.notification.infrastructure.OidcHttp;
 import com.agentpulse.notification.infrastructure.OtlpExporter;
 import com.agentpulse.notification.infrastructure.PostgresAccountStore;
 import com.agentpulse.notification.infrastructure.PostgresDeliveryStore;
@@ -60,7 +62,9 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -237,6 +241,11 @@ public final class Main {
             LOG.warn("API_KEY unset; serving the API without authentication (ALLOW_UNAUTHENTICATED_API=true)");
         }
 
+        // Built here so that a bad single sign-on setting stops the start, as in Go.
+        Oidc oidc = singleSignOn(config.sso());
+        Oidc.Policy ssoPolicy = new Oidc.Policy(cookieSecret(config.sso()), config.sso().consoleUrl(),
+                config.sso().allowedDomains());
+
         Notify.Service notify = new Notify.Service(config.notifyLimits(), provider);
         var channelSettings = channelSettings(config);
         HttpServer server = new HttpApi(config, pipeline, repository, notify, rules, deliveryStore, clock, accounts, overrides, feedback)
@@ -249,6 +258,7 @@ public final class Main {
                         com.agentpulse.notification.application.Channels.TEST_GAP, clock))
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()
                         .filter(e -> e.getId().equals(id)).findFirst(), digestEvery, accounts)
+                .withSingleSignOn(oidc, ssoPolicy)
                 .start(config.port());
         // As in Go: only a store that can purge (PostgreSQL) gets retention, whatever DISPATCHER_ENABLED says.
         Retention retention = new Retention(repository instanceof Ports.EventPurger purger ? purger : null,
@@ -286,6 +296,54 @@ public final class Main {
                 db.close();
             }
         }));
+    }
+
+    /**
+     * The single sign-on flow, or null when it is off. {@code ENTRA_TENANT_ID} is a shortcut for Microsoft Entra ID;
+     * any other OpenID Connect provider uses {@code OIDC_ISSUER}. The refusal texts are the Go service's.
+     */
+    public static Oidc singleSignOn(Config.Sso sso) {
+        if (!sso.enabled()) {
+            return null;
+        }
+        if (sso.publicUrl().isEmpty()) {
+            throw new Config.InvalidConfigException(
+                    "single sign-on needs PUBLIC_URL, the service's public address, to build the callback");
+        }
+        String callback = sso.publicUrl() + "/api/auth/oidc/callback";
+        try {
+            Oidc oidc = Oidc.create(oidcSettings(sso, callback), new OidcHttp(false), Clock.systemUTC());
+            LOG.info("single sign-on enabled provider={} callback={}", oidc.name(), callback);
+            return oidc;
+        } catch (IllegalArgumentException e) {
+            throw new Config.InvalidConfigException("single sign-on: " + e.getMessage());
+        }
+    }
+
+    /** The provider settings for these environment settings. */
+    public static Oidc.Settings oidcSettings(Config.Sso sso, String callback) {
+        String issuer = sso.issuer();
+        String name = sso.name();
+        if (issuer.isEmpty() && !sso.entraTenantId().isEmpty()) {
+            issuer = Oidc.entraIssuer(sso.entraTenantId());
+            if (name.isEmpty()) {
+                name = "Microsoft";
+            }
+        }
+        return new Oidc.Settings(name, issuer, sso.clientId(), sso.clientSecret(), callback);
+    }
+
+    /** {@code AUTH_SECRET}, or a random secret for this process when it is not set. */
+    private static byte[] cookieSecret(Config.Sso sso) {
+        if (!sso.authSecret().isEmpty()) {
+            return sso.authSecret().getBytes(StandardCharsets.UTF_8);
+        }
+        if (!sso.clientId().isEmpty()) {
+            LOG.warn("AUTH_SECRET is not set; single sign-on in progress will fail if the service restarts or several replicas run");
+        }
+        byte[] secret = new byte[32];
+        new SecureRandom().nextBytes(secret);
+        return secret;
     }
 
     /** The delivery side built from the settings: where to send, the provider for critical events, one per channel. */

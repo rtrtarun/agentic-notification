@@ -20,7 +20,7 @@ The single place that says **what is built, what was proven, what is open and wh
 | `/notify`, rules and policies API, durable delivery queue | Yes | Yes (M35, contract 07 to 09) | [contract/](contract/README.md) |
 | Rule `payloadMatch` and per-rule `channels` | Yes | Yes (M37a, contract 11) | |
 | Accounts, sessions, roles, sign-up with admin approval | Yes | Yes (M36, contract 10) | |
-| OpenID Connect single sign-on | Yes | **No** (M47) | |
+| OpenID Connect single sign-on | Yes | Yes (M47c, contract 36, 38 and 39) | Same cookie format; a verified email is necessary to link or make an account |
 | Feedback (`/feedback`) and always/never overrides (`/api/overrides`) | Yes | Yes (M37b, contract 12) | Overrides cache is per process in both |
 | Heuristic Attention Intelligence: classifier, explanations, digests, attention budget | Yes | Yes (M37c, contract 13; digests stored, not delivered; no personal digests) | Budget shared through Redis |
 | Language-model classification and digest wording (Ollama, Claude) | Yes | **No** (refused at start) | |

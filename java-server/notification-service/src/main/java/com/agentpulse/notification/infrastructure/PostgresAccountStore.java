@@ -23,7 +23,7 @@ import java.util.Optional;
  * tables the Go service migrates (including the {@code users.status} column). This service never alters the schema.
  */
 public final class PostgresAccountStore implements Store {
-    private static final String USER_COLUMNS = "id, email, name, role, password_hash, disabled, status, created_at";
+    private static final String USER_COLUMNS = "id, email, name, role, password_hash, disabled, status, created_at, email_verified";
     private static final String UNIQUE_VIOLATION = "23505";
 
     private final DataSource dataSource;
@@ -34,13 +34,13 @@ public final class PostgresAccountStore implements Store {
 
     private static User user(ResultSet rs) throws SQLException {
         return new User(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
-                rs.getBoolean(6), rs.getString(7), rs.getTimestamp(8).toInstant());
+                rs.getBoolean(6), rs.getString(7), rs.getTimestamp(8).toInstant(), rs.getBoolean(9));
     }
 
     @Override
     public void createUser(User u) {
         try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement("INSERT INTO users (" + USER_COLUMNS + ") VALUES (?,?,?,?,?,?,?,?)")) {
+             PreparedStatement ps = c.prepareStatement("INSERT INTO users (" + USER_COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?)")) {
             ps.setString(1, u.id());
             ps.setString(2, u.email());
             ps.setString(3, u.name());
@@ -49,6 +49,7 @@ public final class PostgresAccountStore implements Store {
             ps.setBoolean(6, u.disabled());
             ps.setString(7, u.statusOrActive());
             ps.setTimestamp(8, Timestamp.from(u.createdAt()));
+            ps.setBoolean(9, u.emailVerified());
             ps.executeUpdate();
         } catch (SQLException e) {
             if (UNIQUE_VIOLATION.equals(e.getSQLState())) {
@@ -81,6 +82,36 @@ public final class PostgresAccountStore implements Store {
     }
 
     @Override
+    public Optional<User> userByIdentity(String issuer, String subject) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT u.id, u.email, u.name, u.role, u.password_hash, u.disabled, "
+                     + "u.status, u.created_at, u.email_verified FROM users u JOIN user_identities i ON i.user_id = u.id "
+                     + "WHERE i.issuer = ? AND i.subject = ?")) {
+            ps.setString(1, issuer);
+            ps.setString(2, subject);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(user(rs)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new PortException("read user by identity: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void linkIdentity(String userId, String issuer, String subject) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("INSERT INTO user_identities (issuer, subject, user_id) "
+                     + "VALUES (?,?,?) ON CONFLICT (issuer, subject) DO UPDATE SET user_id = EXCLUDED.user_id")) {
+            ps.setString(1, issuer);
+            ps.setString(2, subject);
+            ps.setString(3, userId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new PortException("link identity: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
     public List<User> listUsers() {
         try (Connection c = dataSource.getConnection();
              PreparedStatement ps = c.prepareStatement("SELECT " + USER_COLUMNS + " FROM users ORDER BY email");
@@ -92,6 +123,19 @@ public final class PostgresAccountStore implements Store {
             return out;
         } catch (SQLException e) {
             throw new PortException("list users: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void setEmailVerified(String userId) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("UPDATE users SET email_verified = TRUE WHERE id = ?")) {
+            ps.setString(1, userId);
+            if (ps.executeUpdate() == 0) {
+                throw new AccountException(AccountException.Kind.NOT_FOUND, "not found");
+            }
+        } catch (SQLException e) {
+            throw new PortException("set email verified: " + e.getMessage(), e);
         }
     }
 

@@ -1,0 +1,11 @@
+{
+  "name": "the single sign-on transaction cookie: both services make and read the same value",
+  "secret": "contract-auth-secret",
+  "transaction": {
+    "state": "contract-state",
+    "nonce": "contract-nonce",
+    "verifier": "contract-verifier",
+    "expires": 4102444800
+  },
+  "sealed": "eyJzIjoiY29udHJhY3Qtc3RhdGUiLCJuIjoiY29udHJhY3Qtbm9uY2UiLCJ2IjoiY29udHJhY3QtdmVyaWZpZXIiLCJlIjo0MTAyNDQ0ODAwfQ.8o4jnhuwV6NrwlxMBZv1Qu0tQLq9Qp-oQnVQrZ2jMV0"
+}

@@ -68,6 +68,7 @@ public final class Database {
                 // every critical send needs the second, so an older schema must stop the start here rather than fail
                 // request by request.
                 s.execute("SELECT " + EVENT_COLUMNS + ", tenant_id, reserved_until FROM events LIMIT 0");
+                s.execute("SELECT email_verified FROM users LIMIT 0"); // every account read needs it
                 // Without this table, the service skips each scheduled job.
                 s.execute("SELECT name, holder, lease_until, last_run_at, updated_at FROM schedule_leases LIMIT 0");
                 return;

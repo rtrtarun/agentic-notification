@@ -1,6 +1,6 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration core. It reaches parity with the Go service one milestone at a time. Milestones 34 to 39 are built so far, and delivery and the channels API are built in 41a to 41d. A shared HTTP contract proves that both services behave the same. It has 21 files that Java runs ([docs/contract](../../docs/contract/README.md)). For the scope, layout and settings, see [docs/java-service.md](../../docs/java-service.md).
+The Java implementation of the Attention Orchestration core. It reaches parity with the Go service one milestone at a time. Milestones 34 to 39 are built so far, and delivery and the channels API are built in 41a to 41d. A shared HTTP contract proves that both services behave the same. It has 25 files that Java runs ([docs/contract](../../docs/contract/README.md)). For the scope, layout and settings, see [docs/java-service.md](../../docs/java-service.md).
 
 ## What it does
 `POST /webhooks/github` verifies the signature, normalises the event, evaluates the rules, deduplicates, delivers critical events inline, and stores everything in the PostgreSQL schema the Go service migrates. `GET /events` lists what was stored. `GET /health` and `GET /healthz` are open.
@@ -20,11 +20,11 @@ Also: `POST /notify` (agents ask the service to notify people, with the Go servi
 
 **Channels API (41d).** `GET /api/channels` lists each channel with a masked target. `POST /api/channels/{id}/test` sends one `[TEST]` message through one channel. Only an admin or the API key can run a test, and a channel accepts one test each 10 seconds. A test does not use the queue or the pipeline, and it stores no event.
 
-Accounts (milestone 36): `POST /api/auth/signup` (off unless `AUTH_SIGNUP=approval`; the account is pending until an admin approves it), `/api/auth/login`, `logout`, `me`, `status`, and `/api/users` (admin). Sessions use an `HttpOnly` cookie and a CSRF token, and the API key still works; settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`; `GET /health` returns `version` (`APP_VERSION`). No CORS and no single sign-on.
+Accounts (milestone 36): `POST /api/auth/signup` (off unless `AUTH_SIGNUP=approval`; the account is pending until an admin approves it), `/api/auth/login`, `logout`, `me`, `status`, and `/api/users` (admin). Sessions use an `HttpOnly` cookie and a CSRF token, and the API key still works; settings `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`; `GET /health` returns `version` (`APP_VERSION`). No CORS. Single sign-on works as in Go (milestone 47c): `/api/auth/oidc/start` and `/callback`, with the settings `OIDC_*`, `ENTRA_TENANT_ID`, `AUTH_SECRET`, `PUBLIC_URL` and `CONSOLE_URL`.
 
 **Analytics (42c).** `GET /api/analytics` and `GET /api/activity` answer as in Go. The service reads the inbox state and does not write it.
 
-Not here yet (Go only): inbox, single sign-on, language-model Attention Intelligence. The service deletes events older than `EVENT_RETENTION` each hour (milestone 43a). Agent steps and traces (`/api/events`, `/api/traces`) work as in Go (milestone 39a). The MCP server (`POST /api/mcp`) works in the same way (milestone 39b). Rule `payloadMatch` and `channels` work (milestone 37a).
+Not here yet (Go only): inbox, language-model Attention Intelligence. The service deletes events older than `EVENT_RETENTION` each hour (milestone 43a). Agent steps and traces (`/api/events`, `/api/traces`) work as in Go (milestone 39a). The MCP server (`POST /api/mcp`) works in the same way (milestone 39b). Rule `payloadMatch` and `channels` work (milestone 37a).
 
 **Two services on one database must be configured alike**: both run a dispatcher against `delivery_jobs`, and a queued job goes to whichever claims it first.
 

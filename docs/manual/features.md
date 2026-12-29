@@ -233,7 +233,7 @@ App signals (`/v1/feedback`) are `opened`, `acted`, `dismissed`, `snoozed` and `
 - The service locks an account after 5 failures in 15 minutes.
 - The first admin comes from `AUTH_BOOTSTRAP_EMAIL` and `AUTH_BOOTSTRAP_PASSWORD`.
 - Sign-up with approval: `AUTH_SIGNUP=approval`.
-- Single sign-on (Go only): Microsoft Entra ID or any OpenID Connect provider.
+- Single sign-on: Microsoft Entra ID or any OpenID Connect provider.
 - The audit log records sign-ins, failures, account changes and security changes.
 
 **Safety.** The service cannot remove or disable the last enabled admin. A disabled account or a new password ends all sessions.

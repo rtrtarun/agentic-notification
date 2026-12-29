@@ -482,7 +482,7 @@ Both services replay the [shared HTTP contract](docs/contract/README.md). Java s
   - The `/v1` tenant API. Java parity for it is not scheduled.
   - The inbox, the interactive API reference (`/docs`), streaming and quiet-hours preferences.
   - Personal digests, digest delivery, and budgets and schedules for each person.
-  - Single sign-on, CORS, password reset and email verification.
+  - CORS, password reset and email verification.
   - A language model for Attention Intelligence. Java refuses an `ATTENTION_PROVIDER` other than `heuristic` at start.
   - The inbound rate limit (phase 45e).
   - A Redis that does not answer can delay a Java `critical` event by 2 seconds or more. In Go, the limit is 250 ms.

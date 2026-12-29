@@ -21,6 +21,7 @@ public final class MemoryAccountStore implements Store {
     private final Map<String, User> users = new HashMap<>();
     private final Map<String, Session> sessions = new HashMap<>();
     private final List<AuditEntry> audit = new ArrayList<>();
+    private final Map<List<String>, String> identities = new HashMap<>(); // (issuer, subject) to user id
 
     @Override
     public synchronized void createUser(User user) {
@@ -43,16 +44,42 @@ public final class MemoryAccountStore implements Store {
     }
 
     @Override
+    public synchronized Optional<User> userByIdentity(String issuer, String subject) {
+        return Optional.ofNullable(identities.get(List.of(issuer, subject))).map(users::get);
+    }
+
+    @Override
+    public synchronized void linkIdentity(String userId, String issuer, String subject) {
+        identities.put(List.of(issuer, subject), userId);
+    }
+
+    @Override
     public synchronized List<User> listUsers() {
         return users.values().stream().sorted(Comparator.comparing(User::email)).toList();
     }
 
     @Override
     public synchronized void updateUser(User user) {
-        if (!users.containsKey(user.id())) {
+        User old = existing(user.id());
+        users.put(user.id(), verified(user, old.emailVerified()));
+    }
+
+    @Override
+    public synchronized void setEmailVerified(String userId) {
+        users.put(userId, verified(existing(userId), true));
+    }
+
+    private User existing(String id) {
+        User user = users.get(id);
+        if (user == null) {
             throw new AccountException(AccountException.Kind.NOT_FOUND, "not found");
         }
-        users.put(user.id(), user);
+        return user;
+    }
+
+    private static User verified(User u, boolean emailVerified) {
+        return new User(u.id(), u.email(), u.name(), u.role(), u.passwordHash(), u.disabled(), u.status(),
+                u.createdAt(), emailVerified);
     }
 
     @Override
