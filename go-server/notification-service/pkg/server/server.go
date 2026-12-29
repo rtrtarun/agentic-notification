@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/agentpulse/notification-service/pkg/actions"
+	"github.com/agentpulse/notification-service/pkg/agents"
 	"github.com/agentpulse/notification-service/pkg/apidocs"
 	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/attention"
@@ -83,13 +84,15 @@ type Server struct {
 	smsGateway      sms.Gateway
 	auth            *auth.Service
 	// mailSender sends password reset and verification links. It is nil if the two features are off.
-	mailSender    *auth.MailSender
-	oidc          *auth.OIDC
-	authSecret    []byte
-	eventRepo     event.Repository
-	sqlDB         *sql.DB
-	inbox         *inbox.Service
-	insights      *insights.Service
+	mailSender *auth.MailSender
+	oidc       *auth.OIDC
+	authSecret []byte
+	eventRepo  event.Repository
+	sqlDB      *sql.DB
+	inbox      *inbox.Service
+	insights   *insights.Service
+	// agents is the agent registry. It only describes agents; the pipeline does not read it.
+	agents        *agents.Service
 	rules         *rules.Service
 	channelTester *channels.Tester
 	routes        map[string][]string // parsed (lower-cased) route table, per attention class
@@ -245,6 +248,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	inboxState := s.initInboxRepository()
 	s.inbox = inbox.NewService(eventRepo, inboxState, s.initInboxStore(eventRepo, inboxState))
 	s.insights = insights.NewService(s.inbox)
+	s.agents = agents.NewService(s.initAgentStore(), eventRepo, time.Now)
 	s.deliveryService = deliverySvc
 	s.policyEngine = policyEngine
 	if err := s.initFeedback(ctx); err != nil {
@@ -446,6 +450,14 @@ func (s *Server) initInboxStore(events event.Repository, state inbox.Repository)
 		return inbox.NewMemoryStore(mem, state)
 	}
 	return inbox.NewPostgresStore(s.sqlDB)
+}
+
+// initAgentStore keeps agent registrations in PostgreSQL when there is a database, otherwise in memory.
+func (s *Server) initAgentStore() agents.Store {
+	if s.sqlDB == nil {
+		return agents.NewMemoryStore()
+	}
+	return agents.NewPostgresStore(s.sqlDB)
 }
 
 // initRulesStore keeps editable rules in PostgreSQL when there is a database, otherwise in memory.

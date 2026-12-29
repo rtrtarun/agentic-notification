@@ -119,6 +119,10 @@ What the web console reads and changes.
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /api/traces`, `GET /api/traces/{id}` | key | Agent runs and their ordered steps with decisions |
+| `GET /api/agents` | key | Milestone 50b, Go only: `{agents:[{name, registered, displayName, owner, team, status, lastSeenAt, steps24h, failures24h, worstClass24h}]}`, in the order of the names. It has the registered agents and the agents that the events name. `status` is absent for an unregistered agent |
+| `GET /api/agents/{name}` | key | Milestone 50b, Go only: one agent, with `description`. 404 `agent not found` if it is not registered and no event names it. Percent-encode the name |
+| `PATCH /api/agents/{name}` | admin, CSRF | Milestone 50b, Go only: `{displayName?, owner?, team?, description?, status?}`. A partial update: a field that is not in the body keeps its value. The name has 1 to 100 ASCII letters, digits, `.`, `_` or `-`, with a letter or digit first. 201 for a new registration, 200 for a change, 400 names the field, 403. `status` is `active` or `retired`. The registry is only descriptive |
+| `DELETE /api/agents/{name}` | admin, CSRF | Milestone 50b, Go only: removes the registration. The events stay. 204, 404, 403 |
 | `POST /api/mcp` | key | Model Context Protocol over HTTP, with one JSON-RPC message per request. `publish_event` returns a tool error with the text `event is being delivered; retry shortly` while the same critical event is being sent (milestone 45a; Java 45b) |
 
 The stdio MCP server (`cmd/mcp-server`) offers the same tools as `POST /api/mcp`; setting it up is in [deployment](deployment.md#mcp-clients-built-in-milestone-31-checked-with-real-clients-in-slice-39d).

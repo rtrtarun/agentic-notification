@@ -281,6 +281,8 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
 - The [milestone record](milestones/milestone-49.md#lock-time-measurements) gives the measured times.
 - If a build fails, see "Log shows `index build failed`".
 
+**Upgrade to milestone 50b.** The service builds the index `events_agent_idx` with `CREATE INDEX CONCURRENTLY`, as the indexes above. Writes continue during the build. You do not have to build it by hand. With more than 1 million events, run `./migrate` as a one-off job before the rollout.
+
 ## Backup and recovery
 
 All durable state is in PostgreSQL: events, accounts, rules, queues, feedback and tenant data. Redis holds only the dedup window and the budget counters.

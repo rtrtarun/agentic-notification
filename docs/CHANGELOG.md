@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 50b: agent registry, Go and console (`feature/m50b-agent-registry`; record: [milestones/milestone-50.md](milestones/milestone-50.md)).
+  - New routes `GET /api/agents` and `GET`, `PATCH` and `DELETE /api/agents/{name}`. `PATCH` and `DELETE` need an admin. `PATCH` is a partial update.
+  - A name in a registration has 1 to 100 ASCII letters, digits, `.`, `_` or `-`, with a letter or digit first. Other names get `400`.
+  - The list has the registered agents and the agents that the events name. Each agent has its last time and the step count, failure count and worst class of the last 24 hours.
+  - The registry is only descriptive. It does not change how the service handles an event (owner decision D2). `critical` events do not change.
+  - New table `agents` and new index `events_agent_idx`. The service builds the index with `CREATE INDEX CONCURRENTLY` (milestone 49a). See [the runbook](runbook.md#deploying).
+  - The Traces screen has a new `Agents` tab. Demo mode shows sample agents.
+  - New contract file [contract/37-agents.json](contract/37-agents.json), for Go only. The Java service does not change.
 - Milestone 47d, address resolution for console people, Go and Java (`feature/m47d-address-resolution`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
   - The new package `pkg/recipients` finds the address of a person at the time of sending. No job holds an address.
   - New setting `PERSONAL_DELIVERY` (Go; default `off`).

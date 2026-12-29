@@ -128,7 +128,7 @@ func TestMigrateAppendsTenantPreferencesLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-7-tenantLearningStatements-reservationStatements]
+	last := exec.statements[len(exec.statements)-7-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_preferences (",
 		"muted_event_types JSONB NOT NULL DEFAULT '[]'",
@@ -153,7 +153,7 @@ func TestMigrateAppendsEventTextColumnsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 4 - tenantLearningStatements - reservationStatements // the 40b-1 columns, the 40b-2 and 40b-3 tables and the later statements follow
+	n := len(exec.statements) - 4 - tenantLearningStatements - reservationStatements - registryStatements // the 40b-1 columns, the 40b-2 and 40b-3 tables and the later statements follow
 	want := []string{
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE events ADD COLUMN IF NOT EXISTS body TEXT NOT NULL DEFAULT ''",
@@ -175,7 +175,7 @@ func TestMigrateAppendsTenantFeedbackStatementsLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - 2 - tenantLearningStatements - reservationStatements // the 40b-2 and 40b-3 tables and the later statements follow
+	n := len(exec.statements) - 2 - tenantLearningStatements - reservationStatements - registryStatements // the 40b-2 and 40b-3 tables and the later statements follow
 	want := []string{
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS snooze_duration TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE feedback ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''",
@@ -194,7 +194,7 @@ func TestMigrateAppendsTenantCallbacksSecondToLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-2-tenantLearningStatements-reservationStatements]
+	last := exec.statements[len(exec.statements)-2-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS tenant_callbacks (",
 		"tenant_id  TEXT PRIMARY KEY",
@@ -219,6 +219,9 @@ const tenantLearningStatements = 3
 // reservationStatements is how many statements milestone 45a appended after those.
 const reservationStatements = 1
 
+// registryStatements is how many statements milestone 50b appended after those.
+const registryStatements = 1
+
 // TestMigrateAppendsActionTokensUsedLast guards milestone 40b-3: action_tokens_used is the last
 // statement before the 40c-2 ones, keyed by the token's hash, additive and idempotent, and holds no token column.
 func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
@@ -226,7 +229,7 @@ func TestMigrateAppendsActionTokensUsedLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	last := exec.statements[len(exec.statements)-1-tenantLearningStatements-reservationStatements]
+	last := exec.statements[len(exec.statements)-1-tenantLearningStatements-reservationStatements-registryStatements]
 	for _, want := range []string{
 		"CREATE TABLE IF NOT EXISTS action_tokens_used (",
 		"token_hash TEXT PRIMARY KEY",
@@ -250,7 +253,7 @@ func TestMigrateAppendsTenantLearningLast(t *testing.T) {
 	if err := Migrate(context.Background(), exec); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	n := len(exec.statements) - reservationStatements
+	n := len(exec.statements) - reservationStatements - registryStatements
 	got := exec.statements[n-tenantLearningStatements : n]
 	want := []string{
 		"ALTER TABLE learning_adjustments ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'learned' CHECK (origin IN ('learned','app'))",
@@ -275,7 +278,7 @@ func TestMigrateAppendsReservationLeaseLast(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	const want = "ALTER TABLE events ADD COLUMN IF NOT EXISTS reserved_until TIMESTAMPTZ"
-	if got := exec.statements[len(exec.statements)-1]; got != want {
+	if got := exec.statements[len(exec.statements)-1-registryStatements]; got != want {
 		t.Errorf("last statement = %q, want %q", got, want)
 	}
 	if strings.Contains(strings.Join(exec.statements, "\n"), "CHECK (decision_status") {
@@ -317,6 +320,7 @@ func TestLargeTableIndexDefinitions(t *testing.T) {
 		"events_trace_steps_idx":       "events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL",
 		"events_held_idx":              "events (tenant_id, created_at) WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical'",
 		"events_source_idx":            "events (tenant_id, source, created_at DESC)",
+		"events_agent_idx":             "events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL",
 	}
 	got := largeTableIndexes()
 	if len(got) != len(want) {
@@ -325,6 +329,21 @@ func TestLargeTableIndexDefinitions(t *testing.T) {
 	for _, index := range got {
 		if create := "CREATE INDEX CONCURRENTLY IF NOT EXISTS " + index.name + " ON " + want[index.name]; index.create != create {
 			t.Errorf("index %s: create = %q, want %q", index.name, index.create, create)
+		}
+	}
+}
+
+// TestMigrateAppendsAgentRegistryLast guards milestone 50b: the agents table, keyed by tenant and
+// name, is the last statement. Its index on events is in largeTableIndexes.
+func TestMigrateAppendsAgentRegistryLast(t *testing.T) {
+	exec := &recordingExecer{}
+	if err := Migrate(context.Background(), exec); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	got := exec.statements[len(exec.statements)-registryStatements]
+	for _, want := range []string{"CREATE TABLE IF NOT EXISTS agents (", "PRIMARY KEY (tenant_id, name)", "CHECK (status IN ('active','retired'))"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the agents statement lacks %q:\n%s", want, got)
 		}
 	}
 }
