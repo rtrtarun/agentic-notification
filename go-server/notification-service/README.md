@@ -17,6 +17,8 @@ The API fails closed: with no `API_KEY` every protected route returns 503. Set `
 - **Kubernetes:** the manifests are in [`k8s/go/`](../../k8s/README.md). They use the published image.
 - **How it works inside:** the [technical manual](../../docs/manual/README.md) (high-level and low-level design, every flow and feature, every setting) and the [architecture decision records](../../docs/adr/README.md).
 
+Each secret setting also accepts `<NAME>_FILE`, the path of a file that holds the value. The service refuses to start on `change-me`. See [Secrets from files](../../docs/configuration.md#secrets-from-files-milestone-45g).
+
 ## Testing
 
 ```bash
@@ -33,4 +35,4 @@ TEST_DATABASE_URL='postgres://postgres:test@localhost:5433/postgres?sslmode=disa
 
 `-race` needs cgo. On Windows without a C compiler run it in Docker: `docker run --rm -v "$PWD:/src" -w /src golang:1.26 go test -race ./...`.
 
-CI also runs `golangci-lint` (`.golangci.yml`), `govulncheck`, and an 80% coverage gate. See [docs/runbook.md](../../docs/runbook.md) for operating the service.
+CI also runs `golangci-lint` (`.golangci.yml`), `govulncheck` and two coverage gates of 80 percent. One gate is for the total. `scripts/coverage-gate.sh` applies the other gate to each package. `coverage-exceptions.txt` lists the exceptions. To operate the service, read [docs/runbook.md](../../docs/runbook.md).

@@ -37,6 +37,9 @@ final class AuthApi {
     private static final String OIDC_PREFIX = AUTH_PREFIX + "/oidc";
     private static final String OIDC_COOKIE = "attn_oidc";
     private static final int OIDC_COOKIE_SECONDS = 600;
+    private static final String SSO_BUSY = "too many sign-ins wait for the identity provider; "
+            + "start the sign-in again in a moment";
+    private static final String SSO_BUSY_RETRY_SECONDS = "5";
     private static final String SSO_OFF = "single sign-on is not configured";
 
     private final ApiSupport api;
@@ -248,6 +251,9 @@ final class AuthApi {
         Oidc.Start start;
         try {
             start = oidc.begin();
+        } catch (Oidc.BusyException e) {
+            signInBusy(x, e);
+            return;
         } catch (Oidc.OidcException e) {
             LOG.error("sso start failed error={}", e.getMessage());
             redirectToConsole(x, "failed");
@@ -283,6 +289,9 @@ final class AuthApi {
         try {
             Oidc.Transaction tx = Oidc.open(policy.secret(), api.cookie(x, OIDC_COOKIE));
             claims = oidc.complete(tx, query.getOrDefault("state", ""), query.getOrDefault("code", ""));
+        } catch (Oidc.BusyException e) {
+            signInBusy(x, e);
+            return;
         } catch (Oidc.OidcException e) {
             LOG.warn("sso sign-in rejected error={}", e.getMessage());
             redirectToConsole(x, "failed");
@@ -290,8 +299,8 @@ final class AuthApi {
         }
         Accounts.Login login;
         try {
-            login = accounts.loginFederated(claims.issuer(), claims.subject(), claims.email(), claims.name(),
-                    policy.allowedDomains(), clientIp(x));
+            login = accounts.loginFederated(claims.issuer(), claims.subject(), claims.email(), claims.emailVerified(),
+                    claims.name(), policy.allowedDomains(), clientIp(x));
         } catch (RuntimeException e) {
             if (!(e instanceof AccountException a && a.kind() == AccountException.Kind.NOT_ALLOWED)) {
                 LOG.error("sso login failed error={}", e.getMessage());
@@ -301,6 +310,13 @@ final class AuthApi {
         }
         setCookie(x, login.token(), login.session().expiresAt());
         redirectToConsole(x, "");
+    }
+
+    /** Refuses a sign-in at once, because too many already wait for the provider. */
+    private void signInBusy(HttpExchange x, Oidc.BusyException e) throws IOException {
+        LOG.warn("sso sign-in refused error={}", e.getMessage());
+        x.getResponseHeaders().set("Retry-After", SSO_BUSY_RETRY_SECONDS);
+        api.error(x, 503, SSO_BUSY);
     }
 
     private void redirectToConsole(HttpExchange x, String outcome) throws IOException {

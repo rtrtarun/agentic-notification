@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -435,6 +436,10 @@ type idp struct {
 	key   *rsa.PrivateKey
 	nonce string
 	email string
+	// verified is the email_verified claim of the next token; nil leaves the claim out.
+	verified any
+	// held, when set, stops each token request: the request reports to held and waits for release.
+	held, release chan struct{}
 }
 
 func newIdP(t *testing.T) *idp {
@@ -443,7 +448,7 @@ func newIdP(t *testing.T) *idp {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &idp{key: key, email: "ann@corp.com"}
+	p := &idp{key: key, email: "ann@corp.com", verified: true}
 	mux := http.NewServeMux()
 	p.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(p.srv.Close)
@@ -458,6 +463,13 @@ func newIdP(t *testing.T) *idp {
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		claims := map[string]any{"iss": p.srv.URL, "aud": "client-1", "oid": "oid-ann", "name": "Ann", "email": p.email,
 			"exp": time.Now().Add(time.Hour).Unix(), "nonce": p.nonce}
+		if p.verified != nil {
+			claims["email_verified"] = p.verified
+		}
+		if p.held != nil {
+			p.held <- struct{}{}
+			<-p.release
+		}
 		hb, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": "k1"})
 		cb, _ := json.Marshal(claims)
 		signing := base64.RawURLEncoding.EncodeToString(hb) + "." + base64.RawURLEncoding.EncodeToString(cb)
@@ -726,4 +738,62 @@ func TestStartupRejectsABadSignUpSetting(t *testing.T) {
 	if _, err := config.LoadConfig(); err == nil {
 		t.Fatal("AUTH_SIGNUP=open must be refused: only off and approval exist")
 	}
+}
+
+func finishSSO(t *testing.T, s *Server, p *idp) *httptest.ResponseRecorder {
+	t.Helper()
+	state, tx := startSSO(t, s, p)
+	return call(s, http.MethodGet, "/api/auth/oidc/callback?code=abc&state="+state, "", func(r *http.Request) { r.AddCookie(tx) })
+}
+
+func TestSingleSignOnNeedsAVerifiedEmail(t *testing.T) {
+	for name, verified := range map[string]any{"false": false, "missing": nil, "string": "true"} {
+		for path, email := range map[string]string{"link": adminEmail, "create": "new@corp.com"} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				p := newIdP(t)
+				p.email, p.verified = email, verified
+				s := newSSOServer(t, p, []string{"corp.com"})
+				rr := finishSSO(t, s, p)
+				if rr.Header().Get("Location") != "http://console.test/?signin=denied" || cookieNamed(rr, sessionCookie) != nil {
+					t.Fatalf("callback = %d -> %s", rr.Code, rr.Header().Get("Location"))
+				}
+				users, err := s.auth.Users(context.Background())
+				if err != nil || len(users) != 1 {
+					t.Fatalf("users = %+v, %v", users, err)
+				}
+			})
+		}
+	}
+}
+
+func TestTheFifthWaitingSignInGets503AtOnce(t *testing.T) {
+	p := newIdP(t)
+	s := newSSOServer(t, p, []string{"corp.com"})
+	state, tx := startSSO(t, s, p)
+	p.held, p.release = make(chan struct{}, auth.MaxWaitingSignIns), make(chan struct{})
+	callback := func() *httptest.ResponseRecorder {
+		return call(s, http.MethodGet, "/api/auth/oidc/callback?code=abc&state="+state, "", func(r *http.Request) { r.AddCookie(tx) })
+	}
+
+	var wg sync.WaitGroup
+	for range [auth.MaxWaitingSignIns]struct{}{} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			callback()
+		}()
+	}
+	for range [auth.MaxWaitingSignIns]struct{}{} {
+		<-p.held
+	}
+	for name, rr := range map[string]*httptest.ResponseRecorder{
+		"callback": callback(),
+		"start":    call(s, http.MethodGet, "/api/auth/oidc/start", "", nil),
+	} {
+		if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") == "" || !strings.Contains(rr.Body.String(), errSignInBusy) {
+			t.Errorf("%s = %d %s", name, rr.Code, rr.Body.String())
+		}
+	}
+	close(p.release)
+	wg.Wait()
 }

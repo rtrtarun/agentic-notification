@@ -19,6 +19,13 @@ Component-level detail, design tokens, wireframes and the skills audit: [ui-arch
 - **A blocked cookie.** If sign-in works but the browser does not keep the session (the console and the API are on different sites), the page says so instead of returning to the sign-in form. See [deployment.md](deployment.md).
 - **One site (milestone 45h).** Host the console and the API on two names of one domain, for example `console.<domain>` and `api.<domain>`. Then the session cookie works with `SameSite=Lax` in every browser. The Pages workflow builds the console for the path in the repository variable `CONSOLE_BASE_PATH` (`/console/` on a custom domain). Without the variable, the path is `/<repository>/console/`. The hash router does not change. See [Console and API on one site](deployment.md#console-and-api-on-one-site).
 
+**Password reset and email verification (milestone 47a).**
+- The sign-in screen shows "Forgot your password?" only if `GET /api/auth/status` has `passwordReset: true`.
+- The links in account mails open `#/reset-password` and `#/verify-email`. These screens need no sign-in.
+- The verification screen waits for a button press. Thus a mail scanner does not use the link.
+- An `unverified` sign-in shows a button to send the link again.
+- Demo mode sends nothing.
+
 ## Design language
 
 The identity comes from the subject, not a template: notifications are signals, and critical means distress, so the console borrows from maritime signal flags.
@@ -110,7 +117,7 @@ Fifteen screens, all in the navigation map (`src/lib/nav.ts`), all working in de
 | All notifications | `/all` | 16 | A sortable, filterable table with CSV export |
 | Activity | `/activity` | 17 | A feed of what the platform did |
 | Digests | `/digests` | 25 | What was held back, written by rules or a model (labelled) |
-| Traces | `/traces` | 31 | AI agent runs: timeline, retries, tokens, cost and decisions per step |
+| Traces | `/traces` | 31 | AI agent runs: timeline, retries, tokens, cost and decisions per step. The `Agents` tab lists the agents, and an admin registers them (milestone 50b) |
 | Rules | `/rules` | 18 | Create, order, dry-run rules; suggestions from feedback (28) |
 | Policies | `/policies` | 18 | What the rules enforce, including the locked critical rules |
 | Channels | `/channels` | 19, 22 | Where messages go, test sends, the delivery queue |

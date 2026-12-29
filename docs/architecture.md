@@ -243,7 +243,7 @@ Status: **Done** (built, tested), **Partial** (built, with a known gap), **Plann
 | 40 | Strict STARTTLS | 3 | Done | `pkg/mail` | `SMTP_REQUIRE_STARTTLS` |
 | 41 | Per-person preferences and digests | 2/4 | Partial | `pkg/preferences`, `pkg/attention` | Stored and readable; not delivered to the person |
 | 42 | Event replay | UI | Not planned | | Vision document only |
-| 43 | Agent registry | integration | Not planned | | Vision document only |
+| 43 | Agent registry | integration | Done | `pkg/agents` | Go and console (milestone 50b). Only descriptive: it does not control ingestion |
 
 ---
 
@@ -469,10 +469,10 @@ sequenceDiagram
             P->>DD: Check(event)
             alt class is critical
                 P->>D: Send to email, Slack, Teams concurrently
-                alt every channel failed
+                alt one or more channels failed
                     P->>DD: Forget(key)
                     P-->>H: error
-                    H-->>GH: 500 generic (GitHub will redeliver)
+                    H-->>GH: 500 generic (an operator redelivers it; GitHub does not)
                 else at least one channel succeeded
                     P->>P: status = sent
                 end
@@ -811,7 +811,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
 | Event window | In Java, digests, traces and learning read the newest 1000 events. In Go, the inbox, analytics and activity do |
 | Console | Newer screens English only; no screens yet for rule predicates, per-rule channels or personal preferences |
-| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). Metrics are served too (42b). Analytics and activity are served too (42c). Event retention is built too (43a). To follow: inbox, single sign-on and a language model (milestones 43 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
+| Java service | Matches Go for the core: `/notify`, rules, queue, dedup, accounts, feedback, heuristic Attention Intelligence, learning, traces and MCP (milestones 34 to 39b; 18-file shared contract). Delivery is built for email through Novu and for text messages through mock, HTTP and SNS gateways (milestones 41a to 41c). The channels API is served too (41d). Metrics are served too (42b). Analytics and activity are served too (42c). Event retention is built too (43a). Single sign-on is served too (47c). To follow: inbox and a language model (milestones 43 to 47). The `/v1` tenant API (milestone 40) is Go only. Its contract files 19 to 24 are marked `goOnly`, and Java reports them as skipped |
 | NATS | In the intended stack only; not in Compose and not used |
 | At-least-once critical delivery | If an alert is delivered but saving fails, the redelivery notifies again. Deliberate: a duplicate beats a lost critical alert |
 
@@ -827,7 +827,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | **Console completeness** | Screens for predicates, per-rule channels, personal preferences and "my digest"; translations for the newer screens; component-level tests |
 | **Queue and scale** | Move the worker and delivery from polling to NATS (or another queue) if polling stops being enough; share the circuit breaker across replicas |
 | **Observability** | Done in milestone 39c (OTLP/HTTP exporter, both services) |
-| **Product** | Event replay, an agent registry, multi-tenancy and billing for the hosted offering |
+| **Product** | Event replay, multi-tenancy and billing for the hosted offering. The agent registry is built (milestone 50b) |
 | **Java parity** | Milestones 34 to 39b brought the core, `/notify`, rules, the durable queue, Redis dedup, accounts, feedback and overrides, heuristic Attention Intelligence, learning, agent traces and MCP to Java, with an 18-file shared contract (`docs/contract`, replayed by both services; files 19 and up pin the Go-only `/v1` API). Delivery and the channels API followed in milestone 41. Java metrics and analytics followed in milestone 42. Java event retention followed in milestone 43a. Next: the inbox (milestone 43), extending the contract each time |
 | **Housekeeping** | Raise packages below 80 percent coverage. Milestone 46d made one `k8s/` directory from the two Kubernetes directories |
 
@@ -848,7 +848,7 @@ What the plan and vision say versus what is built.
 | Messaging | NATS event bus | Not used | Deferred; PostgreSQL queue instead |
 | Security | Auth, hardening | API key, accounts, sessions, CSRF, roles, OIDC, audit, HMAC, SSRF controls, strict STARTTLS option | OIDC not run against a real provider |
 | Observability | Logging, tracing | Logs, request IDs, Prometheus, `traceparent`, span logs, OTLP export | None known |
-| Integration | MCP server, SDK, agent registry, replay | MCP server (stdio and HTTP), Python SDK, agent events and traces | Agent registry and replay not built; MCP not tried with a real client |
+| Integration | MCP server, SDK, agent registry, replay | MCP server (stdio and HTTP), Python SDK, agent events and traces, agent registry (Go) | Replay not built; MCP not tried with a real client |
 | UI | Dashboard, digest UI, traces | 15 screens, demo mode, themes, languages | Newer screens English only |
 | Docs | Accurate status | Reconciled in milestone 33 | Keep `implementation-sync.md` current |
 
@@ -1127,7 +1127,7 @@ The full list of routes, grouped by who calls them, is the **[API reference](api
 | Failure | Behaviour |
 |---|---|
 | One delivery channel down | Other channels still sent; errors joined and logged |
-| All channels down (critical) | 500, dedup entry released, GitHub redelivers |
+| All channels down (critical) | 500, dedup entry released. GitHub does not redeliver automatically: an operator redelivers the webhook ([runbook](runbook.md#redeliver-a-failed-github-webhook)) |
 | Database down | 500 generic; retry processed later |
 | Redis down at runtime | Fail open: events treated as unique |
 | Redis unreachable at start | Start-up fails fast |
@@ -1188,7 +1188,7 @@ Unit tests use in-memory fakes behind the same interfaces as production. Real-in
 | Interactive API reference (`/docs`, `/openapi.json`) | **Done** (Go only, off by default) | Tests compare the description with the routes; rendered in a headless browser |
 | NATS | Not used | Named in the intended stack only |
 | Java service | Parity through milestone 39b; the rest planned (milestones 41 to 47); `/v1` not scheduled | `java-service` job green on `master` (run 44879871735) |
-| Event replay, agent registry | Not planned | Vision documents only |
+| Event replay | Not planned | Vision documents only |
 
 **One-line summary:** the four layers are built end to end and the critical invariant is tested at every layer; the remaining work is proving the parts that have only run against fakes, per-person delivery, and the console screens that are still API-only.
 

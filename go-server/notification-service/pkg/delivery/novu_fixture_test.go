@@ -34,6 +34,10 @@ type novuFixture struct {
 		Headers      map[string]string
 		Bodies       []any
 	} `json:"request"`
+	OKReply string `json:"okReply"`
+	Replies []struct {
+		Name, Body, Result, Message string
+	} `json:"replies"`
 	Outcomes       []novuOutcome `json:"outcomes"`
 	NetworkError   novuOutcome   `json:"networkError"`
 	MultiRecipient []struct {
@@ -56,7 +60,7 @@ func loadNovuFixture(t *testing.T) novuFixture {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Outcomes) == 0 || len(f.MultiRecipient) == 0 || len(f.Fallback) == 0 || len(f.Request.Bodies) == 0 {
+	if len(f.Outcomes) == 0 || len(f.MultiRecipient) == 0 || len(f.Fallback) == 0 || len(f.Replies) == 0 || f.OKReply == "" || len(f.Request.Bodies) == 0 {
 		t.Fatal("fixture is missing cases")
 	}
 	return f
@@ -125,6 +129,7 @@ func TestNovuRequestMatchesSharedFixture(t *testing.T) {
 		}
 		bodies = append(bodies, body)
 		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, f.OKReply)
 	}))
 	defer srv.Close()
 	p := f.provider(t, srv.URL)
@@ -147,6 +152,9 @@ func TestNovuOutcomesMatchSharedFixture(t *testing.T) {
 				calls++
 				w.Header().Set("Location", "/elsewhere")
 				w.WriteHeader(c.Status)
+				if c.Status < 300 {
+					_, _ = io.WriteString(w, f.OKReply)
+				}
 			}))
 			defer srv.Close()
 			checkOutcome(t, f.provider(t, srv.URL).Send(context.Background(), req), c)
@@ -162,6 +170,24 @@ func TestNovuOutcomesMatchSharedFixture(t *testing.T) {
 	})
 }
 
+// Novu answers 2xx also when it does not run the workflow, so the reply body decides.
+func TestNovuReplyBodiesMatchSharedFixture(t *testing.T) {
+	f := loadNovuFixture(t)
+	req := f.notification()
+	req.EmailRecipients = req.EmailRecipients[:1]
+	for _, c := range f.Replies {
+		t.Run(c.Name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(w, c.Body)
+			}))
+			defer srv.Close()
+			checkOutcome(t, f.provider(t, srv.URL).Send(context.Background(), req),
+				novuOutcome{Result: c.Result, Error: c.Message, Message: c.Message})
+		})
+	}
+}
+
 // A permanent failure must not dead-letter a send that a retry could still deliver.
 func TestNovuMultiRecipientOutcomesMatchSharedFixture(t *testing.T) {
 	f := loadNovuFixture(t)
@@ -170,6 +196,9 @@ func TestNovuMultiRecipientOutcomesMatchSharedFixture(t *testing.T) {
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(c.Statuses[calls])
+				if c.Statuses[calls] < 300 {
+					_, _ = io.WriteString(w, f.OKReply)
+				}
 				calls++
 			}))
 			defer srv.Close()

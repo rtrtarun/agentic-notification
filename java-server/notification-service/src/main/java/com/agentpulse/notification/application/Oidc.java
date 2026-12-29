@@ -60,13 +60,23 @@ public final class Oidc {
     /** The address to send the browser to, and the transaction to remember. */
     public record Start(String url, Transaction transaction) {}
 
-    /** The verified identity claims that the service uses. */
-    public record Claims(String issuer, String subject, String email, String name) {}
+    /**
+     * The verified identity claims that the service uses. {@code emailVerified} is true only when the ID token has
+     * the boolean {@code email_verified == true} and an {@code email} claim.
+     */
+    public record Claims(String issuer, String subject, String email, boolean emailVerified, String name) {}
 
     /** A sign-in that is refused. Messages are safe to log, not to show to a person. */
-    public static final class OidcException extends RuntimeException {
+    public static class OidcException extends RuntimeException {
         OidcException(String message) {
             super(message);
+        }
+    }
+
+    /** {@link #MAX_CONCURRENT} sign-ins already wait for the provider. */
+    public static final class BusyException extends OidcException {
+        BusyException() {
+            super("too many sign-ins wait for the identity provider");
         }
     }
 
@@ -92,13 +102,15 @@ public final class Oidc {
     private final Settings settings;
     private final Http http;
     private final Clock clock;
+    private final boolean loopback;
     private final Semaphore calls = new Semaphore(MAX_CONCURRENT);
 
     private Discovery discovery;
     private Map<String, PublicKey> keys = new HashMap<>();
     private Instant keysAt = Instant.EPOCH;
 
-    private Oidc(Settings settings, Http http, Clock clock) {
+    private Oidc(Settings settings, Http http, Clock clock, boolean loopback) {
+        this.loopback = loopback;
         this.settings = settings;
         this.http = http;
         this.clock = clock;
@@ -122,7 +134,7 @@ public final class Oidc {
             throw new IllegalArgumentException("oidc needs a client id, client secret and redirect url");
         }
         String name = s.name().isEmpty() ? DEFAULT_NAME : s.name();
-        return new Oidc(new Settings(name, s.issuer(), s.clientId(), s.clientSecret(), s.redirectUrl()), http, clock);
+        return new Oidc(new Settings(name, s.issuer(), s.clientId(), s.clientSecret(), s.redirectUrl()), http, clock, loopback);
     }
 
     /** Whether the address is https with a host, or (only when {@code loopback}) http on the loopback interface. */
@@ -212,7 +224,7 @@ public final class Oidc {
 
     private <T> T guarded(Call<T> call) {
         if (!calls.tryAcquire()) {
-            throw new OidcException("too many sign-ins are waiting for the identity provider");
+            throw new BusyException();
         }
         try {
             return call.run();
@@ -263,6 +275,9 @@ public final class Oidc {
         String oid = text(c, "oid");
         String subject = oid.isEmpty() ? text(c, "sub") : oid;
         String email = text(c, "email");
+        // Only a JSON boolean counts. email_verified speaks about the email claim, never about preferred_username.
+        JsonNode claim = c.get("email_verified");
+        boolean emailVerified = claim != null && claim.isBoolean() && claim.booleanValue() && !email.isEmpty();
         String username = text(c, "preferred_username");
         String name = text(c, "name");
         if (email.isEmpty() && username.contains("@")) {
@@ -271,7 +286,7 @@ public final class Oidc {
         if (subject.isEmpty()) {
             throw new OidcException(TOKEN_REFUSED + ": no subject");
         }
-        return new Claims(issuer, subject, email, name);
+        return new Claims(issuer, subject, email, emailVerified, name);
     }
 
     /** Keeps a far-future or far-past time inside the range that {@link Instant} can hold. */
@@ -323,6 +338,10 @@ public final class Oidc {
         if (!found.issuer().equals(settings.issuer()) || found.authorizationEndpoint().isEmpty()
                 || found.tokenEndpoint().isEmpty() || found.jwksUri().isEmpty()) {
             throw new OidcException("identity provider discovery document does not match the configured issuer");
+        }
+        // The client secret goes to the token address, and the signing keys come from the key address.
+        if (!secureAddress(found.tokenEndpoint(), loopback) || !secureAddress(found.jwksUri(), loopback)) {
+            throw new OidcException("identity provider token and key addresses must be https");
         }
         discovery = found;
         return found;

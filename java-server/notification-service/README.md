@@ -1,6 +1,6 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration core. It reaches parity with the Go service one milestone at a time. Milestones 34 to 39 are built so far, and delivery and the channels API are built in 41a to 41d. A shared HTTP contract proves that both services behave the same. It has 24 files that Java runs ([docs/contract](../../docs/contract/README.md)). For the scope, layout and settings, see [docs/java-service.md](../../docs/java-service.md).
+The Java implementation of the Attention Orchestration core. It reaches parity with the Go service one milestone at a time. Milestones 34 to 39 are built so far, and delivery and the channels API are built in 41a to 41d. A shared HTTP contract proves that both services behave the same. It has 25 files that Java runs ([docs/contract](../../docs/contract/README.md)). For the scope, layout and settings, see [docs/java-service.md](../../docs/java-service.md).
 
 ## What it does
 `POST /webhooks/github` verifies the signature, normalises the event, evaluates the rules, deduplicates, delivers critical events inline, and stores everything in the PostgreSQL schema the Go service migrates. `GET /events` lists what was stored. `GET /health` and `GET /healthz` are open.

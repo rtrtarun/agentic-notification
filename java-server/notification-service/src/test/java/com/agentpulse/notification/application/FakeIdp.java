@@ -83,6 +83,7 @@ public final class FakeIdp implements Oidc.Http {
     public String token(Map<String, Object> overrides) {
         Map<String, Object> all = new LinkedHashMap<>(Map.of("iss", issuer, "aud", "client-1", "sub", "sub-1",
                 "oid", "oid-1", "exp", Instant.now().getEpochSecond() + 3600, "email", "ann@corp.com", "name", "Ann"));
+        all.put("email_verified", true);
         all.putAll(overrides);
         return sign(Map.of("alg", "RS256", "kid", kid, "typ", "JWT"), all, KEY);
     }

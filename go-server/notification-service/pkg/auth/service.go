@@ -57,6 +57,11 @@ type Service struct {
 	// signup is true when people may ask for an account (approved by an admin).
 	signup        bool
 	signupLimiter *Limiter
+	// mail holds the parts for account email links. The zero value turns the links off.
+	mail AccountMail
+	// linkRequests and linkUses limit link requests and link uses for each client address.
+	linkRequests *Limiter
+	linkUses     *Limiter
 }
 
 // NewService builds a service. A zero ttl uses DefaultSessionTTL.
@@ -68,6 +73,8 @@ func NewService(store Store, ttl time.Duration) *Service {
 		store: store, ttl: ttl, now: time.Now,
 		limiter:       NewLimiter(DefaultMaxFailures, DefaultLockout),
 		signupLimiter: NewLimiter(signupMaxPerWindow, signupWindow),
+		linkRequests:  NewLimiter(linkRequestsPerWindow, linkWindow),
+		linkUses:      NewLimiter(linkUsesPerWindow, linkWindow),
 	}
 }
 
@@ -76,6 +83,8 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 	s.now = now
 	s.limiter.now = now
 	s.signupLimiter.now = now
+	s.linkRequests.now = now
+	s.linkUses.now = now
 	return s
 }
 
@@ -138,6 +147,11 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (string
 		return "", Session{}, User{}, ErrInvalidCredentials
 	}
 	s.limiter.Reset("email:" + email)
+	// This check comes after the password check. A person without the password learns nothing.
+	if s.VerificationRequired() && !u.EmailVerified && u.Status != StatusRejected {
+		s.audit(ctx, u.Email, "login.denied", "", ip, "email not verified")
+		return "", Session{}, User{}, ErrEmailNotVerified
+	}
 	switch u.Status {
 	case StatusPending:
 		s.audit(ctx, u.Email, "login.denied", "", ip, "pending approval")
@@ -155,10 +169,11 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (string
 }
 
 // LoginFederated starts a session for a person an identity provider has
-// already verified. The account is found by (issuer, subject), then by email
-// (and linked); otherwise it is created as a member, but only when the email's
-// domain is on the allow-list. An empty allow-list never creates accounts.
-func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email, name string, allowedDomains []string, ip string) (string, Session, User, error) {
+// already verified. The account is found by (issuer, subject). Without such a
+// link, emailVerified must be true. The account is then found by email (and
+// linked), or created as a member when the email's domain is on the allow-list.
+// An empty allow-list never creates accounts.
+func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email string, emailVerified bool, name string, allowedDomains []string, ip string) (string, Session, User, error) {
 	email = NormalizeEmail(email)
 	if issuer == "" || subject == "" {
 		return "", Session{}, User{}, ErrNotAllowed
@@ -169,13 +184,18 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email, na
 			s.audit(ctx, email, "login.denied", "", ip, "no usable email from identity provider")
 			return "", Session{}, User{}, ErrNotAllowed
 		}
+		// An unverified email must not give access to the account that has it, nor make a new one.
+		if !emailVerified {
+			s.audit(ctx, email, "login.denied", "", ip, "email not verified by identity provider")
+			return "", Session{}, User{}, ErrNotAllowed
+		}
 		u, err = s.store.UserByEmail(ctx, email)
 		if errors.Is(err, ErrNotFound) {
 			if !domainAllowed(email, allowedDomains) {
 				s.audit(ctx, email, "login.denied", "", ip, "domain not allowed")
 				return "", Session{}, User{}, ErrNotAllowed
 			}
-			u = User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, CreatedAt: s.now()}
+			u = User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, EmailVerified: true, CreatedAt: s.now()}
 			if err = s.store.CreateUser(ctx, u); err != nil {
 				return "", Session{}, User{}, err
 			}
@@ -185,6 +205,14 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email, na
 		}
 		if err = s.store.LinkIdentity(ctx, u.ID, issuer, subject); err != nil {
 			return "", Session{}, User{}, err
+		}
+		// The provider verified the address. An unverified account that has a password stays
+		// unverified: another person can have set that password with this address.
+		if !u.EmailVerified && u.PasswordHash == "" {
+			if err = s.store.SetEmailVerified(ctx, u.ID); err != nil {
+				return "", Session{}, User{}, err
+			}
+			u.EmailVerified = true
 		}
 	} else if err != nil {
 		return "", Session{}, User{}, err
@@ -276,7 +304,7 @@ func (s *Service) createUser(ctx context.Context, actor, email, name, role, pass
 	if role != RoleAdmin && role != RoleMember {
 		return User{}, fmt.Errorf("%w: role must be admin or member", ErrInvalidInput)
 	}
-	u := User{ID: newID(), Email: email, Name: cleanName(name), Role: role, Status: StatusActive, CreatedAt: s.now()}
+	u := User{ID: newID(), Email: email, Name: cleanName(name), Role: role, Status: StatusActive, EmailVerified: true, CreatedAt: s.now()}
 	if password != "" {
 		if err := CheckPassword(password); err != nil {
 			return User{}, err
@@ -320,7 +348,8 @@ func (s *Service) SignUp(ctx context.Context, email, name, password, ip string) 
 	if err != nil {
 		return err
 	}
-	u := User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, PasswordHash: hash, Status: StatusPending, CreatedAt: s.now()}
+	u := User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, PasswordHash: hash, Status: StatusPending,
+		EmailVerified: !s.VerificationRequired(), CreatedAt: s.now()}
 	if err := s.store.CreateUser(ctx, u); err != nil {
 		if errors.Is(err, ErrEmailTaken) {
 			s.audit(ctx, email, "signup.duplicate", "", ip, "")
@@ -329,6 +358,10 @@ func (s *Service) SignUp(ctx context.Context, email, name, password, ip string) 
 		return err
 	}
 	s.audit(ctx, email, "signup.requested", u.ID, ip, "pending approval")
+	// Save the account before the request for the mail.
+	if s.VerificationRequired() {
+		s.queueVerification(email)
+	}
 	return nil
 }
 

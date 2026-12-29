@@ -1,6 +1,6 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 33 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
+The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 38 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
 
 ## What it does today
 Each item works as in Go; the milestone and contract file that prove it are in brackets.
@@ -22,6 +22,7 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 - **Critical events** are decided by rules alone. They are delivered inline before they are stored. They never reach AI, merging, muting, delay, budget or the queue. If any channel fails, delivery fails, and the sender retries. The `SacredInvariantTest` cases prove it.
 - **Delivery** (35, 41a to 41c; files 09, 28, `providers/novu-trigger.json`, `providers/sns-publish.json`):
   - Email: SMTP, or Novu when `NOVU_API_KEY` is set. SMTP is the fallback for Novu.
+  - A Novu trigger counts only when the reply is `acknowledged` with the status `processed`, as in Go.
   - Slack and Teams webhooks.
   - Text messages: `SMS_GATEWAY=mock`, `http` or `sns`. The service sends texts to `SMS_RECIPIENTS` only. `SMS_DAILY_LIMIT` caps the queued texts across every tenant (default 50). Critical texts are never capped.
   - Providers send at the same time.
@@ -34,13 +35,16 @@ Each item works as in Go; the milestone and contract file that prove it are in b
   - A failed test logs the cause. The log does not contain a webhook path or a recipient address.
   - An email address is masked by its first character. Go masks by its first byte, so the two differ only for a first letter outside ASCII.
 - **Accounts** (36; file 10): sign-up with admin approval (`AUTH_SIGNUP=approval`, default off), sign-in (`403` with `code` `pending` or `rejected`), sign-out, `GET /api/auth/me`, `GET /api/auth/status`, and admin `GET`/`POST /api/users`, `PATCH /api/users/{id}`. `HttpOnly` session cookie plus CSRF token; the API key still works. Passwords are argon2id in Go's format, so an account made by one service signs in on the other.
-- **Single sign-on** (47c; files 34, 35, `providers/oidc-transaction.json`): any OpenID Connect provider, or Microsoft Entra ID with `ENTRA_TENANT_ID`.
+- **Single sign-on** (47c; files 36, 38, 39, `providers/oidc-transaction.json`): any OpenID Connect provider, or Microsoft Entra ID with `ENTRA_TENANT_ID`.
   - `GET /api/auth/oidc/start` and `GET /api/auth/oidc/callback` work as in Go. The result goes to `CONSOLE_URL` with `signin=denied` or `signin=failed` when the sign-in is refused.
   - Authorization code with PKCE and nonce. Only RS256 tokens are accepted.
-  - The service finds the account by `(issuer, subject)`, then by email. It makes a new member only for a domain in `OIDC_ALLOWED_DOMAINS`.
+  - The service finds the account by `(issuer, subject)`. Without a link, the ID token must have `email_verified` set to the boolean `true` (security fix S1). A missing claim, the text `"true"` and `false` are refused.
+  - With a verified email, the service links the account that has that email. If there is none, it makes a new member, but only for a domain in `OIDC_ALLOWED_DOMAINS`.
+  - An account that single sign-on makes is verified. A link marks an account as verified only when the account has no password.
   - The transaction cookie has the Go format. With the same `AUTH_SECRET`, a sign-in can start on one service and finish on the other behind one address.
-  - A maximum of four sign-ins can wait for the provider at the same time, so that a slow provider does not stop `critical` events.
-  - The service accepts only https addresses from the provider. It does not read `HTTPS_PROXY`.
+  - A maximum of four sign-ins can wait for the provider at the same time, so that a slow provider does not stop `critical` events. The service answers the next one with `503` and `Retry-After: 5`, as Go does.
+  - The token address and the key address from the provider must use `https`. The service does not read `HTTPS_PROXY`.
+  - The service needs the column `users.email_verified`. Upgrade the Go service first.
 - **Feedback and overrides** (37b; file 12): `POST /feedback` (opened, dismissed, undo, always, never, reply) and `/api/overrides`. An override outranks quiet hours, judgement and the budget for non-critical events; "never" on a critical event is refused; `OVERRIDES_ADMIN_ONLY=true` makes a member's choice only a signal.
 - **Attention Intelligence, heuristic** (37c; file 13): a deterministic classifier that can only move an adaptive standard event to background and never sees a critical one (`GuardedClassifier`); explanations (`GET /api/explain/{eventId}`); digests (`GET /api/digests`, `GET /api/digests/{id}`, admin `POST /api/digests/generate`, scheduled by `ATTENTION_DIGEST_EVERY`); the attention budget (Redis with Go's key and script, so both services count one budget, or memory), which holds over-budget events for the next digest and never drops them; `GET /api/attention/status`.
 - **Learning** (38a, 38c; files 14, 15): suggestions (`GET /api/learning/suggestions`, admin apply and dismiss, the same suggestion id as Go) and offline score tuning (admin `POST /api/learning/runs`, `GET /api/learning/runs`, `GET /api/learning/adjustments?status=`, admin approve, reject and retire). **Nothing changes until an admin approves**; the heuristic reads only an in-memory snapshot; critical events are never counted and a scope a critical or locked rule covers is never proposed; an explicit override still wins. The arithmetic and ids match Go's, and the tables are shared with one running run across both services.
@@ -70,6 +74,8 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 ## What it does not do yet (Go only)
 The interactive API reference (`/docs`, `/openapi.json`), the inbox, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
+Password reset and email verification (milestone 47a) are Go only until phase 47b. A sign-up in Java counts as verified. On a shared database with `AUTH_EMAIL_VERIFICATION=required` in Go, set `AUTH_SIGNUP=off` in Java.
+
 ## Open items
 
 - **No inbound rate limit (milestone 45e).** The Go service answers `429` over `RATE_LIMIT_PER_MINUTE`. The Java service does not read this setting. Contract file 33 is Go only until then.
@@ -94,10 +100,13 @@ com.agentpulse.notification
 - The ports (`EventRepository`, `NotificationProvider`, `Classifier`, `Preferences`, `Budget`, `Outbox`, `Deduper`) are interfaces. `Preferences` has no Java implementation yet; the invariant is still tested against it.
 - **The Go service owns the schema.** Java never creates or alters a table; it waits up to 60 seconds for `events`. `go run ./cmd/migrate` (in the Go module) creates the schema on its own, and the Go service migrates on start.
 - Redis keys are Go's (`dedup:` plus the dedup key; the budget key and script), so an event seen by one service is a duplicate for the other and both count one budget.
+- A `rediss://` address uses TLS. The service checks the certificate and that it names the host, as the Go service does (milestone 49a).
 - Where Go's encoding rules leak into answers, Java copies them: JSON keys match without regard to case, whole-number floats are written without `.0`, ids from Go's `json.RawMessage` are echoed byte for byte, and lists break ties as Go's do.
 
 ## Configuration
 Same names as Go: `PORT`, `API_KEY`, `ALLOW_UNAUTHENTICATED_API`, `GITHUB_WEBHOOK_SECRET`, `ALLOW_UNSIGNED_WEBHOOKS`, `DATABASE_URL`, `REDIS_URL`, `RULES_PATH`, `DEDUP_WINDOW`, `MAX_BODY_BYTES`, `DEFAULT_NOTIFY_EMAIL`, `SMTP_*`, `SMTP_REQUIRE_STARTTLS`, `NOVU_API_KEY`, `NOVU_API_URL` (default `https://api.novu.co`; http or https), `NOVU_WORKFLOW_ID` (default `attention-orchestration`), `SMS_GATEWAY`, `SMS_RECIPIENTS`, `SMS_HTTP_URL`, `SMS_HTTP_HEADERS`, `SMS_HTTP_BODY`, `SMS_DAILY_LIMIT`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `NOTIFY_ALLOWED_WEBHOOK_HOSTS`, `NOTIFY_ALLOWED_EMAIL_DOMAINS`, `NOTIFY_STANDARD_CHANNELS`, `NOTIFY_BACKGROUND_CHANNELS`, `EVENT_RETENTION`, `LOG_LEVEL`; accounts: `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_TTL`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_SIGNUP`; single sign-on: `OIDC_ISSUER`, `OIDC_NAME`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_DOMAINS`, `ENTRA_TENANT_ID`, `AUTH_SECRET`, `PUBLIC_URL`, `CONSOLE_URL`; attention: `ATTENTION_CLASSIFY` (default `true`), `ATTENTION_BUDGET_PER_HOUR` (default `10`, `0` turns it off), `ATTENTION_DIGEST_EVERY` (default `0`: only on request); `OVERRIDES_ADMIN_ONLY`; learning: `LEARNING_MIN_SIGNALS` (5), `LEARNING_LOOKBACK` (30 days), `LEARNING_MIN_PEOPLE` (2), `LEARNING_MAX_ADJUSTMENT` (20, at most 50), `LEARNING_HALF_LIFE` (14 days), `LEARNING_TRAIN_EVERY` (default `0`: only when an admin starts a run); `DISPATCHER_ENABLED` (default `true`); `CONFIG_REFRESH_INTERVAL` (default `10s`; `0` turns it off; minimum `1s`); span export: `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: off), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` (default `notification-service-java`), `OTEL_EXPORT_BATCH` (100), `OTEL_EXPORT_BUFFER` (2048); `APP_VERSION` is set by the image build.
+
+**Secrets from files (milestone 45g).** Each secret that the Java service reads also accepts `<NAME>_FILE`, with the rules of the Go service. See [configuration.md](configuration.md#secrets-from-files-milestone-45g). The Java service also refuses `change-me`, and it logs the same warnings about weak secrets.
 
 **Amazon SNS settings.** With `SMS_GATEWAY=sns`, set `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The service refuses to start if one of them is missing or empty. Set `AWS_SESSION_TOKEN` only for temporary credentials. The service does not trim these values. It does not support role-based credentials. No test calls the real SNS service.
 
@@ -108,6 +117,8 @@ No `API_KEY` means the API refuses requests. No `GITHUB_WEBHOOK_SECRET` means th
 **Two services on one database:** set the same `EVENT_RETENTION` on both. Each service deletes events, so the shorter period wins. If one service has `0` and the other does not, the other one deletes. Two purges at the same time are safe.
 
 Also run one queue dispatcher, one digest schedule and one learning schedule. On the other service, set `DISPATCHER_ENABLED=false`, `ATTENTION_DIGEST_EVERY=0s` and `LEARNING_TRAIN_EVERY=0s`. The Java service refuses a bare `0` for a duration, except for `EVENT_RETENTION` and `CONFIG_REFRESH_INTERVAL`. Write `0s` instead. Go accepts both forms. The optional Kubernetes manifests in [`k8s/java/`](../k8s/README.md) use these settings.
+
+**Personal jobs (milestone 47d).** The Go service can queue a job for one console person. Such a job has a `recipient_id`. The Java dispatcher does not claim it, because Java cannot find the address of a person. Java shows the job in the list and counts it. A manual retry in Java puts it back in the queue, and Go then sends it. Java has no `PERSONAL_DELIVERY` setting and no `/api/me/delivery` routes.
 
 ## Run and test
 ```bash
@@ -136,7 +147,8 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 ## Known behaviours
 - **The schema (milestone 45b).** The service needs `events.reserved_until`. It refuses to start on an older schema. Upgrade the Go service first.
 - **A hung database (milestone 45b).** The reservation has a limit of 5 seconds. Then the service sends the alert without the duplicate guard.
-  - The read before the reservation (`lookup`) also has a limit of 5 seconds. If the read gives no answer, the request fails and the service sends nothing. The sender must retry. Go does the same with its request timeout.
+  - The read before the reservation (`lookup`) also has a limit of 5 seconds, as in Go. A `critical` event continues to the reservation after a failed read. Other events fail, and the sender must retry.
+  - `complete` and `release` have a statement limit of 2 seconds and a network limit of 10 seconds.
 - **No overall limit for a critical send (milestone 45b).** Go stops a send after 60 seconds. Java has only the time limit of each channel. If a send took more than 2 minutes, a repeat could send the event again. The alert would not be lost.
 - **App tenants (milestone 40a-3).** The Go service can store data for an app integration's tenants in the shared tables. This service reads, claims, retries and deletes only the console workspace's rows (`tenant_id = 'default'`); the tenant API itself is Go only and its contract files are skipped here. It needs a schema with `events.tenant_id`, so upgrade the Go service first.
 - **Webhook posts (milestone 45f).** The service finds the host address one time. It refuses the host if one address is not public. It connects to the first address. TLS checks the certificate against the host name. The service follows no redirect and uses no proxy.
@@ -148,4 +160,4 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Both services edit `policy_rules` and `overrides`. The service that makes a change applies it immediately. Each other replica, of both services, applies it at its next reload (`CONFIG_REFRESH_INTERVAL`, milestone 48c).
 - Traces, digests, MCP reads and explanations look at the newest 1000 events (finding F10, milestone 43). The Go service reads events of any age for them (milestones 43b and 43c).
 - Java refuses invalid UTF-8 in a request body as invalid JSON, where Go accepts it and replaces the bad bytes.
-- The SMTP provider has only had its failure path tested; Slack is tested against a local fake.
+- The SMTP, Novu and SNS providers have live checks (`mvn -Plive test`, milestone 49c). The owner has not run them yet. Slack is tested against a local fake.

@@ -46,6 +46,9 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt needed"; exit 1; }
       - name: Vet
         run: go vet -tags "integration audit" ./...
+      # The live checks of real providers are not run in CI. This step makes sure that they compile.
+      - name: Vet (live checks)
+        run: go vet -tags live ./...
       - name: Lint
         uses: golangci/golangci-lint-action@v7
         with:
@@ -65,6 +68,12 @@ jobs:
             echo "::error title=go test failed::${summary}"
           fi
           exit $code
+      - name: Coverage for each package
+        # Writes a table to the job summary. Fails if a package is below 80 percent and is
+        # not in coverage-exceptions.txt. The first command tests the script itself.
+        run: |
+          bash scripts/coverage-gate_test.sh
+          bash scripts/coverage-gate.sh test.log coverage-exceptions.txt
       - name: Coverage gate
         run: |
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')

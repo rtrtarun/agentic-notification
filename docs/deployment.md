@@ -30,16 +30,44 @@ What is running, where, and how to check it. No secrets here: values live in the
 **What the live service is running.** `GET https://agentpulse-rpyb.onrender.com/health` returns the release in `version` once it runs `0.36.0` or later. Before that it returns no `version` field, which means a release older than milestone 36 (the one deployed on 2026-11-07 predates it). Webhooks are not connected to a repository yet.
 
 ## Secrets and variables
-Names only; values are never written in this repository. Where each one lives, so a change or a rotation touches every place.
+Names only. This repository holds no value. The first table lists each secret, where it lives and how to rotate it. A change or a rotation must touch each place.
+
+- **Local:** the Compose files have published defaults for local development only. Set your own values in your shell or in a `.env` file. `deploy/env.example` lists the names. Git ignores `.env` and `env.txt`.
+- **Render:** the **Environment** tab of the service. Render can also hold a secret file. Then set `<NAME>_FILE` to its path.
+- **Kubernetes:** the Secret `notification-service-secrets`. `k8s/secret.example.yaml` shows the command, and the `_FILE` mount alternative. The manifests pass `API_KEY`, `GITHUB_WEBHOOK_SECRET`, `DATABASE_URL`, `REDIS_URL` and `SMTP_PASSWORD`. For a different setting, add the key to the Secret and an `env` entry to the Deployment.
+- **Each secret** also accepts `<NAME>_FILE`. See [configuration.md](configuration.md#secrets-from-files-milestone-45g).
+
+| Name | Used by | Local | Render | GitHub | Kubernetes | How to rotate |
+|---|---|---|---|---|---|---|
+| `API_KEY` | Go, Java | `env.txt`; Compose default `local-dev-key` | yes | **secret** `API_KEY` (set 2026-11-07, no workflow uses it yet) | Secret key `API_KEY` | Make a new value with `openssl rand -hex 32`. Update the service and each caller. Restart |
+| `GITHUB_WEBHOOK_SECRET` | Go, Java | `env.txt`; Compose default `local-dev-webhook-secret` | yes | no | Secret key `GITHUB_WEBHOOK_SECRET` | Make a new value. Set it on the service and in each GitHub webhook. Restart |
+| `DATABASE_URL` | Go, Java, `cmd/migrate` | `env.txt`; Compose builds it from `POSTGRES_PASSWORD` | yes (Neon **direct** host, `sslmode=require`, `binary_parameters=yes`) | no | Secret key `DATABASE_URL` | Change the password of the database role. Update the URL. Restart |
+| `REDIS_URL` | Go, Java | Your shell or `.env` | not set | no | Secret key `REDIS_URL` | Change the password at the Redis provider. Update the URL. Restart |
+| `SMTP_PASSWORD` | Go, Java | Compose default `password` | not set | no | Secret key `SMTP_PASSWORD` | Make a new password at the mail provider. Update and restart. Delete the old one |
+| `NOVU_API_KEY` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new key in Novu. Update and restart. Revoke the old key |
+| `ANTHROPIC_API_KEY` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Make a new key in the Anthropic console. Update and restart. Delete the old key |
+| `AUTH_BOOTSTRAP_PASSWORD` | Go, Java | `env.txt` | yes | no | Secret, you add the key | The service uses it only when no account exists. Change the admin password in the console. Then remove the setting |
+| `AUTH_SECRET` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Set a new value on each replica. Restart. A single sign-on in progress fails |
+| `OIDC_CLIENT_SECRET` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Make a new client secret at the identity provider. Update and restart. Delete the old one |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new token at the collector. Update and restart. Revoke the old token |
+| `AWS_ACCESS_KEY_ID` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new access key in AWS IAM. Update it and `AWS_SECRET_ACCESS_KEY`. Restart. Delete the old key |
+| `AWS_SECRET_ACCESS_KEY` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new access key in AWS IAM. Update it and `AWS_ACCESS_KEY_ID`. Restart. Delete the old key |
+| `AWS_SESSION_TOKEN` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | It is temporary. Set the new token with its new keys. Restart |
+| `SMS_HTTP_HEADERS` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new token at the SMS gateway. Update and restart. Revoke the old token |
+| `SLACK_WEBHOOK_URL` | Go, Java | `env.txt` | not set | no | Secret, you add the key | Make a new webhook in Slack. Update and restart. Delete the old webhook |
+| `TEAMS_WEBHOOK_URL` | Go, Java | Your shell or `.env` | not set | no | Secret, you add the key | Make a new webhook in Teams. Update and restart. Delete the old webhook |
+| `SLACK_BOT_TOKEN` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Rotate the token in the Slack app. Update and restart |
+| `ACTIONS_SIGNING_SECRET` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Set a new value and restart. **Each open action link stops working** |
+| `ACTIONS_CALLBACK_SECRET` | Go | Your shell or `.env` | not set | no | Secret, you add the key | Set the new value in the app and in the service together. Restart. The app rejects callbacks while the two differ |
+| `AGENTPULSE_API_KEY` | `cmd/mcp-server` | Your shell or the MCP client settings | not set | no | None. The MCP server runs on the computer of the client | Use the new `API_KEY` of the service. Restart the MCP client |
+
+The other names that a deployment uses are not secrets, or are only public values:
 
 | Name | Render service (environment) | GitHub repository | Local `env.txt` (git-ignored) | Used for |
 |---|---|---|---|---|
-| `API_KEY` | yes | **secret** `API_KEY` (set 2026-11-07, no workflow uses it yet) | yes | Services and scripts calling the API; the console hides it under "Advanced" |
-| `GITHUB_WEBHOOK_SECRET` | yes | no (it is also typed into the GitHub webhook settings of each monitored repository) | yes | Verifying `X-Hub-Signature-256` on webhooks |
-| `DATABASE_URL` | yes (Neon **direct** host, `sslmode=require`, `binary_parameters=yes`) | no | yes (the old pooler string, to be updated) | PostgreSQL |
+| `AUTH_BOOTSTRAP_EMAIL` | yes | no | yes | The address of the first admin |
+| `NOTIFY_STANDARD_CHANNELS` | **not yet** | no | yes | Sending `standard` alerts to Slack |
 | `CORS_ALLOWED_ORIGINS` | yes (`https://rtrtarun.github.io`, a public value). After the move to one site (milestone 45h): `https://console.<domain>` | no | yes | Letting the console call the service |
-| `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | yes | no | yes | Creating the first admin once, when no account exists |
-| `SLACK_WEBHOOK_URL`, `NOTIFY_STANDARD_CHANNELS` | **not yet** | no | yes | Delivering alerts to Slack |
 | `AUTH_COOKIE_SAMESITE` | yes, `none` (checked 2026-11-07: the sign-in cookie is `SameSite=None; Secure`). After the move to one site (milestone 45h): `lax`, or remove it | no | yes | Letting a session cookie work between the console (`github.io`) and the service (`onrender.com`). With `none`, the service logs a warning at start-up. See "Console and API on one site" |
 | `AUTH_SIGNUP` | **not yet** (needs the milestone 36 release) | no | no | Sign-up with admin approval |
 | `BACKEND_URL` | no | **variable** `BACKEND_URL` (the service address, public) | no | Building the console with the service address |
@@ -47,8 +75,6 @@ Names only; values are never written in this repository. Where each one lives, s
 
 - **A GitHub secret can be used by a workflow**, for example a post-deploy smoke check (`/health` for the version, then an authenticated call). Nothing does that yet.
 - **Never put a secret in the console build.** Anything in a built bundle is public; the API key is typed in or, better, people sign in with an account.
-- **Rotating the API key:** generate a new one (`openssl rand -hex 32`), then update Render, the GitHub secret (`gh secret set API_KEY --repo rtrtarun/agentic-notification`) and `env.txt`, and redeploy. Anything else calling the API with the old key must be updated too.
-- **Rotating the database password:** reset the role's password in Neon, update `DATABASE_URL` on Render, redeploy.
 - **Secrets pasted into a chat or a log are exposed**: the Neon password and the Slack webhook were shared in conversation on 2026-11-07 and should be rotated.
 
 ## Deployment log
@@ -234,6 +260,41 @@ Milestone 45h, finding F12. Use this set-up for a hosted console that people sig
 
 GitHub Pages sends old `github.io` addresses to the custom domain. The console uses a hash router, so the path after `#` does not change.
 
+### Console path: `/console/` or the root path
+
+The console can open at `https://console.<domain>/console/` or at `https://console.<domain>/`. Choose one path before you do the owner steps. Each path needs a different build value and different service settings.
+
+| Item | Path `/console/` (recommended) | Root path `/` |
+|---|---|---|
+| Console address | `https://console.<domain>/console/` | `https://console.<domain>/` |
+| Documentation address | `https://console.<domain>/` | A different host, for example `docs.<domain>` |
+| Host | GitHub Pages, with the current workflow | A static web host of your own |
+| Build value | Repository variable `CONSOLE_BASE_PATH=/console/` | No `VITE_BASE`. The default is `/` |
+| `CONSOLE_URL` on the service | `https://console.<domain>/console/` | `https://console.<domain>/` |
+| `CORS_ALLOWED_ORIGINS` on the service | `https://console.<domain>` | `https://console.<domain>` |
+
+**Why GitHub Pages uses `/console/`.** A custom domain applies to the full Pages site. The Pages workflow puts the documentation at the root of the site. It copies the console into `console/`. Thus, on GitHub Pages, the console is always at `/console/`. `CONSOLE_BASE_PATH=/console/` makes the console load its scripts from `/console/assets/`.
+
+**Do not set `CONSOLE_BASE_PATH` to `/` on GitHub Pages.** Then the console asks for its scripts at `/assets/`, but the files are at `/console/assets/`. The console shows an empty page. To serve the console at the root of the Pages site, the Pages workflow must change. That change is an owner decision, because the documentation must then move to a different place.
+
+**The value of `CONSOLE_BASE_PATH`.** Write only the path, not the domain. Start and end the path with `/`, for example `/console/`. With no value, the workflow uses `/<repository>/console/`, the path of a project site on `github.io`.
+
+**`CONSOLE_URL` follows the path.** The service makes password reset and verification links from `CONSOLE_URL`, and single sign-on sends the browser back to it. Thus `CONSOLE_URL` must include the console path. Write `https://console.<domain>/console/` for the `/console/` path. Write `https://console.<domain>/` for the root path.
+
+**Steps for the `/console/` path.** Do the owner steps below.
+
+**Steps for the root path (self-hosting).**
+
+1. Go to `apps/web`, and run `npm ci`.
+2. Run `VITE_BACKEND_URL=https://api.<domain> npm run build`. Do not set `VITE_BASE`.
+3. Copy the files in `apps/web/dist` to the web root of the host for `console.<domain>`.
+4. Make sure that the host sends `index.html` for `/`. The console uses a hash router, so the host needs no other rewrite rule.
+5. On the service, set `CORS_ALLOWED_ORIGINS` to `https://console.<domain>`.
+6. Set `CONSOLE_URL` to `https://console.<domain>/`.
+7. Set `PUBLIC_URL` to `https://api.<domain>`.
+8. Set `AUTH_COOKIE_SAMESITE` to `lax`, or remove it.
+9. Do the browser check below. Use the address `https://console.<domain>/`.
+
 ### Owner steps
 
 Do these steps in this sequence. Agents do not do them, because they change DNS and live hosts. Replace `<domain>` with your domain.
@@ -263,7 +324,7 @@ The hosted console does not work from step 6 until step 19, because Pages serves
 13. Add `api.<domain>`, and wait until Render shows the certificate as issued.
 14. Open **Environment**, and set `CORS_ALLOWED_ORIGINS` to `https://console.<domain>`.
 15. Set `PUBLIC_URL` to `https://api.<domain>`.
-16. Set `CONSOLE_URL` to `https://console.<domain>/console/`. Only single sign-on uses `PUBLIC_URL` and `CONSOLE_URL`.
+16. Set `CONSOLE_URL` to `https://console.<domain>/console/`. Single sign-on uses `PUBLIC_URL` and `CONSOLE_URL`. Password reset and verification links also use `CONSOLE_URL` (Go, phase 47a).
 17. Keep `AUTH_COOKIE_SAMESITE=none` for now. The old console address uses it until the new console is live.
 18. Save, and let Render deploy the service again.
 
@@ -332,7 +393,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `CORS_ALLOWED_ORIGINS` | `https://rtrtarun.github.io` (origin only, no path, no trailing slash) |
 | | `ALLOW_UNAUTHENTICATED_API`, `ALLOW_UNSIGNED_WEBHOOKS` | Leave unset |
 | | `RATE_LIMIT_PER_MINUTE` | Go only. Keep the default `600`. After an upgrade, the limit is on. A sender that needs more gets `429` |
-| Data | `DATABASE_URL` | `postgres://user:pass@host:5432/db?sslmode=require` |
+| Data | `DATABASE_URL` | `postgres://user:pass@host:5432/db?sslmode=verify-full`. Java needs one more parameter; see [Managed PostgreSQL and Redis](#managed-postgresql-and-redis-milestone-49a) |
 | | `REDIS_URL` | `rediss://default:pass@host:6379`; shared deduplication across replicas |
 | | `EVENT_RETENTION` | For example `2160h` (90 days) |
 | | `DEDUP_WINDOW` | `10m` |
@@ -349,10 +410,11 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | Action links (milestones 40b-3 and 40b-4, Go only) | `ACTIONS_PUBLIC_BASE_URL` | Where action links point, for example `https://attention.example.com` (https; http only for `localhost` or `127.0.0.1`; no query, fragment or user info; a path prefix is allowed). Unset means messages carry no action links: tenant emails go out exactly as before (milestone 40b-4 adds the links to the text body of a tenant email, queued or critical). If a proxy strips a path prefix, set the prefix here: the confirmation form posts back to the URL it was served from. The proxy must let `/v1/actions/` through **without an API key** (the person who clicks has none) and should keep the path out of its own logs (it holds the token). Keep `EVENT_RETENTION` at 7 days or more |
 | | `ACTIONS_SIGNING_SECRET` | At least 32 bytes, required when `ACTIONS_PUBLIC_BASE_URL` is set, different from `ACTIONS_CALLBACK_SECRET` (start fails otherwise). Signs the tokens in links. A secret: never logged. **Rotating it voids every open link.** Without it `/v1/actions/{token}` answers 404 to every link |
 | Slack direct messages to app users (milestone 40d-2, Go only) | `SLACK_BOT_TOKEN` | A Slack bot token (`xoxb-...`, the Bot User OAuth Token of a Slack app installed in your workspace with the `chat:write` scope). Unset means Slack direct messages are off (the service says so once at start and carries on). Must start with `xoxb-` or start fails (the error never repeats the value). A secret: never logged, never in an error, `last_error`, metric or span. One Slack workspace per deployment. To create it: api.slack.com/apps, create an app, add the bot scope `chat:write`, install it to the workspace, copy the token. Rotating it needs a restart |
+| Personal delivery (milestone 47d, Go) | `PERSONAL_DELIVERY` | Keep the default `off` until the upgrade is complete. See "Turn on personal delivery" |
 | | `SLACK_API_URL` | **Tests only**; leave unset. Slack's API base (default `https://slack.com/api`). Only https on `slack.com` (or a subdomain) and http(s) on `localhost` or `127.0.0.1` (a fake Slack) are accepted, so the token can only go to Slack or the machine itself |
 | Attention budget (milestone 29) | `ATTENTION_BUDGET_PER_HOUR` | Standard interruptions per rolling hour (default `10`, `0` off); shared across replicas through `REDIS_URL` |
 | | `ATTENTION_ASYNC`, `ATTENTION_WORKER_INTERVAL` | Defer the attention step to a background worker (default off); poll interval (default `2s`) |
-| Email (milestone 32; Java since 41b) | `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID` | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email. `NOVU_API_URL` defaults to `https://api.novu.co` and must be http or https (both services refuse a bad value at start). `NOVU_WORKFLOW_ID` defaults to `attention-orchestration`. `NOVU_API_KEY` is a secret: never logged |
+| Email (milestone 32; Java since 41b) | `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID` | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email. `NOVU_API_URL` defaults to `https://api.novu.co` and must be http or https (both services refuse a bad value at start). `NOVU_WORKFLOW_ID` defaults to `attention-orchestration`. `NOVU_API_KEY` is a secret: never logged. A trigger counts only when Novu answers `acknowledged` with the status `processed`. Each other answer is a failed send |
 | | `SMTP_REQUIRE_STARTTLS` | `true` refuses to send mail over a plaintext connection |
 | Text messages through Amazon SNS (milestone 41c; Java since 41c) | `SMS_GATEWAY=sns`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | With `SMS_GATEWAY=sns`, set `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Without them, the service refuses to start. `AWS_SESSION_TOKEN` is optional. Set it only for temporary credentials. Role-based credentials are not supported. The keys and the token are secrets. Neither service logs or prints them. Java also refuses to start with a key or token that has a character outside printable ASCII. Real SNS is not checked in either service (finding F9, milestone 49) |
 | Span export (milestone 39c, both services) | `OTEL_EXPORTER_OTLP_ENDPOINT` | The collector's base URL, for example `http://jaeger:4318` (`/v1/traces` is added). Unset: nothing is exported. No user, password, query or fragment |
@@ -361,6 +423,32 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `OTEL_EXPORT_BATCH`, `OTEL_EXPORT_BUFFER` | Spans per request (default `100`, at most `1000`) and spans waiting (default `2048`); when the buffer is full new spans are dropped, never waited for |
 
 The budget, the worker, agent traces and the Novu provider are implemented. Their PostgreSQL, Redis and real-service parts have only run in CI or against local fakes; try Novu with one test recipient before relying on it. 
+
+### Turn on personal delivery (milestone 47d)
+
+1. Upgrade all Go replicas to a release with milestone 47d.
+2. Upgrade all Java replicas on the same database to a release with milestone 47d.
+3. **Owner step:** add the bot scope `users:read.email` to the Slack app. Then install the app again. Without this scope, console people get no Slack message.
+4. Set `PERSONAL_DELIVERY=on` on the Go service. Then restart it.
+5. Sign in. Call `POST /api/me/delivery/test`.
+
+Do not set the switch `on` while an old replica runs. An old replica can send a personal job to the workspace targets. **To go back to an older release:**
+
+A `dead` personal job stays in the queue. An older release lets a person retry it. It then sends the job to the workspace targets. Thus delete these jobs before the rollback.
+
+1. Set `PERSONAL_DELIVERY=off` on the Go service. Then restart it.
+2. Wait until this query returns `0`:
+   ```sql
+   SELECT count(*) FROM delivery_jobs
+   WHERE tenant_id = 'default' AND recipient_id IS NOT NULL AND status IN ('pending', 'sending');
+   ```
+3. Delete the `dead` personal jobs:
+   ```sql
+   DELETE FROM delivery_jobs
+   WHERE tenant_id = 'default' AND recipient_id IS NOT NULL AND status = 'dead';
+   ```
+4. Do not retry a personal job between step 3 and the rollback.
+5. Install the older release.
 
 ### App notifications (`POST /v1/notify`, milestone 40a-4c)
 - App developers: the integration guide is [app-integration.md](app-integration.md).
@@ -425,6 +513,59 @@ Claude Desktop, Cursor and other clients take the usual JSON:
 - `GET https://<service>/api/attention/status` with the API key shows the provider and a closed breaker.
 - `GET https://<service>/metrics` with the API key answers 200. The answer holds `# TYPE delivery_queue_jobs gauge`. If the `delivery_queue_jobs` line is missing, the queue read failed. See the runbook.
 
+### Delivery provider checks (milestone 49c)
+Before you rely on email, Novu or SNS, check them with real accounts. The checks send real messages and can cost money.
+
+- Adapter checks: Go tests with the build tag `live`, and the Java Maven profile `live`.
+- End-to-end check: `scripts/verify_delivery.py`.
+- The steps and the variables are in the runbook: [Check the delivery providers with real accounts](runbook.md#check-the-delivery-providers-with-real-accounts).
+
+A critical event is delivered inline on every configured channel. If one channel fails, the delivery fails in both services, and the sender sends the event again. A channel that accepted the first send then gets the message again.
+
+### Managed PostgreSQL and Redis (milestone 49a)
+The repository holds the settings and the checks. Nobody has run them against a managed service yet. The [milestone record](milestones/milestone-49.md#phase-49a-managed-postgresql-and-redis) lists the owner actions.
+
+**PostgreSQL connection**
+
+1. Use the direct host, not the pooled host. On Neon, the pooled host has `-pooler` in its name.
+2. Set `sslmode=verify-full`. With `sslmode=require`, the client encrypts but does not check who answers.
+3. For Java, also set `sslrootcert=/etc/ssl/certs/ca-certificates.crt`. The Go service accepts the same parameter in its image, so one `DATABASE_URL` works for both.
+4. Remove `channel_binding` if the provider's string has it. The check script gives only `sslmode` and its own parameters to the drivers.
+
+Do not use a transaction pooler for the Go service now. The pooler needs `binary_parameters=yes`, and finding MS5 shows that this parameter makes `JSONB` writes fail. The affected writes are rules, preferences, digests and learning. A new database does not start at all.
+
+Do not set `binary_parameters=yes` on the direct host. The direct host does not need it.
+
+For the Java service, a pooled host needs `prepareThreshold=0`. This is not proven either. Each parameter is for one service only. The Go driver sends a parameter that it does not know to the server, and the server refuses the connection. The migration lock is transaction scoped, so transaction pooling allows it.
+
+**Redis connection**
+
+1. Use `rediss://default:<password>@<host>:<port>`. Both services check the certificate and the host name.
+2. Use a provider that supports Lua scripts (`EVAL`). The attention budget needs them. Without them, the budget fails open: it holds nothing and the service logs a warning.
+
+**Indexes on large tables**
+
+A plain `CREATE INDEX` blocks writes to its table, `critical` events included. The indexes of the large tables are built with `CREATE INDEX CONCURRENTLY` after the migration transaction. Writes continue during the build.
+
+- On a test machine, a plain build blocked writes for 46 seconds to more than 2 minutes (1 to 10 million events). A concurrent build made one write wait for 3 seconds at most. See the [milestone record](milestones/milestone-49.md#lock-time-measurements).
+- The service builds the missing indexes before it listens. A large table makes the first start after an upgrade slow.
+- With more than 1 million events, run `./migrate` as a one-off job before the rollout. The old version continues to serve during the build.
+- A platform health check must allow for the build time. `k8s/go/deployment.yaml` has a startup probe of 30 minutes.
+- If a build fails, the service starts without that index and logs `index build failed`. The next start builds it again.
+
+**Check the managed services**
+
+Run `scripts/verify_managed_db.sh` against a separate database project or branch and a separate Redis. The tests delete rows. The script stops at the production host.
+
+```bash
+PRODUCTION_DATABASE_HOST=<production host> \
+LIVE_DATABASE_URL='postgres://user:pass@host/db?sslmode=verify-full' \
+LIVE_REDIS_URL='rediss://default:pass@host:6379' \
+  sh scripts/verify_managed_db.sh
+```
+
+Then run it again with the pooled host and `LIVE_POOLED=1`. This second run fails until finding MS5 is fixed.
+
 ### Backups (milestone 49g)
 - **Self-hosted:** schedule `scripts/backup_postgres.sh` nightly. Keep the backups 14 days, on encrypted storage, with a copy away from the database host (owner decision D9).
 - **Managed PostgreSQL (Neon, RDS):** turn on point-in-time recovery. The target RPO is 5 minutes.
@@ -448,18 +589,84 @@ With `MIGRATE_ON_START=true` (the default) and the runtime role, the service doe
 - The workflow `zap-baseline.yml` runs an OWASP ZAP baseline scan of the Compose stack each night and on demand. It is report only.
 - The findings and their states are in the [security review](security/review.md).
 
+### Language models (milestone 49b, Go only)
+Real Ollama and Claude are not verified yet. The checks are in the repository, and the owner runs them.
+
+**Settings.** `ATTENTION_PROVIDER` chooses the provider. `OLLAMA_MODEL` or `ATTENTION_MODEL` chooses the model.
+
+| Provider | Model setting | Choice |
+|---|---|---|
+| `ollama` | `OLLAMA_MODEL` (default `llama3.2`) | For a CPU check, use `llama3.2:1b`. Pull the model before you start the service |
+| `claude` | `ATTENTION_MODEL` (default `claude-haiku-5-5`) | Use `claude-haiku-5-5`. The client disables thinking, and `claude-sonnet-5-6` and `claude-opus-5-6` reject that with HTTP 400. With them, the heuristic answers each event |
+
+**Timeout.** `ATTENTION_TIMEOUT` is `5s` by default. A standard event waits for the model during the request, unless `ATTENTION_ASYNC=true`. A critical event never waits. A CPU server can need more than 5 seconds, and its first call also loads the model. If `fallbacks` in `GET /api/attention/status` increases, do one of these:
+- Increase `ATTENTION_TIMEOUT`.
+- Set `ATTENTION_ASYNC=true`.
+- Use a smaller model.
+
+**Spend.** `ATTENTION_MAX_CALLS_PER_MIN` (default `60`) limits the calls of one replica per minute. It is not a money limit. Set a spend limit in the Anthropic Console also. For the check run, set the value to `20` (owner decision D1: a maximum of 200 calls per run).
+
+**Check Ollama.**
+1. Start the services with the model:
+   ```bash
+   export ATTENTION_PROVIDER=ollama OLLAMA_URL=http://ollama:11434 OLLAMA_MODEL=llama3.2:1b
+   docker compose --profile verification up -d --build postgres redis go-notification-service ollama ollama-pull
+   ```
+2. Wait until `docker compose logs ollama-pull` shows `success`.
+3. Run `python scripts/verify_models.py --provider ollama --breaker`.
+4. Run the live tests from `go-server/notification-service`:
+   ```bash
+   LIVE_OLLAMA_URL=http://localhost:11434 LIVE_OLLAMA_MODEL=llama3.2:1b \
+     go test -tags live -count=1 -v -run Live ./pkg/attention/llm/ ./pkg/ollama/
+   ```
+
+**Check Claude.** This check costs money.
+1. Set `ANTHROPIC_API_KEY` in your shell. Do not put it in a file of the repository.
+2. Start the services:
+   ```bash
+   export ATTENTION_PROVIDER=claude ATTENTION_MAX_CALLS_PER_MIN=20
+   docker compose up -d --build postgres redis go-notification-service
+   ```
+3. Run `python scripts/verify_models.py --provider claude`.
+4. Run the live tests from `go-server/notification-service`:
+   ```bash
+   LIVE_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+     go test -tags live -count=1 -v -run Live ./pkg/attention/llm/ ./pkg/claude/
+   ```
+
+The live tests also read `LIVE_ATTENTION_MODEL` and `LIVE_ATTENTION_TIMEOUT`. They skip a provider that has no `LIVE_*` variable. CI does not run them.
+### Password reset and email verification (milestone 47a)
+
+1. Set `CONSOLE_URL` to the console address.
+2. Set an email provider: `SMTP_HOST` and `SMTP_SENDER`, or `NOVU_API_KEY`.
+3. To verify new sign-ups, set `AUTH_EMAIL_VERIFICATION=required`.
+
+With Novu, the Novu workflow gets the link in the message. Thus Novu can read the link.
+
+A Java service on the same database does not verify its sign-ups (phase 47b). Set `AUTH_SIGNUP=off` on Java before you set `required` on Go.
+
+The limit for each client address uses the connecting address. Behind a proxy, all people share the limit of the proxy.
+
+To test the mail on your computer, start Mailpit:
+
+```bash
+SMTP_HOST=mailpit SMTP_PORT=1025 CONSOLE_URL=http://localhost:5173 docker compose --profile mail up -d --build
+```
+
+Read the mail at http://localhost:8025.
+
 ## Worked example: Render and Neon
 One concrete path through "Order of work". Dashboard labels change; match by meaning. Not tested on these providers.
 
 1. **Secrets:** run `openssl rand -hex 32` twice: the first is `API_KEY`, the second `GITHUB_WEBHOOK_SECRET`. Keep them in a password manager; never commit them.
-2. **Database (Neon):** create a project and copy the connection string (`postgres://user:pass@host/db?sslmode=require`) as `DATABASE_URL`. The service creates its tables at start-up.
+2. **Database (Neon):** create a project and copy the connection string (`postgres://user:pass@host/db?sslmode=require`) as `DATABASE_URL`. For a stronger check, use `sslmode=verify-full` (see "Managed PostgreSQL and Redis"). The service creates its tables at start-up.
 3. **Service (Render):** New, Web Service, deploy an existing image: `ghcr.io/rtrtarun/agentic-notification/notification-service:0.36.0` (public; use a version tag so restarts do not pick up a new build, or `:latest` to follow releases). Use a plan that stays running (a sleeping service can miss GitHub's webhook timeout). Health check path `/health`. Variables:
 
 | Variable | Value |
 |---|---|
 | `PORT` | `8080` |
 | `API_KEY`, `GITHUB_WEBHOOK_SECRET` | the two secrets |
-| `DATABASE_URL` | the Neon **direct** string (host without `-pooler`) with `?sslmode=require&binary_parameters=yes` (see the Neon note below) |
+| `DATABASE_URL` | the Neon **direct** string (host without `-pooler`) with `?sslmode=require` (see the Neon note and the warning below) |
 | `CORS_ALLOWED_ORIGINS` | `https://console.<domain>` when the console and the service are on one site (see "Console and API on one site"). `https://rtrtarun.github.io` without a custom domain |
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | creates the first admin once |
 | `AUTH_COOKIE_SAMESITE` | Leave it unset (`lax`) when the console and the service are on one site. Use `none` only when they are on different sites, for example `github.io` and `onrender.com`. `none` forces `Secure`, Safari can still block the cookie, and the service logs a warning at start-up |
@@ -473,6 +680,8 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 6. **Webhook:** in the monitored repository add `https://<service>/webhooks/github`, `application/json`, the same secret. The ping shows 202; Redeliver answers 200 `duplicate`.
 
 **Neon note (found deploying 2026-11-07).** With a `-pooler` host the service logged `bind message has 15 result formats but query has 18 columns` (the delivery dispatcher) and `bind message supplies 1 parameters, but prepared statement "" requires 3` (the retention purge) every few seconds. Neon's pooler is PgBouncer in transaction mode: the Go driver's two-step queries from two background workers (the dispatcher's 15-column job query and the attention worker's 18-column event query) landed on one backend connection and clashed. The fix that worked: the direct host and `binary_parameters=yes` on `DATABASE_URL`; after the redeploy the start-up log was clean. Not tested: the direct host alone, or `binary_parameters=yes` alone. The service also takes a lock while migrating, which a pooler can break.
+
+**Warning (finding MS5, milestone 49a).** With `binary_parameters=yes`, the Go service cannot write `JSONB` values. Rules, preferences, digests and learning fail to save. Use the direct host without this parameter.
 
 If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). The Go service limits inbound requests with `RATE_LIMIT_PER_MINUTE` (default 600 for each caller and route group). The Java service has no limit yet (milestone 45e). Keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
 

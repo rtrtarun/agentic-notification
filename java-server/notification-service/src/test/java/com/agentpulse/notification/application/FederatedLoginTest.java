@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,7 +21,7 @@ class FederatedLoginTest {
     private final Accounts.Service accounts = new Accounts.Service(store, Duration.ofHours(1), Clock.systemUTC());
 
     private Accounts.Login login(String subject, String email, List<String> domains) {
-        return accounts.loginFederated("https://idp", subject, email, "Ann", domains, "1.2.3.4");
+        return accounts.loginFederated("https://idp", subject, email, true, "Ann", domains, "1.2.3.4");
     }
 
     private void refused(String subject, String email, List<String> domains) {
@@ -58,6 +59,41 @@ class FederatedLoginTest {
         refused("s3", "Ann <ann@corp.com>", CORP);
         refused("", "ann@corp.com", CORP);
         assertEquals(0, store.countUsers());
+    }
+
+    @Test
+    void anUnverifiedEmailNeitherLinksNorMakesAnAccount() {
+        Accounts.User admin = accounts.createUser("system", "boss@corp.com", "Boss", Accounts.ROLE_ADMIN, "");
+        for (String email : List.of("boss@corp.com", "new@corp.com")) {
+            AccountException e = assertThrows(AccountException.class,
+                    () -> accounts.loginFederated("https://idp", "s6", email, false, "", CORP, "1.2.3.4"));
+            assertEquals(AccountException.Kind.NOT_ALLOWED, e.kind());
+        }
+        assertEquals(1, store.countUsers());
+        assertTrue(store.userByIdentity("https://idp", "s6").isEmpty());
+
+        // A linked identity signs in without the claim.
+        login("s7", "boss@corp.com", CORP);
+        assertEquals(admin.id(),
+                accounts.loginFederated("https://idp", "s7", "", false, "", CORP, "1.2.3.4").user().id());
+    }
+
+    @Test
+    void aLinkVerifiesOnlyAnAccountWithoutAPassword() {
+        store.createUser(new Accounts.User("a", "a@corp.com", "", Accounts.ROLE_MEMBER, "", false, "active",
+                java.time.Instant.now(), false));
+        store.createUser(new Accounts.User("b", "b@corp.com", "", Accounts.ROLE_MEMBER, "hash", false, "active",
+                java.time.Instant.now(), false));
+
+        assertTrue(login("sa", "a@corp.com", CORP).user().emailVerified());
+        assertTrue(store.userById("a").orElseThrow().emailVerified());
+        login("sb", "b@corp.com", CORP);
+        assertFalse(store.userById("b").orElseThrow().emailVerified());
+        assertTrue(login("sc", "c@corp.com", CORP).user().emailVerified());
+
+        // An admin edit does not change the mark.
+        accounts.updateUser("system", "b", Accounts.Patch.none().withName("B"));
+        assertFalse(store.userById("b").orElseThrow().emailVerified());
     }
 
     @Test

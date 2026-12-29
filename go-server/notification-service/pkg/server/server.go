@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/agentpulse/notification-service/pkg/actions"
+	"github.com/agentpulse/notification-service/pkg/agents"
 	"github.com/agentpulse/notification-service/pkg/apidocs"
 	"github.com/agentpulse/notification-service/pkg/appnotify"
 	"github.com/agentpulse/notification-service/pkg/attention"
@@ -41,6 +42,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/policy"
 	"github.com/agentpulse/notification-service/pkg/preferences"
 	"github.com/agentpulse/notification-service/pkg/ratelimit"
+	"github.com/agentpulse/notification-service/pkg/recipients"
 	"github.com/agentpulse/notification-service/pkg/rules"
 	"github.com/agentpulse/notification-service/pkg/sms"
 	"github.com/agentpulse/notification-service/pkg/stream"
@@ -81,17 +83,25 @@ type Server struct {
 	dispatcher      *delivery.Dispatcher
 	smsGateway      sms.Gateway
 	auth            *auth.Service
-	oidc            *auth.OIDC
-	authSecret      []byte
-	eventRepo       event.Repository
-	sqlDB           *sql.DB
-	inbox           *inbox.Service
-	insights        *insights.Service
-	rules           *rules.Service
-	channelTester   *channels.Tester
-	routes          map[string][]string // parsed (lower-cased) route table, per attention class
-	preferences     *preferences.Service
-	contacts        *contacts.Service
+	// mailSender sends password reset and verification links. It is nil if the two features are off.
+	mailSender *auth.MailSender
+	oidc       *auth.OIDC
+	authSecret []byte
+	eventRepo  event.Repository
+	sqlDB      *sql.DB
+	inbox      *inbox.Service
+	insights   *insights.Service
+	// agents is the agent registry. It only describes agents; the pipeline does not read it.
+	agents        *agents.Service
+	rules         *rules.Service
+	channelTester *channels.Tester
+	routes        map[string][]string // parsed (lower-cased) route table, per attention class
+	preferences   *preferences.Service
+	contacts      *contacts.Service
+	// accounts is the account store. The resolver reads it when the service sends to a console person.
+	accounts auth.Store
+	// personal serves the delivery views of a console person.
+	personal *recipients.Personal
 	// tenantPreferences are app integration people's preferences, applied to their non-critical events.
 	tenantPreferences *preferences.TenantService
 	tenantRules       *rules.TenantService
@@ -158,6 +168,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 
 	s := &Server{cfg: cfg, logger: logger, metrics: metrics.NewRegistry(), shutdown: make(chan struct{}), broker: stream.NewBroker(maxLiveConnections)}
 
+	for _, warning := range cfg.SecretWarnings() {
+		logger.Warn(warning)
+	}
+
 	if cfg.RateLimitPerMinute > 0 {
 		s.limiter = ratelimit.NewMemoryLimiter(cfg.RateLimitPerMinute, time.Now)
 	}
@@ -214,11 +228,9 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.deliveryStore = s.initDeliveryStore()
 	outbox := delivery.NewOutbox(s.deliveryStore, targets, routes)
 	s.initAttention(outbox)
-	// Contacts come first: the dispatcher reads a tenant person's address from them at send time.
 	s.contacts = contacts.NewService(s.initContactsStore())
 	s.dispatcher = delivery.NewDispatcher(s.deliveryStore, targets, channelProviders(cfg, smsGateway), logger).
 		WithDailyCap(delivery.ChannelSMS, cfg.SMSDailyLimit).
-		WithRecipients(s.contacts).
 		WithRecorder(s.metrics)
 	s.metrics.SetQueueDepth(queueDepth(s.deliveryStore))
 	if err := s.initCallbacks(); err != nil {
@@ -240,6 +252,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	inboxState := s.initInboxRepository()
 	s.inbox = inbox.NewService(eventRepo, inboxState, s.initInboxStore(eventRepo, inboxState))
 	s.insights = insights.NewService(s.inbox)
+	s.agents = agents.NewService(s.initAgentStore(), eventRepo, time.Now)
 	s.deliveryService = deliverySvc
 	s.policyEngine = policyEngine
 	if err := s.initFeedback(ctx); err != nil {
@@ -254,6 +267,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		s.releaseOnStartupFailure()
 		return nil, err
 	}
+	s.initRecipients()
 	if cfg.APIDocsEnabled {
 		if s.apiDocs, err = apidocs.New(); err != nil {
 			s.releaseOnStartupFailure()
@@ -413,10 +427,16 @@ func (s *Server) initEventRepository(ctx context.Context) (event.Repository, err
 		s.logger.Info("connected to PostgreSQL; migrations skipped (MIGRATE_ON_START=false)")
 		return event.NewPostgresRepository(sqlDB), nil
 	}
-	if err := migrate(ctx, sqlDB); err != nil {
+	s.logger.Info("connected to PostgreSQL; running migrations")
+	if err := db.MigrateLocked(ctx, sqlDB); err != nil {
 		return nil, err
 	}
-	s.logger.Info("connected to PostgreSQL and ran migrations")
+	// The indexes make queries faster and nothing needs them to be correct, so a failed build
+	// does not stop the service.
+	if err := db.BuildIndexes(ctx, sqlDB); err != nil {
+		s.logger.Warn("index build failed; the next start tries again", "error", err)
+	}
+	s.logger.Info("ran migrations")
 	return event.NewPostgresRepository(sqlDB), nil
 }
 
@@ -434,6 +454,14 @@ func (s *Server) initInboxStore(events event.Repository, state inbox.Repository)
 		return inbox.NewMemoryStore(mem, state)
 	}
 	return inbox.NewPostgresStore(s.sqlDB)
+}
+
+// initAgentStore keeps agent registrations in PostgreSQL when there is a database, otherwise in memory.
+func (s *Server) initAgentStore() agents.Store {
+	if s.sqlDB == nil {
+		return agents.NewMemoryStore()
+	}
+	return agents.NewPostgresStore(s.sqlDB)
 }
 
 // initRulesStore keeps editable rules in PostgreSQL when there is a database, otherwise in memory.
@@ -471,10 +499,6 @@ func (s *Server) initTenantRuleStore() rules.TenantStore {
 		return rules.NewMemoryTenantStore()
 	}
 	return rules.NewPostgresTenantStore(s.sqlDB)
-}
-
-func migrate(ctx context.Context, sqlDB *sql.DB) error {
-	return db.MigrateLocked(ctx, sqlDB)
 }
 
 // connectRedis opens the shared Redis client once, for every feature that needs it
@@ -583,6 +607,7 @@ func (s *Server) drainBackground() {
 // closeAll releases the resources opened by NewServer, joining any errors.
 func (s *Server) closeAll() error {
 	s.drainBackground()
+	s.drainMail()
 	var errs []error
 	for _, closeFn := range s.closers {
 		errs = append(errs, closeFn())

@@ -73,6 +73,11 @@ const DefaultTenant = "default"
 // IsDefaultTenant reports whether the job belongs to the console workspace.
 func (j Job) IsDefaultTenant() bool { return j.TenantID == "" || j.TenantID == DefaultTenant }
 
+// IsPersonal tells if the job is for one person. The dispatcher reads the address of that person
+// at the time of sending. Each tenant job is personal. A console job is personal if it names a
+// recipient.
+func (j Job) IsPersonal() bool { return !j.IsDefaultTenant() || j.RecipientID != "" }
+
 // Store keeps the delivery queue. Implementations: MemoryStore and PostgresStore.
 type Store interface {
 	// Enqueue adds a pending job. It reports false, and changes nothing, when a

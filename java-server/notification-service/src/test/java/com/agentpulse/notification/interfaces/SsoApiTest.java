@@ -29,8 +29,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -147,6 +152,59 @@ class SsoApiTest {
         HttpResponse<String> failed = signIn();
         assertEquals(CONSOLE + "?signin=failed", failed.headers().firstValue("Location").orElse(""));
         assertEquals("", cookie(failed, "attn_session"));
+    }
+
+    @Test
+    void anUnverifiedEmailIsDenied() throws Exception {
+        idp.claims.put("email_verified", "true");
+        HttpResponse<String> denied = signIn();
+        assertEquals(CONSOLE + "?signin=denied", denied.headers().firstValue("Location").orElse(""));
+        assertEquals("", cookie(denied, "attn_session"));
+    }
+
+    @Test
+    void theFifthWaitingSignInGets503AtOnce() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch asked = new CountDownLatch(1);
+        provider.removeContext("/");
+        provider.createContext("/", x -> {
+            asked.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            provide(x);
+        });
+        List<CompletableFuture<HttpResponse<String>>> waiting = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            waiting.add(client.sendAsync(HttpRequest.newBuilder(URI.create(base + "/api/auth/oidc/start")).build(),
+                    HttpResponse.BodyHandlers.ofString()));
+        }
+        assertTrue(asked.await(5, TimeUnit.SECONDS));
+        // The four requests take their places in their own time; ask until the answer is the refusal.
+        HttpResponse<String> busy;
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        do {
+            Thread.sleep(100);
+            var next = client.sendAsync(HttpRequest.newBuilder(URI.create(base + "/api/auth/oidc/start")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            try {
+                busy = next.get(500, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                waiting.add(next);
+                busy = null;
+            }
+        } while (busy == null && System.nanoTime() < deadline);
+        release.countDown();
+
+        assertTrue(busy != null, "a sign-in over the limit must not wait");
+        assertEquals(503, busy.statusCode());
+        assertEquals("5", busy.headers().firstValue("Retry-After").orElse(""));
+        assertTrue(busy.body().contains("too many sign-ins wait for the identity provider"), busy.body());
+        for (var one : waiting) {
+            assertEquals(302, one.get(15, TimeUnit.SECONDS).statusCode());
+        }
     }
 
     @Test

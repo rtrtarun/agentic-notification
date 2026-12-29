@@ -4,20 +4,98 @@ Plan: [milestone-49-plan.md](milestone-49-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-27): 49g is merged (PR #72). 49h is built. It awaits review** (branch `chore/m49h-security-scan`). The other phases are not started.
+**State (2026-12-28): 49g is merged (PR #72). 49h is merged (PR #81). 49b is built. It awaits review** (branch `feature/m49b-language-models`). The other phases are not started.
+
+**49a (2026-12-28):** the repository part is built (branch `feature/m49a-managed-stores`). Nothing was run against a managed service.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 49a | Managed PostgreSQL and Redis; migration lock time | not started |
-| 49b | Language models: Ollama and Claude | not started |
-| 49c | Delivery providers: SMTP, Novu, SNS | not started |
+| 49a | Managed PostgreSQL and Redis; migration lock time | repository part built, awaiting review; owner actions open |
+| 49b | Language models: Ollama and Claude | check tools built, awaiting review; real runs are owner actions |
+| 49c | Delivery providers: SMTP, Novu, SNS | built, awaiting review; real checks not run |
 | 49d | OpenID providers: Keycloak and one hosted provider | not started |
 | 49e | SLOs, alert rules and dashboard | not started |
 | 49f | Load tests against the SLOs | not started |
 | 49g | Backup and restore drills (self-hosted) | merged (PR #72) |
-| 49h | Security review and scanning | built, awaiting review |
+| 49h | Security review and scanning | merged (PR #81) |
 | 49i | AWS deployment templates and guide | not started |
 | 49j | AWS deployment, drills and smoke checks (owner-run) | not started |
+
+## Phase 49a: managed PostgreSQL and Redis
+
+### What was built
+- **Concurrent index builds** (`pkg/db/indexes.go`). Eight indexes moved out of the migration transaction. They are all the indexes that release 0.40.0 does not have. `db.BuildIndexes` builds them with `CREATE INDEX CONCURRENTLY`. It removes an invalid index and builds it again.
+- **Migration lock.** `MigrateLocked` now tries the advisory lock again and again, and it also waits while an index build runs. `cmd/migrate` and the Go service build the indexes after the migration. `cmd/migrate` has a limit of 2 hours (before: 60 seconds).
+- **`scripts/verify_managed_db.sh`** runs the Go integration suite, the Go contract suite and the Java tests against managed services. It stops at the production host. It never prints a URL.
+- **Go contract suite on PostgreSQL** (`CONTRACT_ON_DATABASE`): one new database for each contract file.
+- **Java Redis over TLS.** `rediss://` now checks that the certificate names the host.
+- **Outage tests** (`pkg/server/outage_integration_test.go`): a TCP proxy cuts Redis or PostgreSQL while the service runs.
+- **Lock-time test** (`pkg/db/lock_time_integration_test.go`), opt-in.
+- **Kubernetes:** the Go deployment has a startup probe of 30 minutes. The secret example uses `sslmode=verify-full` and `rediss://`.
+- Docs: `deployment.md` "Managed PostgreSQL and Redis", `runbook.md`, `configuration.md`, `manual/`, `EDGE_CASES.md`, `pkg/db/README.md`.
+
+### Decisions made while building
+- **The service builds the indexes before it listens.** This is the simplest option. A build in the background needs its own lifetime control. For a large table, run `./migrate` before the rollout.
+- **A failed build does not stop the service.** No index in the list is unique, and no query needs one to be correct. `cmd/migrate` fails on the same error.
+- **Only the indexes after release 0.40.0 moved.** A deployed database has the older indexes already.
+- **The lock queries have no parameter.** With a parameter, `lib/pq` keeps a portal open in the transaction. The portal keeps a snapshot, and the concurrent build waits for it for ever. A test found this.
+- **The indexes planned in 47f and 50b** go into `largeTableIndexes` when those phases add them. A unique index must not go there.
+- **The script requires `PRODUCTION_DATABASE_HOST`.** It cannot know the production host by itself. The pooled and the direct host of one Neon endpoint count as one host.
+- **The Java Redis timeout did not change.** A Redis that hangs can still delay a `critical` event in Java (see `java-service.md`). That fix needs its own change.
+
+### Database changes
+No schema change. Eight indexes are now built by `db.BuildIndexes`, not in the migration transaction. Java has no change to its SQL.
+
+### APIs
+None.
+
+### Lock-time measurements
+The test writes one `critical` event at a time while the indexes build. The table gives the longest time of one write.
+
+| Events | Plain `CREATE INDEX` in one transaction: build | Longest write wait | `CREATE INDEX CONCURRENTLY`: build | Longest write wait |
+|---|---|---|---|---|
+| 1,000,000 | 45.7 s | 45.7 s | 46.7 s | 1.2 s |
+| 5,000,000 | 2 min 18 s | 2 min 18 s | 2 min 10 s | 2.6 s |
+| 10,000,000 | 1 min 55 s | 1 min 55 s | 2 min 26 s | 2.4 s |
+
+Measured on 2026-12-28 and 2026-12-29: `postgres:16-alpine` with default settings, Docker on Windows 11. Other containers and builds ran on the machine at the same time, so the times are high and not exact. For example, the 10 million row run was faster than the 5 million row run. A managed service gives different times. The result does not depend on that: the plain build is far above the limit of 5 seconds in the plan.
+
+### Results on managed services
+
+| Service | Path | Date | Version | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|---|
+| Local PostgreSQL 16 with `binary_parameters=yes` | direct | 2026-12-29 | `postgres:16-alpine` | most packages | `attention`, `db`, `learning`, `preferences`, `rules`, `server` (finding MS5) | to come (MS5) |
+| Neon PostgreSQL | direct | not run | | | | |
+| Neon PostgreSQL | pooler | not run | | | | |
+| Managed Redis | `rediss://` | not run | | | | |
+
+### Owner actions
+0. **First:** look at the production `DATABASE_URL`. If it has `binary_parameters=yes`, remove it (finding MS5). Then save a rule in the console and confirm that it is kept.
+1. Make a Neon project or branch that holds no real data. Use a role with `CREATEDB` and `CREATEROLE`.
+2. Make a managed Redis with TLS and a password that supports `EVAL` (the plan names Upstash).
+3. Run `scripts/verify_managed_db.sh` with the direct host. [The guide](../deployment.md#managed-postgresql-and-redis-milestone-49a) gives the command.
+4. After the MS5 fix, run it again with the pooled host and `LIVE_POOLED=1`.
+5. Optional: add `MIGRATION_LOCK_ROWS=1000000,5000000,10000000`. Check the storage and compute cost of the plan first.
+6. During a load run, restart the managed database and then the Redis. Send `critical` events during each restart. Each one must arrive, or the sender must get a `5xx`.
+7. Record the results in the table above. Give each finding an ID in `implementation-sync.md`.
+8. Set `sslmode=verify-full` in the production `DATABASE_URL`. If you add Redis in production, use `rediss://`.
+9. Before you upgrade production from 0.40.0, run `./migrate` as a one-off job.
+
+### Open questions
+- **Are pooled connections supported?** Not now (finding MS5). Recommendation: use the direct host. Decide after the MS5 fix and owner action 4.
+- **The MS5 fix.** The plan asks for a separate `fix/` PR, so this phase does not contain it. Recommendation: do it next, because it can affect the live service.
+- **Java contract suite on the managed database.** The Java runner can use a running service only for all files together, and the files need an empty store each. Recommendation: keep the Java store tests (action 3) and add this later if it is necessary.
+
+### Not done in this phase
+- No managed service was used. All tests ran on local containers.
+- No failover was done on a managed database. The outage tests cut the connection only.
+- TLS to PostgreSQL was not tested. No local server had a certificate.
+
+### Tests
+- **Unit:** the index list is concurrent and not unique, and the definitions are fixed (`migrate_test.go`). `JedisKeyStoreTlsTest` (Java).
+- **Integration:** `TestBuildIndexesRebuildsAnInvalidIndex`, `TestMigrateAllIsSafeUnderConcurrentStartup`, `TestCriticalWritesContinueDuringAnIndexBuild`, `TestMigrationLockTime`.
+- **Critical path:** `TestCriticalIsDeliveredWhileRedisIsDown`, `TestCriticalIsNeverAcceptedWithoutDeliveryWhileTheDatabaseIsDown`, and the write during a build.
+- **Local results (2026-12-29):** Go integration suite on PostgreSQL 16 and Redis 7, without `-race`. `pkg/db` coverage is 80.0 percent and the total is 91.1 percent (measured before the merge of `master`). Go contract suite on PostgreSQL: all files pass. Java `mvn clean verify`: 647 tests, none skipped.
 
 ## Phase 49g: backup and restore drills (self-hosted)
 
@@ -177,3 +255,140 @@ The local commands: gitleaks with `GOTOOLCHAIN=go1.26.12 go run github.com/zrice
 - [ ] `MIGRATE_ON_START` defaults to `true`; nothing changes for current deployments.
 - [ ] `runtime-role.sql` gives row rights only, and contains no secret.
 - [ ] Decide when production moves to the runtime role (D5: AWS in 49j).
+
+## Phase 49b: language models (Go)
+
+### What was built
+- **Live tests** (build tag `live`). CI does not run them.
+  - `pkg/attention/llm/live_test.go`: classify, summarize and explain; redaction of a canary email, token and secret in each outbound prompt; zero calls for a critical event; a timeout, the breaker and the rate cap.
+  - `pkg/ollama/live_test.go`: a JSON answer and its latency.
+  - `pkg/claude/live_test.go`: an accepted request, and an unknown model that gives the status only.
+- **The recording wrapper** (`recorder_test.go`). It records each prompt before the real client gets it. It refuses more than 20 calls for each provider and test.
+- **`scripts/verify_models.py`** checks a running service: classify, explain, digest, a critical event, latency, fallback rate and, with `--breaker`, the breaker. It sends a maximum of 20 events to classify. It fails if a run makes more than 200 calls.
+- **Compose:** the `verification` profile has `ollama` (port on `127.0.0.1` only) and `ollama-pull`. The Go service gets the model settings from the shell.
+- Docs: [deployment.md](../deployment.md#language-models-milestone-49b-go-only), `configuration.md`, package READMEs.
+
+### Decisions made while building
+- **The fallback did not change.** The adapters, the redaction, the rate cap and the breaker exist since milestone 26. Only the Claude client changed (decision E3).
+- **The model stays a setting.** `ATTENTION_MODEL` chooses the Claude model. Without it, the service keeps its default, `claude-haiku-5-5`.
+- **The script does not check redaction.** It cannot see the outbound prompt. The live test checks it with the recording wrapper.
+- **The script does not force an invalid answer.** A real model cannot do that on demand. Unit tests cover invalid answers.
+- **The `verification` profile has Ollama only.** Phases 49c and 49d add Mailpit and Keycloak.
+
+### Database changes
+None.
+
+### APIs
+None.
+
+### Results
+No real model was called. The owner fills this table.
+
+| Date | Provider and model | Latency (median, slowest) | Fallback rate | Breaker | Redaction | Calls | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|---|---|---|---|
+| not run | Ollama | | | | | | | | |
+| not run | Claude | | | | | | | | |
+
+### Owner actions
+1. Run the Ollama check: [deployment.md](../deployment.md#language-models-milestone-49b-go-only), "Check Ollama". It downloads an image and a model.
+2. Create an Anthropic API key for this check. Set a spend limit for it in the Anthropic Console.
+3. Run the Claude check: the same section, "Check Claude". It costs money. The cap is 200 calls (D1).
+4. Write the results in the table above. Write the service, the version and the date only. Do not write a key.
+5. If a check fails, open a `fix/` pull request and give the finding an ID in `implementation-sync.md`.
+6. Delete the API key after the check, if no deployment uses it.
+
+### Tests
+- **Unit:** `TestRecorderKeepsEachPromptAndStopsAtItsLimit`.
+- **Critical path:** `TestProviderAdaptersGetNoCallForACriticalEvent`, for both provider clients.
+- **Fallback:** `TestHeuristicAnswersWhenAProviderFailsOrTimesOut`, for both provider clients.
+- **Claude request and answer (E3):** `TestCompleteDisablesThinkingAndSendsNoSamplingValues`, `TestCompleteSkipsAThinkingBlock`, `TestCompleteFailsOnACutOrRefusedAnswer` and `TestHeuristicAnswersWhenClaudeCutsOrRefusesTheAnswer`.
+- **Against a fake Ollama on this machine:** the live tests and `verify_models.py` with `--breaker` passed. This checks the tools, not a model.
+
+### Owner decisions (2026-12-28)
+- **E1:** the Ollama check uses `llama3.2:1b`.
+- **E2:** `claude-haiku-5-5` stays the default Claude model.
+- **E3:** change the Claude client before the owner runs the live check.
+  - It sends `thinking: {"type": "disabled"}` and `max_tokens` 600 in each request. It sends no `temperature`, `top_p`, `top_k` or `output_config`.
+  - It reads `text` blocks only.
+  - The stop reasons `max_tokens` and `refusal` are model failures, so the heuristic answers.
+  - There is one request shape. `claude-opus-5-6` and `claude-sonnet-5-6` reject disabled thinking with HTTP 400. With them, the heuristic answers each event.
+
+The facts about the API in E3 come from the Claude API reference. No real request proved them yet. The live check does that.
+
+## Phase 49c: delivery providers
+
+This pull request has the repository part only. No real provider was called.
+
+### What was built
+- **Go live tests** (build tag `live`): `pkg/delivery/live_test.go` and `pkg/sms/live_test.go`.
+  - SMTP: a send with STARTTLS required, a critical event and a wrong password.
+  - Novu: a trigger, a critical event, a wrong API key, an unknown workflow and the fallback to SMTP.
+  - SNS: an accepted signature, a wrong secret and a critical event.
+  - A critical event with real email and real SMS together.
+- **Java live tests** (tag `live`, Maven profile `live`): `application/LiveDeliveryTest.java`, with the same checks. The default build does not run them.
+- **`scripts/verify_delivery.py`:** the channel list, one channel test for each channel, a critical event that is `sent` inline, the delivery log, and a search of the service log for contact values and secrets.
+- Docs: `runbook.md` (the steps), `deployment.md`, `configuration.md`, the package READMEs and `java-service.md`.
+
+### Decisions made while building
+- **One delivery change: the Novu reply check** (decision N1). The other providers did not change.
+- **No new contract file.** The shared fixture `contract/providers/novu-trigger.json` has the new reply cases.
+- **The live tests use `LIVE_*` variables, not the service settings.** A shell with service settings cannot start a real send by accident.
+- **The script sends only with `--send`.**
+- **No new Mailpit profile.** Milestone 47a added a `mail` profile with Mailpit. A local mail catcher does not prove a real provider.
+
+### Difference from the plan
+The plan says that Go counts a critical event as sent when one channel succeeds. The code does not do that. Since milestone 35, both services fail the delivery when one channel fails. The live tests and the docs follow the code. `architecture.md` and `manual/flows.md` are corrected.
+
+### Owner decisions (2026-12-28)
+
+| # | Decision | Result in this pull request |
+|---|---|---|
+| N1 | Do not wait for the live test. Novu returns 201 also when the workflow fails. Both services must read the reply. | A trigger counts only when `data.acknowledged` is true and `data.status` is `processed`. Each other reply fails the send, with the status in the error |
+| N2 | 5 tries for a number that SNS does not accept are permitted for now. | No change |
+| N3 | CI must compile the live tests. | The job `go-service` runs `go vet -tags live ./...` |
+| N4 | A critical delivery fails when one channel fails. This is correct. | The corrections in `architecture.md` and `manual/flows.md` stay |
+
+**Choice made for N1:** a reply that is not `processed` is not a permanent failure. Novu sent nothing, so a new try is safe, and the operator can activate the workflow. A reply that cannot be read, or that is larger than 64 KiB, also fails the send, with `status unknown`. An error takes a status from the reply only if it has the form `[a-z_]{1,64}`, so no address can get into a log. The limit of 10 seconds includes the reply.
+
+**Risk:** if Novu runs a workflow but its reply does not arrive, the send counts as failed. The fallback or a new try can then send the email a second time.
+
+### Database changes
+None.
+
+### APIs
+None.
+
+### Owner actions
+1. Set up a real mailbox for the sender, with STARTTLS on port 587.
+2. Publish the SPF and DKIM records of the sender domain.
+3. Make a Novu cloud account (free tier), an API key and the workflow `attention-orchestration` with one email step.
+4. Make an AWS account or user that can publish to SNS. Keep the SMS sandbox. Choose a region.
+5. Check the rules of India for the origin of text messages (decision Q10). Verify a `+91` test number.
+6. Run the Go live tests: [runbook](../runbook.md#check-the-delivery-providers-with-real-accounts).
+7. Run the Java live tests.
+8. Run `scripts/verify_delivery.py --send` against each service, with `SMS_DAILY_LIMIT=5`.
+9. Do the manual checks of the runbook: inbox or spam, Novu subscribers, the daily cap, an unverified number and the service log.
+10. Write the results in the table below. Give each failure an ID in [implementation-sync.md](../implementation-sync.md) and a `fix/` pull request.
+
+### Results
+
+| Provider | Service | Version | Date | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|---|
+| SMTP | Go | not run | | | | |
+| SMTP | Java | not run | | | | |
+| Novu | Go | not run | | | | |
+| Novu | Java | not run | | | | |
+| SNS | Go | not run | | | | |
+| SNS | Java | not run | | | | |
+
+Finding F9 stays open for these providers until the table is complete.
+
+### To check in the real run
+- **The Novu reply.** Check that a real trigger gives `acknowledged` true and `processed`. If it does not, each email goes to the fallback.
+- **SNS has no permanent status.** Both services try again after each status that is not 2xx, for example for a number that is not verified (decision N2).
+
+### Tests
+- **Unit:** the fixture reply cases and the size limit, in Go and Java. Java also tests a reply that stalls.
+- **Live:** skipped, because no real account is set. The script and the Go Novu test ran against local fakes on 2026-12-28.
+- **Critical path:** a critical event goes to SMTP inline when Novu answers `trigger_not_active`, in Go and Java. Without SMTP, the Go delivery fails and the sender tries again. Each live test group also sends a critical event.
+- **Contract:** `contract/providers/novu-trigger.json` has `okReply` and `replies`. Both services run them.

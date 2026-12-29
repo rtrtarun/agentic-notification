@@ -33,9 +33,19 @@ public final class Accounts {
 
     private Accounts() {}
 
-    /** A person who can sign in. {@code status} empty means active, so older accounts keep working. */
+    /**
+     * A person who can sign in. {@code status} empty means active, so older accounts keep working.
+     * {@code emailVerified} is false only for an account that did not prove its address; {@link Store#updateUser}
+     * does not change it.
+     */
     public record User(String id, String email, String name, String role, String passwordHash, boolean disabled,
-                       String status, Instant createdAt) {
+                       String status, Instant createdAt, boolean emailVerified) {
+        /** An account whose address counts as verified, as the column default does. */
+        public User(String id, String email, String name, String role, String passwordHash, boolean disabled,
+                    String status, Instant createdAt) {
+            this(id, email, name, role, passwordHash, disabled, status, createdAt, true);
+        }
+
         /** Whether the account may sign in: not disabled, and approved. */
         public boolean active() {
             return !disabled && (status == null || status.isEmpty() || STATUS_ACTIVE.equals(status));
@@ -101,6 +111,9 @@ public final class Accounts {
         void linkIdentity(String userId, String issuer, String subject);
 
         List<User> listUsers();
+
+        /** Marks the address of an account as verified. */
+        void setEmailVerified(String userId);
 
         /** Replaces name, role, password hash, disabled and status; throws NOT_FOUND for an unknown id. */
         void updateUser(User user);
@@ -308,10 +321,11 @@ public final class Accounts {
 
         /**
          * Starts a session for a person that an identity provider verified, as Go's {@code LoginFederated} does. The
-         * account is found by {@code (issuer, subject)}, then by email (and linked). If there is none, it is created
-         * as a member, but only when the email's domain is in {@code allowedDomains}. An empty list creates nothing.
+         * account is found by {@code (issuer, subject)}. Without such a link, {@code emailVerified} must be true. The
+         * account is then found by email (and linked), or created as a member when the email's domain is in
+         * {@code allowedDomains}. An empty list creates nothing.
          */
-        public Login loginFederated(String issuer, String subject, String email, String name,
+        public Login loginFederated(String issuer, String subject, String email, boolean emailVerified, String name,
                                     List<String> allowedDomains, String ip) {
             String normalized = normalize(email);
             if (issuer == null || issuer.isEmpty() || subject == null || subject.isEmpty()) {
@@ -319,7 +333,7 @@ public final class Accounts {
             }
             Optional<User> linked = store.userByIdentity(issuer, subject);
             User user = linked.isPresent() ? linked.get()
-                    : linkByEmail(issuer, subject, normalized, name, allowedDomains, ip);
+                    : linkByEmail(issuer, subject, normalized, emailVerified, name, allowedDomains, ip);
             if (!user.active()) {
                 audit(user.email(), "login.denied", "", ip, "disabled or not approved");
                 throw notAllowed();
@@ -329,10 +343,15 @@ public final class Accounts {
             return login;
         }
 
-        private User linkByEmail(String issuer, String subject, String email, String name,
+        private User linkByEmail(String issuer, String subject, String email, boolean emailVerified, String name,
                                  List<String> allowedDomains, String ip) {
             if (!usableClaimEmail(email)) {
                 audit(email, "login.denied", "", ip, "no usable email from identity provider");
+                throw notAllowed();
+            }
+            // An unverified email must not give access to the account that has it, nor make a new one.
+            if (!emailVerified) {
+                audit(email, "login.denied", "", ip, "email not verified by identity provider");
                 throw notAllowed();
             }
             Optional<User> existing = store.userByEmail(email);
@@ -349,6 +368,13 @@ public final class Accounts {
                 audit(email, "user.provisioned", user.id(), ip, "from identity provider");
             }
             store.linkIdentity(user.id(), issuer, subject);
+            // The provider verified the address. An unverified account that has a password stays unverified:
+            // another person can have set that password with this address.
+            if (!user.emailVerified() && user.passwordHash().isEmpty()) {
+                store.setEmailVerified(user.id());
+                user = new User(user.id(), user.email(), user.name(), user.role(), user.passwordHash(),
+                        user.disabled(), user.status(), user.createdAt(), true);
+            }
             return user;
         }
 
@@ -467,7 +493,8 @@ public final class Accounts {
                 hash = PasswordHasher.hash(patch.password());
                 endSessions = true;
             }
-            User updated = new User(user.id(), user.email(), name, role, hash, disabled, status, user.createdAt());
+            User updated = new User(user.id(), user.email(), name, role, hash, disabled, status, user.createdAt(),
+                    user.emailVerified());
             if (wasActiveAdmin && (!ROLE_ADMIN.equals(role) || !updated.active()) && store.countActiveAdmins() <= 1) {
                 throw new AccountException(AccountException.Kind.LAST_ADMIN, "there must be at least one enabled admin");
             }

@@ -4,9 +4,9 @@ The files in this folder are the shared contract for the Go service and the Java
 
 The contract covers milestones 34 to 39 (18 files that both services pass), milestones 41 and 42 (files 28 to 31, which both services pass) and milestone 40 (files 19 to 27, Go only): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
 
-Files 34 and 35 (milestone 47c) run on both services:
-- `34-sso.json`: single sign-on with `AUTH_SECRET` and a fake identity provider. It checks the status, the parameters of the redirect to the provider, and each refused callback. It uses sealed transaction cookies that are written in the file.
-- `35-sso-off.json`: single sign-on that is not configured. The status says so, and the two routes answer 404.
+Files 38 and 39 (milestone 47c) run on both services:
+- `38-sso.json`: single sign-on with `AUTH_SECRET` and a fake identity provider. It checks the status, the parameters of the redirect to the provider, and each refused callback. It uses sealed transaction cookies that are written in the file.
+- `39-sso-off.json`: single sign-on that is not configured. The status says so, and the two routes answer 404.
 
 Files 19 to 27 (milestone 40, the `/v1` tenant API for app integrations) are **Go only**: they carry `"goOnly": true`, Go replays them and Java's `ContractTest` reports them as skipped (see [Go-only files](#go-only-files)). Their content:
 - `19-tenant-basics.json`: `/healthz` without a key. `X-API-Key` and `Authorization: Bearer`. Per-person contacts. Tenant `default` is refused in four letter cases on every verb.
@@ -28,9 +28,15 @@ Files 28 to 31 (milestones 41 and 42) run on both services:
   - It checks the key, 405 with `Allow: GET`, and each query error text.
   - It checks the totals, the attention summary, the top lists and the timeline after a standard, a repeated, a critical and a background webhook. It does not compare times.
 
+`37-agents.json` (milestone 50b) is **Go only**. It checks the agent registry: discovery without registration, registration, the statuses and the errors.
+
 `33-rate-limits.json` (milestone 45d) is **Go only** until milestone 45e. It sets `RATE_LIMIT_PER_MINUTE=2`. It checks `429` with `Retry-After` on each limited route group, `401` before `429`, no limit on `/health`, and a critical webhook that is `sent` while `/api/events` is over its limit.
 
-Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. A new contract file takes the next number, 36.
+Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. Files `34-password-reset.json` and `35-password-reset-off.json` (milestone 47a) are **Go only** until phase 47b. They check the refusals, the same `202` answer for each email, the `503` answers and the new `status` fields. Each service tests the successful path with a false mailer.
+
+`36-sso-email-verified.json` (security fix S1) runs on both services (Java since milestone 47c). It checks that a link to an account and a new account need the boolean `email_verified`. It uses the fake identity provider of the runner (see [Fake identity provider](#fake-identity-provider)).
+
+A new contract file takes the next number, 40.
 
 ## Environment both services run with
 
@@ -94,7 +100,7 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 - `json` is a **subset** match: every key written must be present and equal; extra keys in the answer are fine. Arrays must have the same length, and each element is a subset match of the same position.
 - `bodyEmpty: true` requires an answer with no body at all (a JSON-RPC notification's 202).
 - `redirect` checks the `Location` header. `to` is the address without its query, and it must match exactly. Each entry of `query` is one parameter. The value `"*"` means that the parameter is present and not empty.
-- `{{fakeIssuer}}` in a file is the address of a fake identity provider that the runner starts. The provider answers discovery and refuses each code. The Go runner uses https and trusts its certificate. The Java runner uses http on the loopback address, which only tests can turn on.
+- `{{fakeIssuer}}` in a file is the address of a fake identity provider that the runner starts. See [Fake identity provider](#fake-identity-provider).
 - `textJson` parses the MCP tool result text, `result.content[0].text`, as JSON and subset-matches it like `json` (the text holds timestamps, and Go escapes `< > &` in it, so it is not compared as a string).
 - `traceparent` checks the response's W3C header: `present` (false means no header at all), and when present a valid header with `traceId`, not `notTraceId`, a span other than `notSpanId`, and `sampled`.
 - `headers` checks response headers. Each value must match exactly. The value `"*"` means that the header is present with any value (Go runner only until milestone 45e). Header names can use any letter case.
@@ -108,9 +114,24 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 Milestone 40 is Go only by the owner's decision, so its contract files cannot pass Java's build. A file with `"goOnly": true` is read by both runners, but:
 
 - Go's `TestContract` ignores the key and replays the file.
-- Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (`ContractTest`: 32 tests run, 11 skipped: 10 files and 1 step), never as passed and never silently absent.
+- Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (the report of `ContractTest` gives the number), never as passed and never silently absent.
 
-Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. `33-rate-limits.json` is also Go only, until milestone 45e. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. `33-rate-limits.json` is also Go only, until milestone 45e. `34-password-reset.json` and `35-password-reset-off.json` are Go only until phase 47b. `37-agents.json` is also Go only. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+
+## Fake identity provider
+
+`{{fakeIssuer}}` in a file is the address of a fake OpenID Connect provider that the runner starts. The Go runner uses `https` and trusts its certificate. The Java runner uses `http` on the loopback address, which only tests can turn on. The provider serves discovery and the signing keys.
+
+The token endpoint reads the authorization code `<subject>~<email>~<claim>`. It answers with a signed ID token for the client `contract-client` and the nonce `contract-nonce`. It refuses each other code.
+
+| `<claim>` | `email_verified` in the token |
+|---|---|
+| `true` | the boolean `true` |
+| `false` | the boolean `false` |
+| `string` | the text `"true"` |
+| `none` | no claim |
+
+A file sends the callback with a sealed transaction cookie that is written in the file. The cookie has the state `contract-state` and the nonce `contract-nonce`. Its secret is `AUTH_SECRET=contract-auth-secret`.
 
 ## Shared fixtures
 

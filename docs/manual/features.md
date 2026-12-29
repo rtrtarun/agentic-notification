@@ -41,7 +41,7 @@ This page describes each feature of the platform. For each feature, it gives wha
 
 **Limits.** The body has a maximum of `MAX_BODY_BYTES`. The service accepts each GitHub event type.
 
-**Safety.** A redelivered event has the same id. The service does not notify two times. Two copies of a critical event that arrive at the same time send it once. The service answers the other copy with `503`, and the sender retries. An agent cannot make its own event critical.
+**Safety.** A redelivered event has the same id. The service does not notify two times. Two copies of a critical event that arrive at the same time send it once. The service answers the other copy with `503`, and the sender must retry. GitHub does not retry a failed webhook automatically. An agent cannot make its own event critical.
 
 ## 2. Rules and policy
 
@@ -233,7 +233,7 @@ App signals (`/v1/feedback`) are `opened`, `acted`, `dismissed`, `snoozed` and `
 - The service locks an account after 5 failures in 15 minutes.
 - The first admin comes from `AUTH_BOOTSTRAP_EMAIL` and `AUTH_BOOTSTRAP_PASSWORD`.
 - Sign-up with approval: `AUTH_SIGNUP=approval`.
-- Single sign-on (Go only): Microsoft Entra ID or any OpenID Connect provider.
+- Single sign-on: Microsoft Entra ID or any OpenID Connect provider.
 - The audit log records sign-ins, failures, account changes and security changes.
 
 **Safety.** The service cannot remove or disable the last enabled admin. A disabled account or a new password ends all sessions.
@@ -261,6 +261,7 @@ The console has a command palette (Ctrl+K or Cmd+K), themes, languages and live 
 
 - **Agent steps:** `POST /api/events` with `traceId`, `parentEventId`, `agentName`, `severity` and telemetry in `metadata`.
 - **Traces:** `/api/traces` groups the steps into runs, with the depth, the totals and the worst class.
+- **Agent registry (Go only):** `/api/agents` lists the agents, with the owner, the team, the last time and the counts of the last 24 hours. It is only descriptive. It does not control access or ingestion.
 - **MCP:** four tools: `publish_event`, `get_recent_events`, `notify_user` and `explain_decision`.
 - **Python SDK:** `sdk/python/agentpulse.py` sends steps with the trace ids.
 

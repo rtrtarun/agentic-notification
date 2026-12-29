@@ -87,7 +87,7 @@ class OidcTest {
     @Test
     void completeVerifiesTheTokenAndReturnsTheClaims() {
         Oidc.Claims claims = signIn(Map.of());
-        assertEquals(new Oidc.Claims("https://idp.test", "oid-1", "ann@corp.com", "Ann"), claims);
+        assertEquals(new Oidc.Claims("https://idp.test", "oid-1", "ann@corp.com", true, "Ann"), claims);
         assertEquals("the-code", idp.form.get("code"));
         assertEquals("shh", idp.form.get("client_secret"));
         assertEquals("authorization_code", idp.form.get("grant_type"));
@@ -99,6 +99,35 @@ class OidcTest {
         Oidc.Claims claims = signIn(Map.of("email", "", "preferred_username", "bob@corp.com", "oid", ""));
         assertEquals("bob@corp.com", claims.email());
         assertEquals("sub-1", claims.subject());
+    }
+
+    @Test
+    void emailVerifiedIsAStrictBoolean() {
+        assertTrue(signIn(Map.of("email_verified", true)).emailVerified());
+        for (Object other : new Object[] {false, "true", 1}) {
+            assertFalse(signIn(Map.of("email_verified", other)).emailVerified(), String.valueOf(other));
+        }
+        Map<String, Object> missing = new HashMap<>();
+        missing.put("email_verified", null);
+        assertFalse(signIn(missing).emailVerified());
+        // The claim says nothing about the user name that stands in for a missing email.
+        assertFalse(signIn(Map.of("email", "", "preferred_username", "bob@corp.com")).emailVerified());
+    }
+
+    @Test
+    void theTokenAndKeyAddressesMustBeHttps() {
+        Oidc.Http plain = new Oidc.Http() {
+            @Override public Reply get(String url) {
+                Map<String, Object> d = new HashMap<>(idp.discovery());
+                d.put("token_endpoint", "http://idp.test/token");
+                return new Reply(200, FakeIdp.json(d));
+            }
+
+            @Override public Reply postForm(String url, Map<String, String> form) {
+                throw new AssertionError("the client secret must not be sent");
+            }
+        };
+        assertThrows(OidcException.class, Oidc.create(SETTINGS, plain, clock)::begin);
     }
 
     @Test
@@ -280,7 +309,7 @@ class OidcTest {
                 Thread.onSpinWait();
             }
         }
-        assertThrows(OidcException.class, slow::begin, "one more sign-in is refused at once");
+        assertThrows(Oidc.BusyException.class, slow::begin, "one more sign-in is refused at once");
         release.countDown();
         for (Thread thread : waiting) {
             thread.join(5000);

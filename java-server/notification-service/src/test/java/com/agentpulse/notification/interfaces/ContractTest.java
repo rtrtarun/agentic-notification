@@ -11,6 +11,7 @@ import com.agentpulse.notification.Main;
 import com.agentpulse.notification.application.Channels;
 import com.agentpulse.notification.application.Targets;
 import com.agentpulse.notification.application.Digests;
+import com.agentpulse.notification.application.FakeIdp;
 import com.agentpulse.notification.application.Feedback;
 import com.agentpulse.notification.application.Heuristic;
 import com.agentpulse.notification.application.Insights;
@@ -152,7 +153,11 @@ class ContractTest {
         }
     }
 
-    /** A provider that answers discovery and refuses every code; enough for what the contract checks. */
+    /**
+     * The same provider as the Go runner's: discovery, keys and tokens. An authorization code
+     * {@code "<subject>~<email>~<claim>"} gives a signed ID token. {@code <claim>} sets email_verified: "true" and
+     * "false" are booleans, "string" is the text "true", "none" leaves it out. Each other code is refused.
+     */
     private static HttpServer startFakeIssuer() throws Exception {
         HttpServer provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         String issuer = "http://127.0.0.1:" + provider.getAddress().getPort();
@@ -163,8 +168,30 @@ class ContractTest {
             x.getResponseBody().write(body);
             x.close();
         });
+        provider.createContext("/keys", x -> {
+            byte[] body = FakeIdp.json(Map.of("keys", new FakeIdp().keys().get("keys")));
+            x.sendResponseHeaders(200, body.length);
+            x.getResponseBody().write(body);
+            x.close();
+        });
         provider.createContext("/token", x -> {
-            x.sendResponseHeaders(400, -1);
+            String form = new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String[] parts = Query.parse(form).getOrDefault("code", "").split("~");
+            if (parts.length != 3) {
+                x.sendResponseHeaders(400, -1);
+                x.close();
+                return;
+            }
+            Map<String, Object> claims = new HashMap<>(Map.of("iss", issuer, "aud", "contract-client", "sub", parts[0],
+                    "email", parts[1], "nonce", "contract-nonce", "exp", Instant.now().getEpochSecond() + 3600));
+            Object verified = Map.<String, Object>of("true", true, "false", false, "string", "true").get(parts[2]);
+            if (verified != null) {
+                claims.put("email_verified", verified);
+            }
+            String token = FakeIdp.sign(Map.of("alg", "RS256", "kid", "k1"), claims, FakeIdp.KEY);
+            byte[] body = FakeIdp.json(Map.of("id_token", token));
+            x.sendResponseHeaders(200, body.length);
+            x.getResponseBody().write(body);
             x.close();
         });
         provider.start();
