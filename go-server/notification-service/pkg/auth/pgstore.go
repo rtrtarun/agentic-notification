@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -12,6 +13,7 @@ type DB interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
 
 // PostgresStore keeps users, sessions and the audit trail in PostgreSQL (see pkg/db).
@@ -20,11 +22,11 @@ type PostgresStore struct{ db DB }
 // NewPostgresStore wraps a database handle.
 func NewPostgresStore(db DB) *PostgresStore { return &PostgresStore{db: db} }
 
-const userColumns = `id, email, name, role, password_hash, disabled, status, created_at`
+const userColumns = `id, email, name, role, password_hash, disabled, status, created_at, email_verified`
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.Disabled, &u.Status, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.Disabled, &u.Status, &u.CreatedAt, &u.EmailVerified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -47,8 +49,8 @@ func isUniqueViolation(err error) bool {
 
 // CreateUser implements Store.
 func (p *PostgresStore) CreateUser(ctx context.Context, u User) error {
-	_, err := p.db.ExecContext(ctx, `INSERT INTO users (`+userColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		u.ID, u.Email, u.Name, u.Role, u.PasswordHash, u.Disabled, statusOrActive(u.Status), u.CreatedAt)
+	_, err := p.db.ExecContext(ctx, `INSERT INTO users (`+userColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		u.ID, u.Email, u.Name, u.Role, u.PasswordHash, u.Disabled, statusOrActive(u.Status), u.CreatedAt, u.EmailVerified)
 	if isUniqueViolation(err) {
 		return ErrEmailTaken
 	}
@@ -68,7 +70,7 @@ func (p *PostgresStore) UserByEmail(ctx context.Context, email string) (User, er
 // UserByIdentity implements Store.
 func (p *PostgresStore) UserByIdentity(ctx context.Context, issuer, subject string) (User, error) {
 	return scanUser(p.db.QueryRowContext(ctx, `
-		SELECT u.id, u.email, u.name, u.role, u.password_hash, u.disabled, u.status, u.created_at
+		SELECT u.id, u.email, u.name, u.role, u.password_hash, u.disabled, u.status, u.created_at, u.email_verified
 		FROM users u JOIN user_identities i ON i.user_id = u.id WHERE i.issuer = $1 AND i.subject = $2`, issuer, subject))
 }
 
@@ -184,4 +186,95 @@ func (p *PostgresStore) ListAudit(ctx context.Context, limit int) ([]AuditEntry,
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// SetPassword implements Store.
+func (p *PostgresStore) SetPassword(ctx context.Context, userID, hash string) error {
+	res, err := p.db.ExecContext(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, hash)
+	return oneUser(res, err, "set password")
+}
+
+// SetEmailVerified implements Store.
+func (p *PostgresStore) SetEmailVerified(ctx context.Context, userID string) error {
+	res, err := p.db.ExecContext(ctx, `UPDATE users SET email_verified = TRUE WHERE id = $1`, userID)
+	return oneUser(res, err, "set email verified")
+}
+
+func oneUser(res sql.Result, err error, what string) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// IssueToken implements Store. It locks the user row first.
+// Thus two replicas cannot go above the limit.
+func (p *PostgresStore) IssueToken(ctx context.Context, issue TokenIssue) (bool, error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("issue token: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // has no effect after a commit
+
+	t := issue.Token
+	var id string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, t.UserID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock user for a token: %w", err)
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM auth_tokens WHERE user_id = $1 AND purpose = $2 AND created_at > $3`,
+		t.UserID, t.Purpose, issue.Since).Scan(&n); err != nil {
+		return false, fmt.Errorf("count tokens: %w", err)
+	}
+	if n >= issue.Max {
+		return false, nil
+	}
+	if issue.VoidEarlier {
+		if _, err := tx.ExecContext(ctx, `UPDATE auth_tokens SET used_at = $3 WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`,
+			t.UserID, t.Purpose, t.CreatedAt); err != nil {
+			return false, fmt.Errorf("void earlier tokens: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO auth_tokens (token_hash, user_id, purpose, expires_at, created_at) VALUES ($1,$2,$3,$4,$5)`,
+		t.Hash, t.UserID, t.Purpose, t.ExpiresAt, t.CreatedAt); err != nil {
+		return false, fmt.Errorf("insert token: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("issue token: %w", err)
+	}
+	return true, nil
+}
+
+// ConsumeToken implements Store. It uses one statement. Thus a token works one time.
+func (p *PostgresStore) ConsumeToken(ctx context.Context, hash, purpose string, now time.Time) (string, error) {
+	var userID string
+	err := p.db.QueryRowContext(ctx, `UPDATE auth_tokens SET used_at = $3
+		WHERE token_hash = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > $3 RETURNING user_id`,
+		hash, purpose, now).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("use token: %w", err)
+	}
+	return userID, nil
+}
+
+// DeleteStaleTokens implements Store.
+func (p *PostgresStore) DeleteStaleTokens(ctx context.Context, before time.Time) error {
+	if _, err := p.db.ExecContext(ctx, `DELETE FROM auth_tokens WHERE expires_at < $1 OR used_at < $1`, before); err != nil {
+		return fmt.Errorf("delete stale tokens: %w", err)
+	}
+	return nil
 }
