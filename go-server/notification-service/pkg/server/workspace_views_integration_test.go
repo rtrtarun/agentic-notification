@@ -18,3 +18,11 @@ func TestWorkspacesSeeOnlyTheirOwnRowsOnPostgreSQL(t *testing.T) {
 		c.DatabaseURL = url
 	}))
 }
+
+// TestOpenSignupGivesEachPersonTheirOwnWorkspaceOnPostgreSQL runs the sign-up test of the MVP
+// path, step 3, against a real database: accounts, memberships and every read are SQL.
+func TestOpenSignupGivesEachPersonTheirOwnWorkspaceOnPostgreSQL(t *testing.T) {
+	_, url := dbtest.OpenIsolatedURL(t)
+	p := newIdP(t)
+	openSignupIsolation(t, newSignupServer(t, p, 2, func(c *config.Config) { c.DatabaseURL = url }), p)
+}

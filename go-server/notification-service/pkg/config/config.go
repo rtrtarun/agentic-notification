@@ -95,6 +95,9 @@ type Config struct {
 	// HostedMode is true when HOSTED_MODE is on (milestone 50, MVP path). Only then can hosted
 	// organisations be made. Off (the default) keeps a self-hosted deployment as it was.
 	HostedMode bool
+	// HostedSignupLimit is HOSTED_SIGNUP_LIMIT: the maximum number of people who can sign up
+	// for a hosted workspace through single sign-on. 0 closes sign-up. Default 100.
+	HostedSignupLimit int
 	// AuthSignup is "off" (default) or "approval": people may ask for an account and
 	// an admin must approve it before it can sign in.
 	AuthSignup string
@@ -352,6 +355,9 @@ func LoadConfig() (*Config, error) {
 		cfg.HostedMode = true
 	default:
 		return nil, fmt.Errorf("invalid HOSTED_MODE: %q (use off or on)", v)
+	}
+	if cfg.HostedSignupLimit, err = envInt("HOSTED_SIGNUP_LIMIT", 100, 0, 1000000); err != nil {
+		return nil, err
 	}
 	cfg.AuthSignup = strings.ToLower(strings.TrimSpace(envDefault("AUTH_SIGNUP", "off")))
 	switch cfg.AuthSignup {

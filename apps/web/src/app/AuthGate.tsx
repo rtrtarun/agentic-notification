@@ -9,6 +9,8 @@ interface AuthState {
   identity: Identity | null
   /** True for admins and for service-key access. */
   isAdmin: boolean
+  /** True for a person of a hosted workspace. */
+  hosted: boolean
   client: AuthClient
   /** Ends the session and returns to the sign-in screen. */
   signOut: () => Promise<void>
@@ -90,13 +92,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, [client, keyMode, saveConnection, settings])
 
   const value = useMemo<AuthState>(
-    () => ({ identity, isAdmin: identity?.user.role === 'admin', client, signOut }),
+    () => ({ identity, isAdmin: identity?.user.role === 'admin' && !identity.workspace, hosted: Boolean(identity?.workspace), client, signOut }),
     [identity, client, signOut],
   )
 
   if (phase === 'checking') return <div className="auth-checking" role="status" aria-live="polite" />
   if (phase === 'signedOut') return <LoginPage client={client} onSignedIn={signedIn} />
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+/** True for a person of a hosted workspace. False outside AuthGate, as for the deployment's people. */
+export function useHosted(): boolean {
+  return useContext(AuthContext)?.hosted ?? false
 }
 
 export function useAuth(): AuthState {

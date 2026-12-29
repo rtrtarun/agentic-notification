@@ -29,7 +29,10 @@ var (
 	ErrInvalidInput       = errors.New("invalid input")
 	ErrLastAdmin          = errors.New("there must be at least one enabled admin")
 	ErrNotAllowed         = errors.New("this account is not allowed to sign in")
-	ErrUnauthenticated    = errors.New("not signed in")
+	// ErrSignupClosed means that open sign-up refused a new person: the deployment is full or
+	// sign-up is closed.
+	ErrSignupClosed    = errors.New("sign-up is closed")
+	ErrUnauthenticated = errors.New("not signed in")
 	// ErrPendingApproval is returned after a correct password for an account an
 	// admin has not approved yet. It is only reachable with the right password, so
 	// it does not reveal which emails exist.
@@ -62,7 +65,15 @@ type Service struct {
 	// linkRequests and linkUses limit link requests and link uses for each client address.
 	linkRequests *Limiter
 	linkUses     *Limiter
+	// openSignup, when set, gives a new person from the identity provider a hosted workspace
+	// (milestone 50, MVP path). See WithOpenSignup.
+	openSignup OpenSignup
 }
+
+// OpenSignup prepares the hosted workspace of a new person before the account exists. It gets the
+// account that will be saved. An error stops the sign-up, and no account is saved. Return
+// ErrSignupClosed when the deployment cannot take more people.
+type OpenSignup func(ctx context.Context, u User) error
 
 // NewService builds a service. A zero ttl uses DefaultSessionTTL.
 func NewService(store Store, ttl time.Duration) *Service {
@@ -94,6 +105,17 @@ func (s *Service) WithSignup(enabled bool) *Service {
 	s.signup = enabled
 	return s
 }
+
+// WithOpenSignup turns on open sign-up through the identity provider. A person whose verified
+// email has no account, and whose domain is not in the allowed domains, gets a new account and a
+// hosted workspace from prepare. Without it, such a person cannot sign in.
+func (s *Service) WithOpenSignup(prepare OpenSignup) *Service {
+	s.openSignup = prepare
+	return s
+}
+
+// OpenSignupEnabled reports whether open sign-up through the identity provider is on.
+func (s *Service) OpenSignupEnabled() bool { return s.openSignup != nil }
 
 // SignupEnabled reports whether people may ask for an account.
 func (s *Service) SignupEnabled() bool { return s.signup }
@@ -191,15 +213,21 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email str
 		}
 		u, err = s.store.UserByEmail(ctx, email)
 		if errors.Is(err, ErrNotFound) {
-			if !domainAllowed(email, allowedDomains) {
+			switch {
+			case domainAllowed(email, allowedDomains):
+				u = User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, EmailVerified: true, CreatedAt: s.now()}
+				if err = s.store.CreateUser(ctx, u); err != nil {
+					return "", Session{}, User{}, err
+				}
+				s.audit(ctx, email, "user.provisioned", u.ID, ip, "from identity provider")
+			case s.openSignup != nil:
+				if u, err = s.signUpOpen(ctx, email, name, ip); err != nil {
+					return "", Session{}, User{}, err
+				}
+			default:
 				s.audit(ctx, email, "login.denied", "", ip, "domain not allowed")
 				return "", Session{}, User{}, ErrNotAllowed
 			}
-			u = User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, EmailVerified: true, CreatedAt: s.now()}
-			if err = s.store.CreateUser(ctx, u); err != nil {
-				return "", Session{}, User{}, err
-			}
-			s.audit(ctx, email, "user.provisioned", u.ID, ip, "from identity provider")
 		} else if err != nil {
 			return "", Session{}, User{}, err
 		}
@@ -227,6 +255,31 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email str
 	}
 	s.audit(ctx, u.Email, "login", "", ip, "sso")
 	return token, sess, u, nil
+}
+
+// signUpOpen makes the account of a new person through open sign-up. The hosted workspace is
+// prepared first, so a refused or failed sign-up never leaves an account that belongs to the
+// deployment's own workspace.
+func (s *Service) signUpOpen(ctx context.Context, email, name, ip string) (User, error) {
+	key := "signup:" + ip
+	if s.signupLimiter.Locked(key) {
+		s.audit(ctx, email, "signup.throttled", "", ip, "")
+		return User{}, ErrTooManySignups
+	}
+	s.signupLimiter.Fail(key) // every attempt counts, successful or not
+	u := User{ID: newID(), Email: email, Name: cleanName(name), Role: RoleMember, EmailVerified: true, CreatedAt: s.now()}
+	if err := s.openSignup(ctx, u); err != nil {
+		if errors.Is(err, ErrSignupClosed) {
+			s.audit(ctx, email, "signup.refused", "", ip, "hosted sign-up is full or closed")
+			return User{}, ErrSignupClosed
+		}
+		return User{}, fmt.Errorf("prepare hosted workspace: %w", err)
+	}
+	if err := s.store.CreateUser(ctx, u); err != nil {
+		return User{}, err
+	}
+	s.audit(ctx, email, "user.signup", u.ID, ip, "hosted workspace from identity provider")
+	return u, nil
 }
 
 func domainAllowed(email string, allowed []string) bool {

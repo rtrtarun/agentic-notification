@@ -4,8 +4,9 @@ import { ThemeToggle } from '../components/ThemeToggle'
 import { ChevronIcon, CloseIcon, NavIcon } from '../components/icons'
 import { useDismiss } from '../hooks/useDismiss'
 import { useI18n } from '../lib/i18n/I18nContext'
-import { NAV_GROUPS, NAV_ITEMS } from '../lib/nav'
+import { NAV_GROUPS, navFor } from '../lib/nav'
 import type { Feed } from '../hooks/useEvents'
+import { useHosted } from './AuthGate'
 import type { MessageKey } from '../lib/i18n'
 
 type ConnectionState = 'ok' | 'wait' | 'bad'
@@ -36,6 +37,7 @@ interface AppSidebarProps {
 /** Brand, workspace switcher, grouped navigation with badges, connection state and appearance. */
 export function AppSidebar({ feed, demo, unread, collapsed, onToggleCollapsed, open, onClose, inert }: AppSidebarProps) {
   const { t } = useI18n()
+  const hosted = useHosted()
   const { key, state } = connection(feed, demo)
   const closeRef = useRef<HTMLButtonElement>(null)
 
@@ -76,7 +78,7 @@ export function AppSidebar({ feed, demo, unread, collapsed, onToggleCollapsed, o
             <div key={group.id} className="nav-group">
               <p className="nav-group-title nav-text">{t(group.label)}</p>
               <ul className="nav-list">
-                {NAV_ITEMS.filter((item) => item.group === group.id).map((item) => {
+                {navFor(hosted).filter((item) => item.group === group.id).map((item) => {
                   const label = t(item.label)
                   return (
                     <li key={item.id}>

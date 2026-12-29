@@ -130,3 +130,17 @@ func workspaceRoute(method, path string) bool {
 	}
 	return false
 }
+
+// workspaceSessionRoute reports whether a signed-in person of a hosted workspace may use this
+// method and path: the workspace reads, and the routes of the person's own session.
+func workspaceSessionRoute(method, path string) bool {
+	switch {
+	case workspaceRoute(method, path):
+		return true
+	case method == http.MethodGet || method == http.MethodHead:
+		return path == authPrefix+"/me"
+	case method == http.MethodPost:
+		return path == authPrefix+"/logout" || path == authPrefix+"/password"
+	}
+	return false
+}

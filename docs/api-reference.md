@@ -128,6 +128,8 @@ What the web console reads and changes.
 
 An operator is the `API_KEY` of the environment or an admin of the deployment. A workspace key (`ak_...`) can read `GET /api/workspace`, `/events`, `/api/events`, `/api/traces`, `/api/traces/{id}`, `/api/notifications`, `/api/notifications/{id}` and `/api/analytics` (milestone 50d-lite). Each one answers only with the rows of the workspace, and the id of another workspace's row answers 404. Each write and each other route answers `403 not available for hosted workspaces yet`.
 
+A person who signed up for a hosted workspace with single sign-on (MVP step 3) reaches the same reads with a session, and also `GET /api/auth/me`, `POST /api/auth/logout` and `POST /api/auth/password`. `GET /api/auth/me` then has `workspace` (`id`, `name`, `role`). A suspended workspace answers `403 this workspace is suspended`. `GET /api/auth/status` has `hostedSignup` (`true` when sign-up makes a workspace). After single sign-on, the console address has `signin=closed` when sign-up is full, and `signin=throttled` after too many sign-ups from one address.
+
 ## Agents
 
 | Method and path | Auth | Purpose |

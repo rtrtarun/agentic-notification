@@ -453,6 +453,16 @@ func Migrate(ctx context.Context, db Execer) error {
 			revoked_at   TIMESTAMPTZ
 		)`,
 		`CREATE INDEX IF NOT EXISTS api_keys_org_idx ON api_keys (org_id, created_at DESC)`,
+		// People of hosted organisations (milestone 50, MVP path step 3). One organisation for each
+		// person. No foreign key to users: the membership is saved before the account, so that a
+		// failed sign-up never leaves an account of the deployment's own workspace.
+		`CREATE TABLE IF NOT EXISTS memberships (
+			user_id    TEXT PRIMARY KEY,
+			org_id     TEXT NOT NULL REFERENCES orgs(id),
+			role       TEXT NOT NULL CHECK (role IN ('owner')),
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE INDEX IF NOT EXISTS memberships_org_idx ON memberships (org_id)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

@@ -122,6 +122,14 @@ type Store interface {
 	// A key that is already revoked keeps its first revocation time.
 	RevokeKey(ctx context.Context, orgID, keyID string, at time.Time) error
 	TouchKey(ctx context.Context, keyID string, at time.Time) error
+	// CreateOrgForMember saves an organisation, its console tenant and its first member in one
+	// step, while fewer than limit memberships exist. At the limit it saves nothing and returns
+	// ErrSignupFull.
+	CreateOrgForMember(ctx context.Context, org Org, console Tenant, m Membership, limit int) error
+	// MembershipOf returns the membership of a person, or ErrNotFound.
+	MembershipOf(ctx context.Context, userID string) (Membership, error)
+	// CountMembers returns the number of memberships.
+	CountMembers(ctx context.Context) (int, error)
 }
 
 // Principal is what an organisation key resolves to.
@@ -165,6 +173,18 @@ func (s *Service) CreateOrg(ctx context.Context, name string) (Org, Tenant, erro
 	if err != nil {
 		return Org{}, Tenant{}, err
 	}
+	org, console, err := s.newOrg(name)
+	if err != nil {
+		return Org{}, Tenant{}, err
+	}
+	if err := s.store.CreateOrg(ctx, org, console); err != nil {
+		return Org{}, Tenant{}, fmt.Errorf("create organisation: %w", err)
+	}
+	return org, console, nil
+}
+
+// newOrg gives a new active organisation and its console tenant, with random ids. It saves nothing.
+func (s *Service) newOrg(name string) (Org, Tenant, error) {
 	orgID, err := s.randomText(idChars)
 	if err != nil {
 		return Org{}, Tenant{}, err
@@ -176,9 +196,6 @@ func (s *Service) CreateOrg(ctx context.Context, name string) (Org, Tenant, erro
 	at := s.now().UTC()
 	org := Org{ID: "org_" + orgID, Name: name, Status: StatusActive, Plan: "free", CreatedAt: at}
 	console := Tenant{ID: "~" + tenantID, OrgID: org.ID, ExternalID: ConsoleExternalID, Kind: KindConsole, CreatedAt: at}
-	if err := s.store.CreateOrg(ctx, org, console); err != nil {
-		return Org{}, Tenant{}, fmt.Errorf("create organisation: %w", err)
-	}
 	return org, console, nil
 }
 

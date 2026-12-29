@@ -22,9 +22,31 @@ The owner wants people to sign up and use the hosted service with their own data
 | Step | Scope | Plan phase | Status |
 |---|---|---|---|
 | 1 | Workspaces and a key for each workspace | 50c-lite | merged (#115) |
-| 2 | Console reads for the workspace of the caller | 50d-lite | built, awaiting review |
-| 3 | Open sign-up with Google; each new account gets a workspace; account cap | 50d, 50g | not started |
+| 2 | Console reads for the workspace of the caller | 50d-lite | merged (#116) |
+| 3 | Open sign-up with Google; each new account gets a workspace; account cap | 50d, 50g | built, awaiting review |
 | 4 | Inbox actions and the pipeline for a hosted workspace | 50f | not started |
+
+## MVP step 3: open sign-up with single sign-on
+
+### What was built
+
+- **Memberships.** New table `memberships` (`user_id` primary key, `org_id`, `role`). A person is in one hosted organisation only, as its `owner`. The table has no foreign key to `users`, because the service saves the membership before the account.
+- **Sign-up.** With `HOSTED_MODE=on` and single sign-on, `LoginFederated` gives a new person a hosted workspace when the provider verified the email, no account has the email, and the domain is not in `OIDC_ALLOWED_DOMAINS`. The service makes the organisation, its console tenant and the membership in one transaction first. It saves the account only after that. Thus a refused or failed sign-up never leaves an account of the deployment's own workspace.
+- **Limit.** `HOSTED_SIGNUP_LIMIT` (default 100) counts memberships. A PostgreSQL advisory lock puts sign-ups in one line, so the limit is exact with more than one replica. `0` closes sign-up. The sign-up limit for each client address (20 in one hour) applies too.
+- **Sessions of hosted people.** `serveSession` finds the membership of each signed-in person. A person with a membership acts for the workspace: the person reaches the reads that a workspace key reaches, `GET /api/auth/me`, `POST /api/auth/logout` and `POST /api/auth/password`. Each other route answers `403`. The membership decides, not `HOSTED_MODE`. Thus a hosted person never becomes a person of the deployment's own workspace.
+- **Console.** The sign-in screen tells new people that sign-in makes a workspace, and shows the outcomes `closed` and `throttled`. A hosted person sees only Inbox, All, Traces, Analytics, Settings and Help.
+
+### Differences from the plan
+
+- One person, one organisation, one role. Invitations and more roles come later (50g).
+- Plan D9 (invite-only first) is replaced by the owner decision for open sign-up.
+- Workspaces cannot write yet, and the pipeline does not deliver to them yet. That is step 4. Do not set `HOSTED_MODE=on` on a public deployment before step 4.
+
+### Tests
+
+- Unit and integration: the membership contract and the limit under load (12 sign-ups at the same time, limit 3) in memory and on PostgreSQL. Without the advisory lock, the PostgreSQL test fails.
+- Unit: the account is saved only after the workspace; a full or failed workspace saves no account; the limit for each address.
+- HTTP, in memory and on PostgreSQL: two people sign up and each sees only their own rows; a person of the deployment sees the deployment's rows; over the limit nobody new gets an account; a suspended workspace stops its people. The test fails when a membership is ignored.
 
 ## Phase 50d-lite: a workspace reads only its own data
 

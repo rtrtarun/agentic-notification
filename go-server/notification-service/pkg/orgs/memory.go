@@ -15,14 +15,15 @@ var errDuplicate = errors.New("duplicate")
 type MemoryStore struct {
 	mu      sync.Mutex
 	orgs    map[string]Org
-	tenants map[string]Tenant // by id
-	keys    map[string]APIKey // by id
-	hashes  map[string]string // hash to key id
+	tenants map[string]Tenant     // by id
+	keys    map[string]APIKey     // by id
+	hashes  map[string]string     // hash to key id
+	members map[string]Membership // by user id
 }
 
 // NewMemoryStore returns an empty store.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{orgs: map[string]Org{}, tenants: map[string]Tenant{}, keys: map[string]APIKey{}, hashes: map[string]string{}}
+	return &MemoryStore{orgs: map[string]Org{}, tenants: map[string]Tenant{}, keys: map[string]APIKey{}, hashes: map[string]string{}, members: map[string]Membership{}}
 }
 
 // CreateOrg implements Store.
@@ -32,6 +33,11 @@ func (m *MemoryStore) CreateOrg(ctx context.Context, org Org, console Tenant) er
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.createOrg(org, console)
+}
+
+// createOrg saves an organisation and its console tenant. The caller holds m.mu.
+func (m *MemoryStore) createOrg(org Org, console Tenant) error {
 	if _, ok := m.orgs[org.ID]; ok {
 		return errDuplicate
 	}
@@ -207,4 +213,48 @@ func (m *MemoryStore) TouchKey(ctx context.Context, keyID string, at time.Time) 
 	k.LastUsedAt = &at
 	m.keys[keyID] = k
 	return nil
+}
+
+// CreateOrgForMember implements Store.
+func (m *MemoryStore) CreateOrgForMember(ctx context.Context, org Org, console Tenant, member Membership, limit int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.members) >= limit {
+		return ErrSignupFull
+	}
+	if _, ok := m.members[member.UserID]; ok {
+		return errDuplicate
+	}
+	if err := m.createOrg(org, console); err != nil {
+		return err
+	}
+	m.members[member.UserID] = member
+	return nil
+}
+
+// MembershipOf implements Store.
+func (m *MemoryStore) MembershipOf(ctx context.Context, userID string) (Membership, error) {
+	if err := ctx.Err(); err != nil {
+		return Membership{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	member, ok := m.members[userID]
+	if !ok {
+		return Membership{}, ErrNotFound
+	}
+	return member, nil
+}
+
+// CountMembers implements Store.
+func (m *MemoryStore) CountMembers(ctx context.Context) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.members), nil
 }

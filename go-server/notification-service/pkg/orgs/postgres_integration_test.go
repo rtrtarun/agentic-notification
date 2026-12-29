@@ -70,3 +70,11 @@ func TestPostgresSchemaConstraints(t *testing.T) {
 		t.Error("an unknown status was saved")
 	}
 }
+
+func TestPostgresMembersContract(t *testing.T) {
+	membersContract(t, NewPostgresStore(dbtest.OpenIsolated(t)))
+}
+
+func TestPostgresSignUpLimitHoldsUnderLoad(t *testing.T) {
+	signUpLimitUnderLoad(t, NewPostgresStore(dbtest.OpenIsolated(t)))
+}

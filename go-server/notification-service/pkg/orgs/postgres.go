@@ -37,18 +37,85 @@ func (p *PostgresStore) CreateOrg(ctx context.Context, org Org, console Tenant) 
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO orgs (id, name, status, plan, created_at) VALUES ($1,$2,$3,$4,$5)`,
-		org.ID, org.Name, org.Status, org.Plan, org.CreatedAt); err != nil {
-		return fmt.Errorf("insert organisation: %w", err)
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO tenants (id, org_id, external_id, kind, created_at) VALUES ($1,$2,$3,$4,$5)`,
-		console.ID, console.OrgID, console.ExternalID, console.Kind, console.CreatedAt); err != nil {
-		return fmt.Errorf("insert console tenant: %w", err)
+	if err = insertOrg(ctx, tx, org, console); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+// insertOrg inserts an organisation and its console tenant in the transaction.
+func insertOrg(ctx context.Context, tx *sql.Tx, org Org, console Tenant) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO orgs (id, name, status, plan, created_at) VALUES ($1,$2,$3,$4,$5)`,
+		org.ID, org.Name, org.Status, org.Plan, org.CreatedAt); err != nil {
+		return fmt.Errorf("insert organisation: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tenants (id, org_id, external_id, kind, created_at) VALUES ($1,$2,$3,$4,$5)`,
+		console.ID, console.OrgID, console.ExternalID, console.Kind, console.CreatedAt); err != nil {
+		return fmt.Errorf("insert console tenant: %w", err)
+	}
+	return nil
+}
+
+// CreateOrgForMember implements Store. An advisory lock puts sign-ups in one line, so two
+// sign-ups at the same time cannot both pass the limit.
+func (p *PostgresStore) CreateOrgForMember(ctx context.Context, org Org, console Tenant, m Membership, limit int) (err error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, signupLock); err != nil {
+		return fmt.Errorf("lock sign-up: %w", err)
+	}
+	var n int
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM memberships`).Scan(&n); err != nil {
+		return fmt.Errorf("count members: %w", err)
+	}
+	if n >= limit {
+		err = ErrSignupFull
+		return err
+	}
+	if err = insertOrg(ctx, tx, org, console); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO memberships (user_id, org_id, role, created_at) VALUES ($1,$2,$3,$4)`,
+		m.UserID, m.OrgID, m.Role, m.CreatedAt); err != nil {
+		return fmt.Errorf("insert membership: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// MembershipOf implements Store.
+func (p *PostgresStore) MembershipOf(ctx context.Context, userID string) (Membership, error) {
+	var m Membership
+	err := p.db.QueryRowContext(ctx, `SELECT user_id, org_id, role, created_at FROM memberships WHERE user_id = $1`, userID).
+		Scan(&m.UserID, &m.OrgID, &m.Role, &m.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Membership{}, ErrNotFound
+	}
+	if err != nil {
+		return Membership{}, fmt.Errorf("get membership: %w", err)
+	}
+	return m, nil
+}
+
+// CountMembers implements Store.
+func (p *PostgresStore) CountMembers(ctx context.Context) (int, error) {
+	var n int
+	if err := p.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memberships`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count members: %w", err)
+	}
+	return n, nil
 }
 
 // GetOrg implements Store.

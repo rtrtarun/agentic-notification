@@ -9,6 +9,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/auth"
 	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/notification"
+	"github.com/agentpulse/notification-service/pkg/orgs"
 )
 
 // crossSiteCookieWarning is logged at start-up when AUTH_COOKIE_SAMESITE=none
@@ -130,4 +131,22 @@ func (s *Server) buildOIDC() (*auth.OIDC, error) {
 	}
 	s.logger.Info("single sign-on enabled", "provider", o.Name(), "callback", cfg.PublicURL+authPrefix+"/oidc/callback")
 	return o, nil
+}
+
+// initOpenSignup turns on open sign-up for hosted workspaces (milestone 50, MVP path step 3). It
+// needs HOSTED_MODE=on and single sign-on. A new person whose verified email has no account gets
+// a hosted workspace of their own, until HOSTED_SIGNUP_LIMIT people have signed up.
+func (s *Server) initOpenSignup() {
+	if !s.cfg.HostedMode || s.oidc == nil || s.auth == nil || s.orgs == nil {
+		return
+	}
+	limit := s.cfg.HostedSignupLimit
+	s.auth.WithOpenSignup(func(ctx context.Context, u auth.User) error {
+		_, err := s.orgs.SignUp(ctx, u.ID, u.Email, limit)
+		if errors.Is(err, orgs.ErrSignupFull) {
+			return auth.ErrSignupClosed
+		}
+		return err
+	})
+	s.logger.Info("open sign-up for hosted workspaces is on", "limit", limit)
 }

@@ -4,9 +4,10 @@ import { useToast } from '../design/Toast'
 import { fuzzyFilter } from '../lib/fuzzy'
 import { LOCALES } from '../lib/i18n'
 import { useI18n } from '../lib/i18n/I18nContext'
-import { NAV_ITEMS } from '../lib/nav'
+import { navFor } from '../lib/nav'
 import { THEMES, changeTheme } from '../lib/theme'
 import { useApp } from './AppState'
+import { useHosted } from './AuthGate'
 import { SEARCH_ID } from './AppTopBar'
 
 interface Command {
@@ -20,6 +21,7 @@ interface Command {
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t, setLocale } = useI18n()
   const { markEverythingRead, openSettings } = useApp()
+  const hosted = useHosted()
   const toast = useToast()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
@@ -28,7 +30,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const returnFocus = useRef<HTMLElement | null>(null)
 
   const commands = useMemo<Command[]>(() => {
-    const go: Command[] = NAV_ITEMS.map((item) => ({
+    const go: Command[] = navFor(hosted).map((item) => ({
       id: `go-${item.id}`,
       label: `${t('palette.go')} ${t(item.label)}`,
       group: 'go',
@@ -72,7 +74,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       })),
     ]
     return [...actions, ...go]
-  }, [t, navigate, markEverythingRead, openSettings, toast, setLocale])
+  }, [t, navigate, markEverythingRead, openSettings, toast, setLocale, hosted])
 
   const results = useMemo(() => fuzzyFilter(commands, query, (c) => c.label), [commands, query])
 

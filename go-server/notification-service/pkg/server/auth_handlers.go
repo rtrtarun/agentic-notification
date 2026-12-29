@@ -40,11 +40,14 @@ type principal struct {
 	workspace *workspacePrincipal
 }
 
-// workspacePrincipal is the hosted workspace that a request acts for.
+// workspacePrincipal is the hosted workspace that a request acts for: through a workspace key
+// (keyID is set), or through the session of a person of the workspace (keyID is empty).
 type workspacePrincipal struct {
 	orgID    string
+	orgName  string
 	tenantID string
 	keyID    string
+	role     string
 	// views are the reads of this workspace (workspace_views.go).
 	views *workspaceViews
 }
@@ -70,7 +73,7 @@ func (p principal) tenantID() string {
 
 // actor names the caller in the audit trail.
 func (p principal) actor() string {
-	if p.workspace != nil {
+	if p.workspace != nil && p.workspace.keyID != "" {
 		return apiKeyLabel + ":" + p.workspace.keyID
 	}
 	if p.service {
@@ -180,7 +183,7 @@ func (s *Server) authStatusHandler(w http.ResponseWriter, r *http.Request) {
 		verification = emailVerificationRequired
 	}
 	util.WriteJSON(w, http.StatusOK, map[string]any{
-		"sessions": true, "needsSetup": !has, "sso": sso, "signup": s.auth.SignupEnabled(),
+		"sessions": true, "needsSetup": !has, "sso": sso, "signup": s.auth.SignupEnabled(), "hostedSignup": s.auth.OpenSignupEnabled(),
 		"passwordReset": s.auth.PasswordResetEnabled(), "emailVerification": verification,
 	})
 }
@@ -382,7 +385,11 @@ func (s *Server) meHandler(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusOK, map[string]any{"via": "apikey", "user": userView{Email: apiKeyLabel, Name: "Service", Role: auth.RoleAdmin, EmailVerified: true}})
 		return
 	}
-	util.WriteJSON(w, http.StatusOK, map[string]any{"via": "session", "user": viewOf(p.user), "csrfToken": p.session.CSRF})
+	out := map[string]any{"via": "session", "user": viewOf(p.user), "csrfToken": p.session.CSRF}
+	if p.workspace != nil {
+		out["workspace"] = map[string]string{"id": p.workspace.orgID, "name": p.workspace.orgName, "role": p.workspace.role}
+	}
+	util.WriteJSON(w, http.StatusOK, out)
 }
 
 // passwordHandler lets a signed-in person change their own password.
@@ -478,7 +485,14 @@ func (s *Server) oidcCallbackHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, sess, _, err := s.auth.LoginFederated(r.Context(), claims.Issuer, claims.Subject, claims.Email, claims.EmailVerified, claims.Name, s.cfg.OIDCAllowedDomains, s.clientAddress(r))
-	if err != nil {
+	switch {
+	case errors.Is(err, auth.ErrSignupClosed):
+		s.redirectToConsole(w, r, "closed")
+		return
+	case errors.Is(err, auth.ErrTooManySignups):
+		s.redirectToConsole(w, r, "throttled")
+		return
+	case err != nil:
 		if !errors.Is(err, auth.ErrNotAllowed) {
 			s.logFor(r.Context()).Error("sso login failed", "error", err)
 		}

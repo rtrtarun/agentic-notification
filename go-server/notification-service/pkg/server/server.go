@@ -264,6 +264,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	s.insights = insights.NewService(s.inbox)
 	s.agents = agents.NewService(s.initAgentStore(), eventRepo, time.Now)
 	s.orgs = orgs.NewService(s.initOrgStore(), time.Now, s.cfg.HostedMode)
+	s.initOpenSignup()
 	s.deliveryService = deliverySvc
 	s.policyEngine = policyEngine
 	if err := s.initFeedback(ctx); err != nil {

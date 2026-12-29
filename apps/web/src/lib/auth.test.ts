@@ -46,6 +46,8 @@ describe('sign-in helpers', () => {
   it('reads the single sign-on outcome from the address and ignores anything else', () => {
     expect(ssoOutcome('?signin=denied')).toBe('denied')
     expect(ssoOutcome('?a=1&signin=failed')).toBe('failed')
+    expect(ssoOutcome('?signin=closed')).toBe('closed')
+    expect(ssoOutcome('?signin=throttled')).toBe('throttled')
     expect(ssoOutcome('?signin=<script>')).toBeNull()
     expect(ssoOutcome('')).toBeNull()
   })

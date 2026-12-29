@@ -102,6 +102,7 @@ export function LoginPage({ client, onSignedIn }: LoginPageProps) {
                 </a>
               </p>
             )}
+            {ssoUrl && status?.hostedSignup && <p className="hint">{t('auth.hostedSignup', { name: status.sso.name ?? '' })}</p>}
 
             <form onSubmit={submit} className="form-grid" noValidate>
               <label className="span-all">
