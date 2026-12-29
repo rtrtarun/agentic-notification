@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- First-run and launch: a path to try the project with no sign-in (`docs/first-run-launch`). No service change.
+  - The root `README.md` now starts with what the project does, a link to the live demo (no sign-in), a screenshot, and "Try it in two minutes": the published Docker image, two webhooks and one explanation. The milestone status moved to "Project status" under "Roadmap and known issues".
+  - The CI badge shows `master`. Before, it showed the old branch `feature/java-parity`. The clone command uses HTTPS. `CONTRIBUTING.md` and the README say to branch from `master`.
+  - New screenshots of the demo console in `docs/assets/screenshots/` (inbox, traces, rules).
+  - The console has a web app manifest and icons. On a phone you can add it to the home screen, and it opens as an app. Test: `apps/web/src/installable.test.ts`.
+  - Card lists (agent runs, agents, learning suggestions) no longer show list bullets.
+  - New issue form `.github/ISSUE_TEMPLATE/feedback.yml` for first-run feedback.
 - Milestone 45c: trusted proxy, finding F11, Go and Java (`feature/m45c-trusted-proxy`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
   - New setting `TRUSTED_PROXY`: IP addresses or CIDR ranges of your proxy. The default is empty. A bad entry stops the start and names its position.
   - `0.0.0.0/0`, `::/0` and each range of length 0 stop the start (owner decision M1, 2026-12-28).

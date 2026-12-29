@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Try the live demo
+    url: https://rtrtarun.github.io/agentic-notification/console/
+    about: Sample data, no sign-in and no install. Try it before you write feedback.

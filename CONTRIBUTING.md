@@ -9,7 +9,7 @@ A **critical** event (a security alert, an outage, a failed payment) must never 
 ## Before you start
 
 1. Open an issue, or comment on one, describing what you want to change and why. For anything larger than a fix, say which milestone-sized step it is.
-2. Fork the repository and branch from `main`: `feature/<topic>` for new work, `fix/<topic>` for a bug.
+2. Fork the repository and branch from `master`: `feature/<topic>` for new work, `fix/<topic>` for a bug.
 3. Prefer one small vertical slice: the change should leave a system that builds, runs and passes its tests.
 
 ## What a good change looks like
