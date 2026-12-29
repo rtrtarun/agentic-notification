@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,6 +25,10 @@ const (
 	novuTriggerPath     = "/v1/events/trigger"
 	maxNovuReply        = 64 * 1024
 )
+
+// novuStatusWord is the shape of a Novu trigger status, for example "trigger_not_active". Only a
+// reply value of this shape goes into an error, so a reply cannot put an address into a log.
+var novuStatusWord = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
 // NovuProvider delivers email through Novu's trigger API. It sits behind the same
 // Provider interface as every other channel, so nothing else in the service knows Novu
@@ -99,16 +104,39 @@ func (p *NovuProvider) trigger(ctx context.Context, recipient string, req notifi
 		return errors.New("novu could not be reached")
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxNovuReply))
+	// A read error is not checked here: a reply that is not complete does not parse.
+	reply, _ := io.ReadAll(io.LimitReader(resp.Body, maxNovuReply))
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		return nil
+		return checkNovuReply(reply)
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return fmt.Errorf("novu is not accepting triggers right now (status %d)", resp.StatusCode)
 	default:
 		// The request itself is wrong (bad key, unknown workflow, bad subscriber): retrying cannot help.
 		return fmt.Errorf("%w: novu refused the trigger (status %d)", ErrPermanent, resp.StatusCode)
 	}
+}
+
+// checkNovuReply reads the reply to an accepted request. Novu answers 2xx also when it does not run
+// the workflow, so the trigger counts only when it is acknowledged and its status is "processed".
+// The failure is not permanent: nothing was sent, and the operator can correct the workflow.
+func checkNovuReply(reply []byte) error {
+	var r struct {
+		Data struct {
+			Acknowledged bool   `json:"acknowledged"`
+			Status       string `json:"status"`
+		} `json:"data"`
+	}
+	status := "unknown"
+	if err := json.Unmarshal(reply, &r); err == nil {
+		if r.Data.Acknowledged && r.Data.Status == "processed" {
+			return nil
+		}
+		if novuStatusWord.MatchString(r.Data.Status) {
+			status = r.Data.Status
+		}
+	}
+	return fmt.Errorf("novu did not process the trigger (status %s)", status)
 }
 
 // FallbackProvider tries a primary provider and, only if it fails, a fallback. It is how

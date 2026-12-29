@@ -87,7 +87,7 @@ Rules:
 | `DEFAULT_NOTIFY_EMAIL` | none | The workspace's email recipients, a comma list. Never used for an app tenant's people |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` | none | Email over SMTP |
 | `SMTP_REQUIRE_STARTTLS` | `false` | `true` refuses to send mail over a plaintext connection |
-| `NOVU_API_KEY` | none | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email |
+| `NOVU_API_KEY` | none | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email. A Novu trigger counts only when the reply says that it is `processed` |
 | `NOVU_API_URL` | `https://api.novu.co` | Novu address |
 | `NOVU_WORKFLOW_ID` | `attention-orchestration` | Novu workflow to trigger |
 | `SLACK_WEBHOOK_URL` | none | Slack incoming webhook |
@@ -203,3 +203,9 @@ The stdio MCP server is a separate binary that calls the service over HTTP.
 | `CONTRACT_ON_DATABASE` | With any value, the Go contract suite uses PostgreSQL: one new database on the `TEST_DATABASE_URL` server for each contract file |
 | `MIGRATION_LOCK_ROWS` | Row counts, for example `1000000,5000000`, that turn on `TestMigrationLockTime` |
 | `LIVE_DATABASE_URL`, `LIVE_REDIS_URL`, `LIVE_POOLED`, `PRODUCTION_DATABASE_HOST`, `PRODUCTION_REDIS_HOST`, `LIVE_CHECK_ONLY`, `SKIP_JAVA` | Settings of `scripts/verify_managed_db.sh`; the top of the script explains each one |
+| `LIVE_SMTP_HOST`, `LIVE_SMTP_PORT`, `LIVE_SMTP_USERNAME`, `LIVE_SMTP_PASSWORD`, `LIVE_SMTP_SENDER`, `LIVE_EMAIL_TO` | The real mail server and test mailbox of the live checks (milestone 49c). The services do not read these variables |
+| `LIVE_NOVU_API_KEY`, `LIVE_NOVU_WORKFLOW_ID`, `LIVE_NOVU_API_URL` | The real Novu account of the live checks |
+| `LIVE_AWS_REGION`, `LIVE_AWS_ACCESS_KEY_ID`, `LIVE_AWS_SECRET_ACCESS_KEY`, `LIVE_AWS_SESSION_TOKEN`, `LIVE_SMS_TO` | The real Amazon SNS account and verified number of the live checks |
+| `VERIFY_API_KEY`, `VERIFY_WEBHOOK_SECRET` | `scripts/verify_delivery.py` only; default: the local Compose values |
+
+The live checks send real messages. The [runbook](runbook.md#check-the-delivery-providers-with-real-accounts) gives the steps.

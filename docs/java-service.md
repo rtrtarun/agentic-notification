@@ -22,6 +22,7 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 - **Critical events** are decided by rules alone. They are delivered inline before they are stored. They never reach AI, merging, muting, delay, budget or the queue. If any channel fails, delivery fails, and the sender retries. The `SacredInvariantTest` cases prove it.
 - **Delivery** (35, 41a to 41c; files 09, 28, `providers/novu-trigger.json`, `providers/sns-publish.json`):
   - Email: SMTP, or Novu when `NOVU_API_KEY` is set. SMTP is the fallback for Novu.
+  - A Novu trigger counts only when the reply is `acknowledged` with the status `processed`, as in Go.
   - Slack and Teams webhooks.
   - Text messages: `SMS_GATEWAY=mock`, `http` or `sns`. The service sends texts to `SMS_RECIPIENTS` only. `SMS_DAILY_LIMIT` caps the queued texts across every tenant (default 50). Critical texts are never capped.
   - Providers send at the same time.
@@ -149,4 +150,4 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Both services edit `policy_rules` and `overrides`. The service that makes a change applies it immediately. Each other replica, of both services, applies it at its next reload (`CONFIG_REFRESH_INTERVAL`, milestone 48c).
 - Traces, digests, MCP reads and explanations look at the newest 1000 events (finding F10, milestone 43). The Go service reads events of any age for them (milestones 43b and 43c).
 - Java refuses invalid UTF-8 in a request body as invalid JSON, where Go accepts it and replaces the bad bytes.
-- The SMTP provider has only had its failure path tested; Slack is tested against a local fake.
+- The SMTP, Novu and SNS providers have live checks (`mvn -Plive test`, milestone 49c). The owner has not run them yet. Slack is tested against a local fake.

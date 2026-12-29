@@ -379,7 +379,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `SLACK_API_URL` | **Tests only**; leave unset. Slack's API base (default `https://slack.com/api`). Only https on `slack.com` (or a subdomain) and http(s) on `localhost` or `127.0.0.1` (a fake Slack) are accepted, so the token can only go to Slack or the machine itself |
 | Attention budget (milestone 29) | `ATTENTION_BUDGET_PER_HOUR` | Standard interruptions per rolling hour (default `10`, `0` off); shared across replicas through `REDIS_URL` |
 | | `ATTENTION_ASYNC`, `ATTENTION_WORKER_INTERVAL` | Defer the attention step to a background worker (default off); poll interval (default `2s`) |
-| Email (milestone 32; Java since 41b) | `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID` | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email. `NOVU_API_URL` defaults to `https://api.novu.co` and must be http or https (both services refuse a bad value at start). `NOVU_WORKFLOW_ID` defaults to `attention-orchestration`. `NOVU_API_KEY` is a secret: never logged |
+| Email (milestone 32; Java since 41b) | `NOVU_API_KEY`, `NOVU_API_URL`, `NOVU_WORKFLOW_ID` | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email. `NOVU_API_URL` defaults to `https://api.novu.co` and must be http or https (both services refuse a bad value at start). `NOVU_WORKFLOW_ID` defaults to `attention-orchestration`. `NOVU_API_KEY` is a secret: never logged. A trigger counts only when Novu answers `acknowledged` with the status `processed`. Each other answer is a failed send |
 | | `SMTP_REQUIRE_STARTTLS` | `true` refuses to send mail over a plaintext connection |
 | Text messages through Amazon SNS (milestone 41c; Java since 41c) | `SMS_GATEWAY=sns`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | With `SMS_GATEWAY=sns`, set `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Without them, the service refuses to start. `AWS_SESSION_TOKEN` is optional. Set it only for temporary credentials. Role-based credentials are not supported. The keys and the token are secrets. Neither service logs or prints them. Java also refuses to start with a key or token that has a character outside printable ASCII. Real SNS is not checked in either service (finding F9, milestone 49) |
 | Span export (milestone 39c, both services) | `OTEL_EXPORTER_OTLP_ENDPOINT` | The collector's base URL, for example `http://jaeger:4318` (`/v1/traces` is added). Unset: nothing is exported. No user, password, query or fragment |
@@ -477,6 +477,15 @@ Claude Desktop, Cursor and other clients take the usual JSON:
 - Redeliver a ping from the GitHub webhook page to `https://<service>/webhooks/github`: first delivery is accepted (202), a redelivery of the same event answers `{"status":"duplicate"}` with 200.
 - `GET https://<service>/api/attention/status` with the API key shows the provider and a closed breaker.
 - `GET https://<service>/metrics` with the API key answers 200. The answer holds `# TYPE delivery_queue_jobs gauge`. If the `delivery_queue_jobs` line is missing, the queue read failed. See the runbook.
+
+### Delivery provider checks (milestone 49c)
+Before you rely on email, Novu or SNS, check them with real accounts. The checks send real messages and can cost money.
+
+- Adapter checks: Go tests with the build tag `live`, and the Java Maven profile `live`.
+- End-to-end check: `scripts/verify_delivery.py`.
+- The steps and the variables are in the runbook: [Check the delivery providers with real accounts](runbook.md#check-the-delivery-providers-with-real-accounts).
+
+A critical event is delivered inline on every configured channel. If one channel fails, the delivery fails in both services, and the sender sends the event again. A channel that accepted the first send then gets the message again.
 
 ### Managed PostgreSQL and Redis (milestone 49a)
 The repository holds the settings and the checks. Nobody has run them against a managed service yet. The [milestone record](milestones/milestone-49.md#phase-49a-managed-postgresql-and-redis) lists the owner actions.
