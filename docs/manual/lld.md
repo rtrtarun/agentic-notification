@@ -254,7 +254,7 @@ The allowed channels are the channels of the request (all five if it names none)
 
 ## 6. Data model
 
-`pkg/db/migrate.go` owns the schema. Each statement is idempotent and additive. The migration runs in one transaction under an advisory lock.
+`pkg/db/migrate.go` owns the schema. Each statement is idempotent and additive. The migration runs in one transaction under an advisory lock. `pkg/db/indexes.go` then builds the indexes of the large tables with `CREATE INDEX CONCURRENTLY`.
 
 ```mermaid
 erDiagram
@@ -407,7 +407,7 @@ stateDiagram-v2
 
 | Mechanism | Where | Effect |
 |---|---|---|
-| `pg_advisory_xact_lock` | `db.MigrateLocked` | Replicas migrate one at a time. |
+| `pg_try_advisory_xact_lock` | `db.MigrateLocked`, `db.BuildIndexes` | Replicas change the schema one at a time. |
 | `FOR UPDATE SKIP LOCKED` with a lease | delivery queue, attention worker | Several replicas share one queue. A stopped worker's job comes back when the lease ends. |
 | `ON CONFLICT (id) DO NOTHING` | events, feedback, tokens | A retry stores one row. |
 | A lock for each key | `appnotify/keylock.go` | Two requests with the same idempotency key in one process run one after the other. |

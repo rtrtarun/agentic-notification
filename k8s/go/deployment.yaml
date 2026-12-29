@@ -68,6 +68,14 @@ spec:
           capabilities:
             drop: ["ALL"]
         # /health is unauthenticated, so probes work without the API key.
+        # A first start after an upgrade can build indexes on large tables before it listens (milestone
+        # 49a). The startup probe allows 30 minutes, so the liveness probe does not stop the build.
+        startupProbe:
+          httpGet:
+            path: /health
+            port: http
+          periodSeconds: 10
+          failureThreshold: 180
         readinessProbe:
           httpGet:
             path: /health
