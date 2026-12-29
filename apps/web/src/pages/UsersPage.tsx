@@ -135,6 +135,7 @@ function Accounts() {
                           </button>
                           {u.disabled && <span className="status" data-state="warn"> {t('users.disabled')}</span>}
                           {u.status === 'rejected' && <span className="status" data-state="warn"> {t('users.rejected')}</span>}
+                          {u.emailVerified === false && <span className="status" data-state="warn"> {t('users.unverified')}</span>}
                           {u.status === 'pending' && <span className="status" data-state="warn"> {t('users.waiting')}</span>}
                         </td>
                       </tr>

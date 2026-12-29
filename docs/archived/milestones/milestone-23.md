@@ -80,6 +80,8 @@ Branch `fix/sso-email-verified`, Go only.
 
 **Decision made while building.** The claim speaks about the `email` claim only. When the service takes the email from `preferred_username`, the email is not verified.
 
+**`users.email_verified` (milestone 47a).** An account that SSO makes is verified. A link also marks an account as verified, if the account has no password. An unverified account with a password stays unverified. Another person can have set that password, so it must not start to work.
+
 **Effect.** A provider that does not send `email_verified` can sign in linked identities only. Microsoft Entra ID normally does not send it.
 
 **Not done.** Identity links that were made before the fix stay. Examine the table `user_identities` for links that you do not expect. The Java service gets the same checks with milestone 47c.

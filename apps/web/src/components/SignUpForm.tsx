@@ -5,6 +5,8 @@ import { useI18n } from '../lib/i18n/I18nContext'
 interface SignUpFormProps {
   client: AuthClient
   onBack: () => void
+  /** True if the service sends a link to verify the address. */
+  verify?: boolean
 }
 
 /**
@@ -12,7 +14,7 @@ interface SignUpFormProps {
  * anything until an admin approves it, and the answer never says whether the
  * email already had an account.
  */
-export function SignUpForm({ client, onBack }: SignUpFormProps) {
+export function SignUpForm({ client, onBack, verify }: SignUpFormProps) {
   const { t } = useI18n()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -52,7 +54,7 @@ export function SignUpForm({ client, onBack }: SignUpFormProps) {
           {t('signup.doneTitle')}
         </h1>
         <p className="lead-detail" role="status">
-          {t('signup.done')}
+          {t(verify ? 'signup.verify' : 'signup.done')}
         </p>
         <div className="form-actions">
           <button type="button" className="button button-primary" onClick={onBack}>

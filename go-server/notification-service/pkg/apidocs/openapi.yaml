@@ -1095,7 +1095,7 @@ paths:
       responses:
         '200': {description: Signed in. The session cookie is set.}
         '401': {description: The email or the password is not correct.}
-        '403': {description: 'The account is pending or rejected. The body has code pending or rejected.'}
+        '403': {description: 'The account is unverified, pending or rejected. The body has code unverified, pending or rejected.'}
   /api/auth/signup:
     post:
       tags: [Accounts]
@@ -1117,6 +1117,91 @@ paths:
         '201': {description: The account is pending.}
         '400': {$ref: '#/components/responses/BadRequest'}
         '404': {description: Sign-up is off.}
+  /api/auth/password-reset:
+    post:
+      tags: [Accounts]
+      summary: Ask for a password reset link (Go only)
+      description: Needs CONSOLE_URL and an email provider. The mail is sent after the answer.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: {type: string, format: email}
+      responses:
+        '202': {description: Requested. The answer is the same for every email.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {description: Password reset is not configured.}
+  /api/auth/password-reset/confirm:
+    post:
+      tags: [Accounts]
+      summary: Set a new password with a reset link (Go only)
+      description: The link works once, for 30 minutes. All sessions of the person end.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '204': {description: The password is changed.}
+        '400': {description: 'The link is invalid or has expired, or the password breaks the rules.'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {description: Password reset is not configured.}
+  /api/auth/verify-email:
+    post:
+      tags: [Accounts]
+      summary: Verify an email address with its link (Go only)
+      description: The link works once, for 48 hours.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string}
+      responses:
+        '204': {description: The address is verified.}
+        '400': {description: 'The link is invalid or has expired.'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {description: Email verification is off.}
+  /api/auth/verify-email/resend:
+    post:
+      tags: [Accounts]
+      summary: Ask for a new verification link (Go only)
+      description: Needs AUTH_EMAIL_VERIFICATION=required.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: {type: string, format: email}
+      responses:
+        '202': {description: Requested. The answer is the same for every email.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {description: Email verification is off.}
   /api/auth/oidc/start:
     get:
       tags: [Accounts]
