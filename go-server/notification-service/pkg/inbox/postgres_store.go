@@ -13,21 +13,39 @@ import (
 )
 
 // PostgresStore answers inbox queries in SQL, over events joined with
-// notification_state. Every query keeps to tenant 'default'.
+// notification_state. Every query keeps to the store's workspace tenant.
 type PostgresStore struct {
 	db    SQLExecutor
 	state *PostgresRepository
+	// tenant is the workspace. NewPostgresStore sets event.DefaultTenant.
+	tenant string
 }
 
-// NewPostgresStore builds a PostgresStore on db.
+// NewPostgresStore builds a PostgresStore on db for the console workspace.
 func NewPostgresStore(db SQLExecutor) *PostgresStore {
-	return &PostgresStore{db: db, state: NewPostgresRepository(db)}
+	return &PostgresStore{db: db, state: NewPostgresRepository(db), tenant: event.DefaultTenant}
 }
 
-// visibleFrom is the set every inbox query starts from: the console workspace's
-// events with their state, deleted notifications left out.
-const visibleFrom = ` FROM events e LEFT JOIN notification_state s ON s.event_id = e.id
-	WHERE e.tenant_id = 'default' AND s.deleted_at IS NULL`
+// ForTenant returns a store on the same database for workspace tenantID: event.DefaultTenant
+// or a hosted tenant id (event.IsHostedTenant).
+func (p *PostgresStore) ForTenant(tenantID string) (*PostgresStore, error) {
+	state, err := p.state.ForTenant(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return &PostgresStore{db: p.db, state: state, tenant: tenantID}, nil
+}
+
+// visibleFrom is the set every inbox query starts from: the workspace's events
+// with their state, deleted notifications left out.
+func (p *PostgresStore) visibleFrom() string {
+	return visibleFrom(p.tenant)
+}
+
+func visibleFrom(tenant string) string {
+	return ` FROM events e LEFT JOIN notification_state s ON s.event_id = e.id
+	WHERE e.tenant_id = ` + pq.QuoteLiteral(tenant) + ` AND s.deleted_at IS NULL`
+}
 
 // recordColumns is the column list scanRecords reads. The payload is not selected.
 const recordColumns = `e.id, e.source, e.event_type, e.repository, e.attention_class,
@@ -178,7 +196,7 @@ func (p *PostgresStore) Page(ctx context.Context, q Query) (Page, error) {
 	}
 	var total int64
 	if ok {
-		if err := p.one(ctx, `SELECT COUNT(*)`+visibleFrom+where, args, &total); err != nil {
+		if err := p.one(ctx, `SELECT COUNT(*)`+p.visibleFrom()+where, args, &total); err != nil {
 			return Page{}, fmt.Errorf("count notifications: %w", err)
 		}
 	}
@@ -188,7 +206,7 @@ func (p *PostgresStore) Page(ctx context.Context, q Query) (Page, error) {
 	}
 	// One row more than the page shows whether older matches follow.
 	args = append(args, int64(size)+1, offset)
-	records, err := p.records(ctx, `SELECT `+recordColumns+visibleFrom+where+
+	records, err := p.records(ctx, `SELECT `+recordColumns+p.visibleFrom()+where+
 		fmt.Sprintf(` ORDER BY %s LIMIT $%d OFFSET $%d`, orderBy(q.Sort), len(args)-1, len(args)), args...)
 	if err != nil {
 		return Page{}, fmt.Errorf("list notifications: %w", err)
@@ -214,7 +232,8 @@ func items(records []Record, repeats map[string]int) []Item {
 
 // countsQuery is one aggregate over the visible notifications. A live row is
 // neither archived nor a merged repeat.
-const countsQuery = `SELECT
+func countsQuery(visible string) string {
+	return `SELECT
 	COUNT(*) FILTER (WHERE live),
 	COUNT(*) FILTER (WHERE live AND unread),
 	COUNT(*) FILTER (WHERE live AND level = 'critical'),
@@ -230,7 +249,8 @@ FROM (SELECT
 	s.archived_at IS NULL AND (e.merged_into IS NULL OR e.merged_into = '') AS live,
 	s.read_at IS NULL AND (s.snoozed_until IS NULL OR s.snoozed_until <= $1::timestamptz) AS unread,
 	` + levelExpr + ` AS level,
-	` + outcomeExpr + ` AS outcome` + visibleFrom + `) v`
+	` + outcomeExpr + ` AS outcome` + visible + `) v`
+}
 
 // Counts implements Store.
 func (p *PostgresStore) Counts(ctx context.Context, now time.Time) (Counts, error) {
@@ -239,7 +259,7 @@ func (p *PostgresStore) Counts(ctx context.Context, now time.Time) (Counts, erro
 	for i := range n {
 		dest[i] = &n[i]
 	}
-	if err := p.one(ctx, countsQuery, []any{now}, dest...); err != nil {
+	if err := p.one(ctx, countsQuery(p.visibleFrom()), []any{now}, dest...); err != nil {
 		return Counts{}, fmt.Errorf("count notification tabs: %w", err)
 	}
 	return Counts{
@@ -253,7 +273,7 @@ func (p *PostgresStore) Find(ctx context.Context, id string) (Record, error) {
 	if !event.Storable(id) {
 		return Record{}, ErrNotFound
 	}
-	records, err := p.records(ctx, `SELECT `+recordColumns+visibleFrom+` AND e.id = $1`, id)
+	records, err := p.records(ctx, `SELECT `+recordColumns+p.visibleFrom()+` AND e.id = $1`, id)
 	if err != nil {
 		return Record{}, fmt.Errorf("find notification: %w", err)
 	}
@@ -266,7 +286,7 @@ func (p *PostgresStore) Find(ctx context.Context, id string) (Record, error) {
 // relatedQuery finds the newest events that share the thread, the dedup key or the
 // repository of self, as a UNION of one bounded index probe each. It returns an empty
 // query when self shares nothing.
-func relatedQuery(self event.Event) (string, []any) {
+func relatedQuery(visible string, self event.Event) (string, []any) {
 	args := []any{self.ID}
 	var probes []string
 	for _, probe := range []struct{ column, value string }{
@@ -277,12 +297,12 @@ func relatedQuery(self event.Event) (string, []any) {
 		}
 		args = append(args, probe.value)
 		probes = append(probes, fmt.Sprintf(`(SELECT e.id, e.created_at%s AND e.id <> $1 AND e.%s = $%d ORDER BY %s LIMIT %d)`,
-			visibleFrom, probe.column, len(args), newestOrder, maxRelated))
+			visible, probe.column, len(args), newestOrder, maxRelated))
 	}
 	if len(probes) == 0 {
 		return "", nil
 	}
-	return `SELECT ` + recordColumns + visibleFrom + ` AND e.id IN (SELECT r.id FROM (` +
+	return `SELECT ` + recordColumns + visible + ` AND e.id IN (SELECT r.id FROM (` +
 		strings.Join(probes, " UNION ") +
 		fmt.Sprintf(`) r ORDER BY r.created_at DESC, r.id COLLATE "C" DESC LIMIT %d) ORDER BY %s`, maxRelated, newestOrder), args
 }
@@ -298,7 +318,7 @@ func (p *PostgresStore) Get(ctx context.Context, id string) (Detail, error) {
 		return Detail{}, fmt.Errorf("read notification trail: %w", err)
 	}
 	var related []Record
-	if query, args := relatedQuery(self.Event); query != "" {
+	if query, args := relatedQuery(p.visibleFrom(), self.Event); query != "" {
 		if related, err = p.records(ctx, query, args...); err != nil {
 			return Detail{}, fmt.Errorf("find related notifications: %w", err)
 		}
@@ -313,16 +333,18 @@ func (p *PostgresStore) Get(ctx context.Context, id string) (Detail, error) {
 // markAllReadQuery writes every unread row in one statement. The condition on the
 // update leaves a row alone that another request read, archived or deleted meanwhile.
 // The order makes two concurrent runs lock rows in the same sequence.
-const markAllReadQuery = `INSERT INTO notification_state (event_id, read_at, updated_at)
-	SELECT e.id, $1::timestamptz, $1::timestamptz` + visibleFrom + ` AND s.read_at IS NULL AND s.archived_at IS NULL
+func markAllReadQuery(visible string) string {
+	return `INSERT INTO notification_state (event_id, read_at, updated_at)
+	SELECT e.id, $1::timestamptz, $1::timestamptz` + visible + ` AND s.read_at IS NULL AND s.archived_at IS NULL
 	ORDER BY e.id
 	ON CONFLICT (event_id) DO UPDATE SET read_at = EXCLUDED.read_at, updated_at = EXCLUDED.updated_at
 	WHERE notification_state.read_at IS NULL AND notification_state.archived_at IS NULL
 		AND notification_state.deleted_at IS NULL`
+}
 
 // MarkAllRead implements Store.
 func (p *PostgresStore) MarkAllRead(ctx context.Context, now time.Time) (int, error) {
-	res, err := p.db.ExecContext(ctx, markAllReadQuery, now)
+	res, err := p.db.ExecContext(ctx, markAllReadQuery(p.visibleFrom()), now)
 	if err != nil {
 		return 0, fmt.Errorf("mark all notifications read: %w", err)
 	}
@@ -344,7 +366,7 @@ func (p *PostgresStore) repeats(ctx context.Context, records []Record) (map[stri
 		ids[i] = rec.Event.ID
 	}
 	rows, err := p.db.QueryContext(ctx, `SELECT merged_into, COUNT(*) FROM events
-		WHERE tenant_id = 'default' AND merged_into = ANY($1) GROUP BY merged_into`, pq.Array(ids))
+		WHERE tenant_id = `+pq.QuoteLiteral(p.tenant)+` AND merged_into = ANY($1) GROUP BY merged_into`, pq.Array(ids))
 	if err != nil {
 		return nil, fmt.Errorf("count repeats: %w", err)
 	}

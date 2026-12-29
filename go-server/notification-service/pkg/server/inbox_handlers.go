@@ -74,7 +74,7 @@ func (s *Server) inboxList(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
 		return
 	}
-	page, err := s.inbox.List(r.Context(), q)
+	page, err := s.inboxFor(r.Context()).List(r.Context(), q)
 	if err != nil {
 		s.inboxFailed(w, r, "list notifications", err)
 		return
@@ -87,7 +87,7 @@ func (s *Server) inboxMarkAllRead(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, http.MethodPost)
 		return
 	}
-	n, err := s.inbox.MarkAllRead(r.Context())
+	n, err := s.inboxFor(r.Context()).MarkAllRead(r.Context())
 	if err != nil {
 		s.inboxFailed(w, r, "mark all read", err)
 		return
@@ -116,7 +116,7 @@ func (s *Server) inboxBulk(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
 		return
 	}
-	results, err := s.inbox.Bulk(r.Context(), req.IDs, action)
+	results, err := s.inboxFor(r.Context()).Bulk(r.Context(), req.IDs, action)
 	if err != nil {
 		s.inboxFailed(w, r, "bulk action", err)
 		return
@@ -133,7 +133,7 @@ type patchRequest struct {
 func (s *Server) inboxItem(w http.ResponseWriter, r *http.Request, id string) {
 	switch r.Method {
 	case http.MethodGet:
-		detail, err := s.inbox.Get(r.Context(), id)
+		detail, err := s.inboxFor(r.Context()).Get(r.Context(), id)
 		if err != nil {
 			s.inboxFailed(w, r, "get notification", err)
 			return
@@ -159,7 +159,7 @@ func (s *Server) inboxItem(w http.ResponseWriter, r *http.Request, id string) {
 			actions = append(actions, inbox.Action{Type: inbox.ActionPriority, Priority: inbox.Level(*req.Priority)})
 		}
 		for _, a := range actions {
-			if err := s.inbox.Apply(r.Context(), id, a); err != nil {
+			if err := s.inboxFor(r.Context()).Apply(r.Context(), id, a); err != nil {
 				s.inboxFailed(w, r, "update notification", err)
 				return
 			}
@@ -169,7 +169,7 @@ func (s *Server) inboxItem(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		s.respondWithDetail(w, r, id)
 	case http.MethodDelete:
-		if err := s.inbox.Apply(r.Context(), id, inbox.Action{Type: inbox.ActionDelete}); err != nil {
+		if err := s.inboxFor(r.Context()).Apply(r.Context(), id, inbox.Action{Type: inbox.ActionDelete}); err != nil {
 			s.inboxFailed(w, r, "delete notification", err)
 			return
 		}
@@ -210,7 +210,7 @@ func (s *Server) inboxAction(w http.ResponseWriter, r *http.Request, id, name st
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "not found"})
 		return
 	}
-	if err := s.inbox.Apply(r.Context(), id, action); err != nil {
+	if err := s.inboxFor(r.Context()).Apply(r.Context(), id, action); err != nil {
 		s.inboxFailed(w, r, name, err)
 		return
 	}
@@ -218,7 +218,7 @@ func (s *Server) inboxAction(w http.ResponseWriter, r *http.Request, id, name st
 }
 
 func (s *Server) respondWithDetail(w http.ResponseWriter, r *http.Request, id string) {
-	detail, err := s.inbox.Get(r.Context(), id)
+	detail, err := s.inboxFor(r.Context()).Get(r.Context(), id)
 	if err != nil {
 		s.inboxFailed(w, r, "get notification", err)
 		return

@@ -1,6 +1,9 @@
 package event
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 type DecisionState struct {
 	Status       string  `json:"status"`
@@ -76,3 +79,31 @@ const (
 	// DecisionSending marks an event whose inline delivery is in progress (see the Reserve method).
 	DecisionSending = "sending"
 )
+
+// hostedTenantChars is the length of a hosted tenant id after its "~".
+const hostedTenantChars = 26
+
+// IsHostedTenant reports whether id has the form of the console tenant of a hosted workspace:
+// "~" and 26 lowercase base32 characters (pkg/orgs makes them). Such an id is never a valid
+// external tenant id and is never DefaultTenant.
+func IsHostedTenant(id string) bool {
+	if len(id) != 1+hostedTenantChars || id[0] != '~' {
+		return false
+	}
+	for _, c := range id[1:] {
+		if (c < 'a' || c > 'z') && (c < '2' || c > '7') {
+			return false
+		}
+	}
+	return true
+}
+
+// ErrNotAWorkspace is the error of ForTenant for an id that is not DefaultTenant and not a hosted tenant.
+var ErrNotAWorkspace = errors.New("not a workspace tenant")
+
+func checkWorkspaceTenant(id string) error {
+	if id == DefaultTenant || IsHostedTenant(id) {
+		return nil
+	}
+	return ErrNotAWorkspace
+}

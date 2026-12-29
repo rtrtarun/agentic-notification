@@ -46,9 +46,9 @@ func TestPostgresReportQueriesUseTheirIndexes(t *testing.T) {
 		name, index, query string
 		args               []any
 	}{
-		{"steps", "events_trace", traceStepsQuery, []any{pq.Array([]string{"run000100"})}},
-		{"held", "events_held_idx", heldQuery, []any{time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), 501}},
-		{"last of a source", "events_", sourceLastQuery, []any{"github"}},
+		{"steps", "events_trace", traceStepsQuery(NewPostgresRepository(nil).inTenant()), []any{pq.Array([]string{"run000100"})}},
+		{"held", "events_held_idx", heldQuery(NewPostgresRepository(nil).inTenant()), []any{time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), 501}},
+		{"last of a source", "events_", sourceLastQuery(NewPostgresRepository(nil).inTenant()), []any{"github"}},
 	} {
 		rows, err := conn.QueryContext(ctx, `EXPLAIN `+c.query, c.args...)
 		if err != nil {

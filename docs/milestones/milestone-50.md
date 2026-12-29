@@ -9,7 +9,7 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 | 50a | Event replay | Go, console | not started |
 | 50b | Agent registry | Go, console | built, awaiting review |
 | 50c | Hosted tenancy foundation | Go; Java refusal | 50c-lite built, awaiting review |
-| 50d | Workspace console, reads | Go | not started |
+| 50d | Workspace console, reads | Go | 50d-lite built, awaiting review |
 | 50e | Channels and secrets for each workspace | Go | not started |
 | 50f | Workspace console, writes | Go | not started |
 | 50g | Organisation lifecycle, usage metering, soft plan limits | Go | not started |
@@ -21,10 +21,30 @@ The owner wants people to sign up and use the hosted service with their own data
 
 | Step | Scope | Plan phase | Status |
 |---|---|---|---|
-| 1 | Workspaces and a key for each workspace | 50c-lite | built, awaiting review |
-| 2 | Console reads for the workspace of the caller | 50d | not started |
+| 1 | Workspaces and a key for each workspace | 50c-lite | merged (#115) |
+| 2 | Console reads for the workspace of the caller | 50d-lite | built, awaiting review |
 | 3 | Open sign-up with Google; each new account gets a workspace; account cap | 50d, 50g | not started |
 | 4 | Inbox actions and the pipeline for a hosted workspace | 50f | not started |
+
+## Phase 50d-lite: a workspace reads only its own data
+
+### What was built
+
+- **Views for each workspace.** `ForTenant` on the event repositories and the inbox stores gives a view on the same store. The view's reads see only one tenant. The PostgreSQL view puts the tenant in the SQL as a quoted literal. The tenant must be `default` or a hosted id (`~` and 26 lowercase base32 characters), else `ForTenant` gives an error.
+- **Reads for a workspace key.** `serveWorkspace` builds the views of the key's tenant for each request. The handlers read through `eventsFor`, `inboxFor` and `insightsFor`. Other principals get the deployment's own stores, so their behaviour does not change.
+- **Allowed routes.** `workspaceRoute` allows `GET` and `HEAD` on `/api/workspace`, `/events`, `/api/events`, `/api/traces`, `/api/traces/{id}`, `/api/notifications`, `/api/notifications/{id}` and `/api/analytics`. Each write and each other route answers `403 not available for hosted workspaces yet`.
+- **Guard against a missed literal.** `TestNoNewDefaultTenantFilters` counts the SQL filters on `'default'` in each file. A new filter fails the test.
+
+### Differences from the plan for 50d
+
+- No memberships and no tenant on the session yet. They come with sign-up (step 3), because only a workspace key reaches a workspace now.
+- No tenant on `audit_log` yet. The audit screen is closed to workspaces.
+- Not open to workspaces yet: the live stream, activity, digests, deliveries, audit, learning, rules and agents. The console still loads its lists without the stream, but its live status shows "retrying".
+
+### Tests
+
+- Unit: `workspaceContract` on the memory events, the memory inbox isolation, `workspaceRoute`, and the HTTP test with two workspaces and the deployment.
+- Integration (CI): `workspaceContract` and the inbox isolation on PostgreSQL, and the HTTP test with two workspaces on PostgreSQL. Each one failed when the view read tenant `default`.
 
 ## Phase 50c-lite: workspaces and a key for each workspace
 

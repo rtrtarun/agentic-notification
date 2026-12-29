@@ -20,10 +20,28 @@ type SQLExecutor interface {
 
 type PostgresRepository struct {
 	queryer SQLExecutor
+	// tenant is the workspace that the console reads (List, Get, GetMany, Page and the
+	// ReportReader) see. NewPostgresRepository sets DefaultTenant.
+	tenant string
 }
 
 func NewPostgresRepository(queryer SQLExecutor) *PostgresRepository {
-	return &PostgresRepository{queryer: queryer}
+	return &PostgresRepository{queryer: queryer, tenant: DefaultTenant}
+}
+
+// ForTenant returns a repository on the same database whose console reads see only the events
+// of workspace tenantID. tenantID is DefaultTenant or a hosted tenant id (IsHostedTenant).
+func (r *PostgresRepository) ForTenant(tenantID string) (*PostgresRepository, error) {
+	if err := checkWorkspaceTenant(tenantID); err != nil {
+		return nil, err
+	}
+	return &PostgresRepository{queryer: r.queryer, tenant: tenantID}, nil
+}
+
+// inTenant is the SQL condition that keeps a console read to the repository's workspace. The
+// tenant is DefaultTenant or a checked hosted id, and QuoteLiteral escapes it.
+func (r *PostgresRepository) inTenant() string {
+	return `tenant_id = ` + pq.QuoteLiteral(r.tenant)
 }
 
 // Save stores the event once; a repeated id changes nothing, except that a reservation whose
@@ -134,7 +152,7 @@ const eventColumns = `id, source, event_type, repository,
 	payload, dedup_key, thread_id, merged_into, created_at, trace_id, parent_event_id, agent_name`
 
 func (r *PostgresRepository) List(ctx context.Context) ([]Event, error) {
-	rows, err := r.queryer.QueryContext(ctx, `SELECT `+eventColumns+` FROM events WHERE tenant_id = 'default' ORDER BY created_at DESC, id DESC LIMIT $1`, DefaultListLimit)
+	rows, err := r.queryer.QueryContext(ctx, `SELECT `+eventColumns+` FROM events WHERE `+r.inTenant()+` ORDER BY created_at DESC, id DESC LIMIT $1`, DefaultListLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +174,7 @@ func (r *PostgresRepository) Get(ctx context.Context, id string) (Event, error) 
 	if !Storable(id) {
 		return Event{}, ErrNotFound
 	}
-	rows, err := r.queryer.QueryContext(ctx, `SELECT `+eventColumns+` FROM events WHERE tenant_id = 'default' AND id = $1`, id)
+	rows, err := r.queryer.QueryContext(ctx, `SELECT `+eventColumns+` FROM events WHERE `+r.inTenant()+` AND id = $1`, id)
 	if err != nil {
 		return Event{}, fmt.Errorf("get event: %w", err)
 	}
@@ -177,7 +195,7 @@ func (r *PostgresRepository) GetMany(ctx context.Context, ids []string) ([]Event
 	for len(wanted) > 0 {
 		n := min(len(wanted), getManyChunk)
 		rows, err := r.queryer.QueryContext(ctx,
-			`SELECT `+eventColumns+` FROM events WHERE tenant_id = 'default' AND id = ANY($1)`, pq.Array(wanted[:n]))
+			`SELECT `+eventColumns+` FROM events WHERE `+r.inTenant()+` AND id = ANY($1)`, pq.Array(wanted[:n]))
 		if err != nil {
 			return nil, fmt.Errorf("get events: %w", err)
 		}
@@ -198,7 +216,7 @@ func (r *PostgresRepository) Page(ctx context.Context, q PageQuery) ([]Event, bo
 	if limit == 0 || !Storable(q.TraceID) {
 		return nil, false, nil
 	}
-	query, args := pageStatement(q, limit)
+	query, args := pageStatement(r.inTenant(), q, limit)
 	rows, err := r.queryer.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, false, fmt.Errorf("page events: %w", err)
@@ -215,8 +233,8 @@ func (r *PostgresRepository) Page(ctx context.Context, q PageQuery) ([]Event, bo
 
 // pageStatement builds the query of one page. It asks for one row more than limit, which is how
 // Page knows whether older events remain.
-func pageStatement(q PageQuery, limit int) (string, []any) {
-	query := `SELECT ` + eventColumns + ` FROM events WHERE tenant_id = 'default'`
+func pageStatement(inTenant string, q PageQuery, limit int) (string, []any) {
+	query := `SELECT ` + eventColumns + ` FROM events WHERE ` + inTenant
 	var args []any
 	if q.TraceID != "" {
 		args = append(args, q.TraceID)

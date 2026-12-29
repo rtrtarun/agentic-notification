@@ -126,7 +126,7 @@ What the web console reads and changes.
 | `GET /api/orgs/{id}/keys` | operator | `{keys:[...]}` with no secrets. 403, 404 |
 | `DELETE /api/orgs/{id}/keys/{keyId}` | operator, CSRF | Revokes the key at once. 204, 403, 404 |
 
-An operator is the `API_KEY` of the environment or an admin of the deployment. A workspace key (`ak_...`) reaches only `GET /api/workspace` now. Each other route answers `403 not available for hosted workspaces yet`.
+An operator is the `API_KEY` of the environment or an admin of the deployment. A workspace key (`ak_...`) can read `GET /api/workspace`, `/events`, `/api/events`, `/api/traces`, `/api/traces/{id}`, `/api/notifications`, `/api/notifications/{id}` and `/api/analytics` (milestone 50d-lite). Each one answers only with the rows of the workspace, and the id of another workspace's row answers 404. Each write and each other route answers `403 not available for hosted workspaces yet`.
 
 ## Agents
 
