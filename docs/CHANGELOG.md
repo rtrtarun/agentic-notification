@@ -3,6 +3,9 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Deploy to Render button (`docs/deploy-to-render`). No service change.
+  - New `render.yaml` Blueprint at the repository root. It runs the published Go image `0.40.0` on Render's free plan. You give your own PostgreSQL URL (Neon direct host) and the first admin. Render makes `API_KEY` and `GITHUB_WEBHOOK_SECRET`. `CORS_ALLOWED_ORIGINS` allows the hosted console, and `AUTH_COOKIE_SAMESITE` is `none`. Auto-deploy is off.
+  - New README section "Use it with your own events": the button and five steps to connect the hosted console to your own copy.
 - Privacy policy for the console app (`docs/store-privacy`). No code change.
   - New page `docs/privacy.md`. It says what the console keeps on the device, what it sends when you connect a service, and that it has no ads, analytics or tracking. App stores ask for this page.
   - The documentation menu and the README link to it.

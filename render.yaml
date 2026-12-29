@@ -1,0 +1,35 @@
+# Render Blueprint for the "Deploy to Render" button in the README.
+# It runs the published Go service image on Render's free plan.
+# The database is your own PostgreSQL: Render's free database is deleted
+# after 30 days, so the README suggests a free Neon database instead.
+services:
+  - type: web
+    name: attention-service
+    runtime: image
+    image:
+      url: ghcr.io/rtrtarun/agentic-notification/notification-service:0.40.0
+    plan: free
+    healthCheckPath: /health
+    # A push to this repository must not redeploy every copy made with the button.
+    autoDeployTrigger: "off"
+    envVars:
+      # Neon direct host, with sslmode=require&binary_parameters=yes (see docs/deployment.md).
+      - key: DATABASE_URL
+        sync: false
+      # The email and password of your first admin. The password needs 12 characters or more.
+      - key: AUTH_BOOTSTRAP_EMAIL
+        sync: false
+      - key: AUTH_BOOTSTRAP_PASSWORD
+        sync: false
+      # Key for /notify, /events and the /v1 API. Render makes a random value.
+      - key: API_KEY
+        generateValue: true
+      # Secret for GitHub webhooks. Copy it from Render into the GitHub webhook settings.
+      - key: GITHUB_WEBHOOK_SECRET
+        generateValue: true
+      # Lets the hosted console at rtrtarun.github.io sign in to your copy.
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://rtrtarun.github.io
+      # The console and your copy are on different sites, so the session cookie needs SameSite=None.
+      - key: AUTH_COOKIE_SAMESITE
+        value: none

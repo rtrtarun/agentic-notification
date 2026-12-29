@@ -53,6 +53,23 @@ The last command answers in plain words, for example: *"It was held for your dig
 
 To connect real channels (Slack, email, SMS), a database and your AI agents, continue with [Getting started](#getting-started).
 
+## Use it with your own events (free, about 10 minutes)
+
+The demo uses sample data. To use the console with your own events, run your own copy of the service. It is free, and your events stay in your own database.
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/rtrtarun/agentic-notification)
+
+1. Make a free PostgreSQL database at [Neon](https://neon.tech). Copy its connection string for the **direct** host (no `-pooler` in the name), and add `&binary_parameters=yes` to the end. It must also have `sslmode=require`.
+2. Select **Deploy to Render** above and sign in to Render (free). Fill in three values:
+   - `DATABASE_URL`: the Neon connection string from step 1.
+   - `AUTH_BOOTSTRAP_EMAIL`: your email. It becomes the first admin account.
+   - `AUTH_BOOTSTRAP_PASSWORD`: a password of 12 characters or more.
+3. Wait until Render shows the service as live, and copy its address, for example `https://attention-service-xxxx.onrender.com`.
+4. Open the [console](https://rtrtarun.github.io/agentic-notification/console/), select **Connect your service**, then **Advanced: change the service or use an API key**, paste your address, and sign in with the email and password from step 2.
+5. Send events: point a GitHub webhook at `https://<your address>/webhooks/github` with the `GITHUB_WEBHOOK_SECRET` that Render made (the service's **Environment** tab), or send events from your code (see [Usage examples](#usage-examples)).
+
+A free Render service sleeps after 15 minutes with no requests, so the first request after that takes about a minute. Safari and strict privacy settings can block the sign-in cookie between the two sites. If sign-in returns to the same page, use the `API_KEY` from the Render **Environment** tab in the Advanced settings instead. Each copy has one workspace: give accounts only to people who may see all its events.
+
 > **Documentation site:** <https://rtrtarun.github.io/agentic-notification/>, built from [`docs/`](docs/README.md).
 
 ---
