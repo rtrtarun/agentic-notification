@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/agentpulse/notification-service/pkg/delivery"
@@ -99,5 +101,39 @@ func TestCriticalEmailFallsBackToSMTPWhenNovuFails(t *testing.T) {
 				t.Fatalf("saved = %d, log status = %s", len(saved), log[0].Status)
 			}
 		})
+	}
+}
+
+// Novu answers 201 also for a workflow that it does not run. A critical email must then go out
+// through SMTP in the same request, and without SMTP the delivery must fail.
+func TestCriticalEmailIsSentInlineWhenNovuDoesNotProcessTheTrigger(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"data":{"acknowledged":true,"status":"trigger_not_active"}}`)
+	}))
+	defer srv.Close()
+	novu, err := delivery.NewNovuProvider(srv.URL, "k", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	smtp := &emailStub{name: "smtp"}
+	p, repo, _ := fallbackPipeline(novu, smtp)
+	result, err := p.Handle(context.Background(), prEvt("evt-1"))
+	if err != nil || result.DecisionState.Status != event.DecisionSent || len(smtp.sent) != 1 {
+		t.Fatalf("err = %v, result = %+v, smtp sends = %d", err, result.DecisionState, len(smtp.sent))
+	}
+	wantState(t, repo, "evt-1", event.ReservationDone)
+
+	p, repo, store := fallbackPipeline(novu, &emailStub{name: "smtp", err: errors.New("smtp down")})
+	if _, err := p.Handle(context.Background(), prEvt("evt-2")); err == nil {
+		t.Fatal("a delivery that reached nobody must fail")
+	}
+	saved, err := repo.List(context.Background())
+	if err != nil || len(saved) != 0 {
+		t.Fatalf("saved = %d, err = %v", len(saved), err)
+	}
+	if log := jobs(t, store); len(log) != 1 || !log[0].Direct || log[0].Status != delivery.StatusDead {
+		t.Fatalf("delivery log = %+v", log)
 	}
 }

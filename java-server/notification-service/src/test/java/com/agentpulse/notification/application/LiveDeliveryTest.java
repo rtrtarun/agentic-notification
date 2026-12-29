@@ -59,9 +59,13 @@ class LiveDeliveryTest {
     }
 
     @Test
-    void novuRefusesAnUnknownWorkflowAsPermanent() {
-        // Novu can answer 2xx and then not run the workflow. Then this test fails: record a finding.
-        assertPermanent(env("LIVE_NOVU_API_KEY"), "live-check-no-such-workflow");
+    void novuDoesNotCountAnUnknownWorkflowAsSent() {
+        // Novu can answer 2xx and then not run the workflow. That failure is not permanent.
+        NotificationProvider provider = novu(env("LIVE_NOVU_API_KEY"), "live-check-no-such-workflow");
+        Targets targets = emailTargets();
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> provider.send(notification("Live check: must not arrive", targets)));
+        assertNotQuoted(e, env("LIVE_NOVU_API_KEY"), env("LIVE_EMAIL_TO"));
     }
 
     @Test

@@ -193,14 +193,27 @@ This pull request has the repository part only. No real provider was called.
 - Docs: `runbook.md` (the steps), `deployment.md`, `configuration.md`, the package READMEs and `java-service.md`.
 
 ### Decisions made while building
-- **No delivery code changed.** The plan asks for error mapping for each real error. No real error is seen yet.
-- **No new contract file.** The behaviour of the services did not change.
+- **One delivery change: the Novu reply check** (decision N1). The other providers did not change.
+- **No new contract file.** The shared fixture `contract/providers/novu-trigger.json` has the new reply cases.
 - **The live tests use `LIVE_*` variables, not the service settings.** A shell with service settings cannot start a real send by accident.
 - **The script sends only with `--send`.**
 - **No Mailpit profile.** Decision D2 allows it, but the plan of 49c does not name it. A local mail catcher does not prove a real provider.
 
 ### Difference from the plan
 The plan says that Go counts a critical event as sent when one channel succeeds. The code does not do that. Since milestone 35, both services fail the delivery when one channel fails. The live tests and the docs follow the code. `architecture.md` and `manual/flows.md` are corrected.
+
+### Owner decisions (2026-12-28)
+
+| # | Decision | Result in this pull request |
+|---|---|---|
+| N1 | Do not wait for the live test. Novu returns 201 also when the workflow fails. Both services must read the reply. | A trigger counts only when `data.acknowledged` is true and `data.status` is `processed`. Each other reply fails the send, with the status in the error |
+| N2 | 5 tries for a number that SNS does not accept are permitted for now. | No change |
+| N3 | CI must compile the live tests. | The job `go-service` runs `go vet -tags live ./...` |
+| N4 | A critical delivery fails when one channel fails. This is correct. | The corrections in `architecture.md` and `manual/flows.md` stay |
+
+**Choice made for N1:** a reply that is not `processed` is not a permanent failure. Novu sent nothing, so a new try is safe, and the operator can activate the workflow. A reply that cannot be read, or that is larger than 64 KiB, also fails the send, with `status unknown`. An error takes a status from the reply only if it has the form `[a-z_]{1,64}`, so no address can get into a log. The limit of 10 seconds includes the reply.
+
+**Risk:** if Novu runs a workflow but its reply does not arrive, the send counts as failed. The fallback or a new try can then send the email a second time.
 
 ### Database changes
 None.
@@ -234,11 +247,11 @@ None.
 Finding F9 stays open for these providers until the table is complete.
 
 ### To check in the real run
-- **Novu can answer 2xx and then not run the workflow** (for example, an unknown or inactive workflow). Both services read the status code only. The unknown-workflow test fails if Novu does this. Then SMTP is not used as the fallback, and the email is lost without an error. This is not confirmed.
-- **SNS has no permanent status.** Both services try again after each status that is not 2xx, for example for a number that is not verified.
+- **The Novu reply.** Check that a real trigger gives `acknowledged` true and `processed`. If it does not, each email goes to the fallback.
+- **SNS has no permanent status.** Both services try again after each status that is not 2xx, for example for a number that is not verified (decision N2).
 
 ### Tests
-- **Unit:** no new test. No delivery code changed.
+- **Unit:** the fixture reply cases and the size limit, in Go and Java. Java also tests a reply that stalls.
 - **Live:** skipped, because no real account is set. The script and the Go Novu test ran against local fakes on 2026-12-28.
-- **Critical path:** each live test group sends a critical event through the pipeline. The existing tests of the inline path still pass.
-- **Contract:** unchanged.
+- **Critical path:** a critical event goes to SMTP inline when Novu answers `trigger_not_active`, in Go and Java. Without SMTP, the Go delivery fails and the sender tries again. Each live test group also sends a critical event.
+- **Contract:** `contract/providers/novu-trigger.json` has `okReply` and `replies`. Both services run them.

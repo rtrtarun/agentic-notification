@@ -185,6 +185,9 @@ Preferences (Preferences screen, `GET`/`PUT /api/preferences`) apply to standard
 ### Standard events are not being delivered
 Check `NOTIFY_STANDARD_CHANNELS` (empty means standard events are only recorded) and that the named channel is configured on Channels. Muted, held, quiet-hours and merged events are not delivered by design. Open Channels > Deliveries: *Waiting* means the dispatcher has not reached the job or it is backing off; *Gave up* shows the redacted error and a Retry button. A job is dead at once if its number is invalid or its channel was un-configured after queuing.
 
+### Email through Novu fails with `novu did not process the trigger`
+Novu accepted the request but did not run the workflow. The status in the error tells why, for example `trigger_not_active` or `no_workflow_active_steps_defined`. Activate the workflow `NOVU_WORKFLOW_ID` in Novu and check that it has an email step. `status unknown` means that the reply had no readable status. SMTP sends the email if it is configured. The queue tries a queued job again, 5 times in total.
+
 ### SMS
 `SMS_GATEWAY=mock` only logs (the Channels screen shows "Mock"). For production set `SMS_GATEWAY=sns` with `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (SNS must be out of the SMS sandbox for the account), or `http` with `SMS_HTTP_URL`, `SMS_HTTP_HEADERS` and `SMS_HTTP_BODY`. Numbers are E.164 and come only from `SMS_RECIPIENTS`. `SMS_DAILY_LIMIT` (default 50) caps queued texts per UTC day; critical events are never capped.
 

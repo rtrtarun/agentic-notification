@@ -173,10 +173,13 @@ func TestLiveNovu(t *testing.T) {
 	t.Run("delivers a critical event inline", func(t *testing.T) {
 		sendCritical(t, liveNovu(t, key, workflow), pipeline.Config{DefaultEmailRecipients: []string{to}})
 	})
-	// Novu can answer 2xx and then not run the workflow. These two checks show what the real service does.
-	for name, c := range map[string]struct{ key, workflow string }{
-		"refuses a wrong API key as permanent":     {key: "wrong-key-for-the-live-check", workflow: workflow},
-		"refuses an unknown workflow as permanent": {key: key, workflow: "live-check-no-such-workflow"},
+	// Novu can answer 2xx and then not run the workflow. That failure is not permanent.
+	for name, c := range map[string]struct {
+		key, workflow string
+		permanent     bool
+	}{
+		"refuses a wrong API key as permanent": {key: "wrong-key-for-the-live-check", workflow: workflow, permanent: true},
+		"does not count an unknown workflow":   {key: key, workflow: "live-check-no-such-workflow"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := liveNovu(t, c.key, c.workflow).Send(liveContext(t), emailRequest(to, "Live check: must not arrive"))
@@ -184,7 +187,7 @@ func TestLiveNovu(t *testing.T) {
 				t.Fatal("the service counts this trigger as sent; record a finding")
 			}
 			mustNotQuote(t, err, c.key, to)
-			if !errors.Is(err, delivery.ErrPermanent) {
+			if c.permanent && !errors.Is(err, delivery.ErrPermanent) {
 				t.Fatalf("want a permanent failure, got: %s", delivery.RedactError(err))
 			}
 			t.Log(delivery.RedactError(err))

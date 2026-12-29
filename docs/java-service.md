@@ -22,6 +22,7 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 - **Critical events** are decided by rules alone. They are delivered inline before they are stored. They never reach AI, merging, muting, delay, budget or the queue. If any channel fails, delivery fails, and the sender retries. The `SacredInvariantTest` cases prove it.
 - **Delivery** (35, 41a to 41c; files 09, 28, `providers/novu-trigger.json`, `providers/sns-publish.json`):
   - Email: SMTP, or Novu when `NOVU_API_KEY` is set. SMTP is the fallback for Novu.
+  - A Novu trigger counts only when the reply is `acknowledged` with the status `processed`, as in Go.
   - Slack and Teams webhooks.
   - Text messages: `SMS_GATEWAY=mock`, `http` or `sns`. The service sends texts to `SMS_RECIPIENTS` only. `SMS_DAILY_LIMIT` caps the queued texts across every tenant (default 50). Critical texts are never capped.
   - Providers send at the same time.

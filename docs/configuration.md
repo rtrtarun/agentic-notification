@@ -46,7 +46,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `DEFAULT_NOTIFY_EMAIL` | none | The workspace's email recipients, a comma list. Never used for an app tenant's people |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` | none | Email over SMTP |
 | `SMTP_REQUIRE_STARTTLS` | `false` | `true` refuses to send mail over a plaintext connection |
-| `NOVU_API_KEY` | none | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email |
+| `NOVU_API_KEY` | none | Email through Novu, with SMTP as the fallback when SMTP is configured; exactly one provider sends each email. A Novu trigger counts only when the reply says that it is `processed` |
 | `NOVU_API_URL` | `https://api.novu.co` | Novu address |
 | `NOVU_WORKFLOW_ID` | `attention-orchestration` | Novu workflow to trigger |
 | `SLACK_WEBHOOK_URL` | none | Slack incoming webhook |

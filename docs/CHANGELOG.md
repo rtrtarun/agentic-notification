@@ -3,7 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
-- Milestone 49c, delivery providers, repository part (`feature/m49c-delivery-providers`; record: [milestones/milestone-49.md](milestones/milestone-49.md)). The delivery code did not change.
+- Milestone 49c, Novu reply check, Go and Java (`feature/m49c-delivery-providers`; record: [milestones/milestone-49.md](milestones/milestone-49.md); owner decisions of 2026-12-28).
+  - A Novu trigger now counts as sent only when the reply has `data.acknowledged` true and `data.status` `processed`. Before, each 2xx reply counted, also when Novu did not run the workflow.
+  - Each other reply is a failed send that can be tried again. SMTP is then the fallback. The error holds the status word only.
+  - The shared fixture `contract/providers/novu-trigger.json` holds the reply cases for both services.
+  - CI now runs `go vet -tags live`.
+- Milestone 49c, delivery providers, repository part (`feature/m49c-delivery-providers`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
   - Live checks for SMTP, Novu and Amazon SNS: Go tests with the build tag `live`, and Java tests in the Maven profile `live`. They include failure paths and a critical event. A test is skipped unless its `LIVE_*` variables are set.
   - `scripts/verify_delivery.py` checks running services end to end. It sends real messages only with `--send`.
   - The owner has not run the checks with real accounts yet. Finding F9 stays open.

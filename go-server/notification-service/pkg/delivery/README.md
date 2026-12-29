@@ -7,6 +7,7 @@ Layer 3: sends notifications. Nothing here decides *whether* to interrupt someon
 - `SMTPProvider` — email. Recipients are parsed (no CR/LF), subject and sender are flattened to one line.
 - `WebhookProvider` — Slack and Teams POST. `NewWebhookProvider(true)` refuses loopback, private and link-local addresses at dial time (SSRF and DNS-rebinding defence) and never follows redirects.
 - `SMSProvider` — short text through an `sms.Gateway` (see `pkg/sms`). Bad numbers are a permanent error.
+- `NovuProvider` — email through the Novu trigger API. A 2xx reply counts only when `data.acknowledged` is true and `data.status` is `processed`. Another status is a failed send that the queue tries again. Its error holds the status word only.
 - `MultiProvider` — runs providers concurrently and joins their errors, so one failing channel never blocks a critical alert on another. Used for critical events, inline.
 - `Service` — thin wrapper used by the pipeline.
 
