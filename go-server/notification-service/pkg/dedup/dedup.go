@@ -113,9 +113,18 @@ func (d *MemoryDeduper) sweep(now time.Time) {
 // ThreadID groups related events about the same subject (e.g. one pull request),
 // or all the steps of one agent run.
 func ThreadID(evt event.Event) string {
+	if event.IsHostedTenant(evt.TenantID) {
+		return hostedPrefix + evt.TenantID + "|" + workspaceThreadID(evt)
+	}
 	if !evt.IsDefaultTenant() {
 		return tenantThreadID(evt)
 	}
+	return workspaceThreadID(evt)
+}
+
+// workspaceThreadID is the thread of an event of a workspace: the deployment's own or, after
+// hostedPrefix and the tenant, a hosted one.
+func workspaceThreadID(evt event.Event) string {
 	if evt.TraceID != "" {
 		return evt.Source + ":trace:" + evt.TraceID
 	}
@@ -134,18 +143,32 @@ func ThreadID(evt event.Event) string {
 // not a repeat, so two steps merge only when they share the run, the type, the parent
 // step, the step kind and the attempt number.
 func DedupKey(evt event.Event) string {
+	if event.IsHostedTenant(evt.TenantID) {
+		return hostedPrefix + evt.TenantID + "|" + workspaceDedupKey(evt)
+	}
 	if !evt.IsDefaultTenant() {
 		return tenantDedupKey(evt)
 	}
+	return workspaceDedupKey(evt)
+}
+
+// workspaceDedupKey is DedupKey for an event of a workspace, before any hosted prefix.
+func workspaceDedupKey(evt event.Event) string {
+	thread := workspaceThreadID(evt)
 	if evt.TraceID != "" {
 		md, _ := evt.Payload["metadata"].(map[string]interface{})
 		kind, _ := md["step_kind"].(string)
-		return strings.Join([]string{ThreadID(evt), evt.EventType, evt.ParentEventID, kind, fmt.Sprint(md["attempt"])}, "|")
+		return strings.Join([]string{thread, evt.EventType, evt.ParentEventID, kind, fmt.Sprint(md["attempt"])}, "|")
 	}
 	action, _ := evt.Payload["action"].(string)
 	head, _ := evt.Payload["after"].(string)
-	return strings.Join([]string{ThreadID(evt), evt.EventType, action, head}, "|")
+	return strings.Join([]string{thread, evt.EventType, action, head}, "|")
 }
+
+// hostedPrefix starts every thread and key of a hosted workspace (milestone 50, MVP step 4). It
+// is followed by the tenant, so two workspaces never share a thread or a key. Workspace sources
+// never contain "|", so no key of the deployment's own workspace starts with it.
+const hostedPrefix = "h|"
 
 // subjectOf extracts an issue / pull request number from a payload, if any.
 func subjectOf(payload map[string]interface{}) string {

@@ -16,7 +16,7 @@ HTTP routes are in `pkg/server/inbox_handlers.go`. See [milestone 15](../../../.
 | `Store` | The reads over all retained events (`Page`, `Counts`, `Find`, `Get`) and `MarkAllRead` | `MemoryStore`, `PostgresStore` |
 | `Repository` | The state of each event and the trail of actions | `MemoryRepository`, `PostgresRepository` |
 
-The tables are `notification_state` and `event_trail`. The PostgreSQL queries read one workspace: tenant `default`, or the hosted tenant of a `ForTenant` store (milestone 50d). `PostgresStore.ForTenant` and `PostgresRepository.ForTenant` scope the reads. For a memory store, give `NewMemoryStore` a `ForTenant` view of the events. The writes of a hosted workspace come in milestone 50f.
+The tables are `notification_state` and `event_trail`. The PostgreSQL queries read one workspace: tenant `default`, or the hosted tenant of a `ForTenant` store (milestone 50d). `PostgresStore.ForTenant` and `PostgresRepository.ForTenant` scope the reads. For a memory store, give `NewMemoryStore` a `ForTenant` view of the events. For a hosted tenant, the PostgreSQL writes (`Save`, `AppendTrail` and the actions) change a row only when the event is in that tenant. Else they give `ErrNotFound` (MVP step 4). The memory store keeps one shared state: write through `Find` on the view of the workspace.
 
 ## Queries (milestone 43d)
 

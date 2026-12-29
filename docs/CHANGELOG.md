@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Alerts and inbox actions for hosted workspaces, Go and console (`feature/m50f-hosted-inbox`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 4 of the MVP path for hosted sign-up.
+  - An event that a workspace key sends goes to the tenant of the workspace. Its id is made from the tenant and the agent's id, so two workspaces can use the same id.
+  - The pipeline puts each event of a workspace in the in-app inbox of the workspace only. It uses the deployment's rules (locked critical rules first) without their channels, and the heuristic only. No channel, outbox, budget or model.
+  - A workspace key and a hosted person can read, archive, acknowledge, resolve and snooze their own notifications. The id of another workspace's notification answers `404`.
+  - New routes `GET`/`POST /api/workspace/keys` and `DELETE /api/workspace/keys/{keyId}`: the owner of a hosted workspace manages its agent keys (at most 10). The console shows them in Settings.
+  - No schema change.
 - Open sign-up with single sign-on for hosted workspaces, Go and console (`feature/m50e-google-signup`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 3 of the MVP path for hosted sign-up.
   - With `HOSTED_MODE=on` and single sign-on (for example Google), a new person whose email the provider verified gets an account and a hosted workspace of their own. A person of `OIDC_ALLOWED_DOMAINS`, and each existing account, stays in the deployment's own workspace.
   - New setting `HOSTED_SIGNUP_LIMIT` (default `100`): the maximum number of people who can sign up. `0` closes sign-up. Over the limit, a new person gets no account, and the console says that sign-up is full.

@@ -11,7 +11,7 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 | 50c | Hosted tenancy foundation | Go; Java refusal | 50c-lite built, awaiting review |
 | 50d | Workspace console, reads | Go | 50d-lite built, awaiting review |
 | 50e | Channels and secrets for each workspace | Go | not started |
-| 50f | Workspace console, writes | Go | not started |
+| 50f | Workspace console, writes | Go | MVP part built, awaiting review |
 | 50g | Organisation lifecycle, usage metering, soft plan limits | Go | not started |
 | 50h | Billing provider | Go | not started |
 
@@ -23,8 +23,35 @@ The owner wants people to sign up and use the hosted service with their own data
 |---|---|---|---|
 | 1 | Workspaces and a key for each workspace | 50c-lite | merged (#115) |
 | 2 | Console reads for the workspace of the caller | 50d-lite | merged (#116) |
-| 3 | Open sign-up with Google; each new account gets a workspace; account cap | 50d, 50g | built, awaiting review |
-| 4 | Inbox actions and the pipeline for a hosted workspace | 50f | not started |
+| 3 | Open sign-up with Google; each new account gets a workspace; account cap | 50d, 50g | merged (#117) |
+| 4 | Inbox actions and the pipeline for a hosted workspace | 50f | built, awaiting review |
+
+## MVP step 4: alerts and inbox actions for a hosted workspace
+
+### What was built
+
+- **Events of a workspace.** `POST /api/events` with a workspace key puts the event in the tenant of the workspace. The service makes the event id from the tenant and the id that the agent sent (`tenant.EventID`). Thus two workspaces can send the same id, and an id never shows the event of another workspace. The parent id of a step gets the same change. The answer gives the new `eventId`.
+- **Pipeline of a workspace.** `Pipeline.handle` sends an event of a hosted tenant to `handleHosted` (`pkg/pipeline/hosted.go`). The order is: duplicate check, policy, dedup, heuristic, save. A hosted event never goes to a channel, the outbox, the live stream of the deployment, the budget, the preferences or a model.
+- **Rules.** `Engine.EvaluateHosted` runs the deployment's locked critical rules first, then the other rules of the deployment. The channels of a rule are removed. A workspace cannot change rules yet. With no matching rule, the event is `standard` and adaptive.
+- **Alerts.** Each event that is not merged goes to the in-app inbox of the workspace: `critical` and `standard` as `sent`, `background` as `digest` (held in the inbox). The inbox is the critical channel of a hosted workspace. The heuristic can lower an adaptive `standard` event. It cannot raise an event, and it never touches a `critical` event.
+- **Dedup.** The dedup keys of a hosted event start with `h|` and the tenant. Two workspaces never merge their events.
+- **Inbox actions.** A workspace key and a hosted person can read, archive, acknowledge, resolve and snooze, one by one or in bulk, and mark all as read. The PostgreSQL inbox writes a row only when the event is in the tenant of the store. Else the answer is `404`. A critical notification stays critical.
+- **Agent keys.** The owner of a hosted workspace makes, lists and revokes the keys of the workspace (`/api/workspace/keys`, at most 10 active keys). The console shows this in Settings. A key cannot manage keys.
+- **Learning.** When a hosted person opens a notification, the service records no feedback. The learning of the deployment stays its own.
+
+### Differences from the plan
+
+- The plan phase 50f also has rules, preferences, overrides, feedback, learning and schedules for each workspace. These are not in the MVP. A workspace uses the rules of the deployment.
+- No email, Slack or other channel for a workspace (50e). The inbox is the only channel.
+- The memory inbox state is shared. A write goes through `Find` on the view of the workspace, so a workspace changes only its own rows. Use PostgreSQL for a hosted deployment.
+
+### Tests
+
+- Unit: the hosted pipeline (inbox only, no channel, no stream, locked rules first, dedup keys, the heuristic only lowers, no event in the deployment's digest).
+- HTTP, in memory and on PostgreSQL: two workspaces send the same id; each sees only its own alerts and acts only on its own rows; a bulk action on another workspace's row fails; a parent id is changed too.
+- HTTP: the owner makes a key, an agent sends an event with it, the key cannot manage keys, nobody else sees or revokes the key, the limit of 10, a revoked key stops.
+- Integration: the PostgreSQL inbox refuses a write for another tenant.
+- Each test failed when its guard was removed.
 
 ## MVP step 3: open sign-up with single sign-on
 
@@ -40,7 +67,7 @@ The owner wants people to sign up and use the hosted service with their own data
 
 - One person, one organisation, one role. Invitations and more roles come later (50g).
 - Plan D9 (invite-only first) is replaced by the owner decision for open sign-up.
-- Workspaces cannot write yet, and the pipeline does not deliver to them yet. That is step 4. Do not set `HOSTED_MODE=on` on a public deployment before step 4.
+- Workspaces could not write in step 3, and the pipeline did not deliver to them. Step 4 adds this.
 
 ### Tests
 

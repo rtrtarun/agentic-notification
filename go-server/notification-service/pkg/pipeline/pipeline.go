@@ -282,6 +282,9 @@ func (p *Pipeline) Handle(ctx context.Context, evt event.Event) (event.Event, er
 }
 
 func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, error) {
+	if event.IsHostedTenant(evt.TenantID) {
+		return p.handleHosted(ctx, evt)
+	}
 	if !evt.IsDefaultTenant() {
 		return p.handleTenant(ctx, evt)
 	}

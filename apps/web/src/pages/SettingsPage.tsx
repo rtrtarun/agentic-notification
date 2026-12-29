@@ -1,11 +1,14 @@
 import { useApp } from '../app/AppState'
+import { useHosted } from '../app/AuthGate'
 import { Appearance } from '../components/Appearance'
+import { WorkspaceKeys } from '../components/WorkspaceKeys'
 import { useI18n } from '../lib/i18n/I18nContext'
 
 /** Connection and appearance. Workspace and notification settings arrive in milestone 20. */
 export default function SettingsPage() {
   const { t } = useI18n()
   const { settings, demo, openSettings } = useApp()
+  const hosted = useHosted()
   const status = demo
     ? t('settings.page.modeSample')
     : settings.backendUrl
@@ -26,6 +29,8 @@ export default function SettingsPage() {
           {t('conn.settings')}
         </button>
       </section>
+
+      {hosted && <WorkspaceKeys />}
 
       <section className="card" aria-labelledby="appearance-title">
         <h2 className="card-title" id="appearance-title">

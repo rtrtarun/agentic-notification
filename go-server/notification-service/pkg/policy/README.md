@@ -11,3 +11,5 @@ Rules can match on event contents (`when.payloadMatch`) and route to dedicated c
 `TenantRule` applies when any entry of `matchAny` matches: the event type matches one of `eventTypes` (wildcards allowed) and every `payloadMatch` field equals its value exactly (text keeps its case, `"3"` is not `3`). This is deliberately stricter than the console's `payloadMatch` predicates.
 
 `Engine.EvaluateTenant` runs the workspace's **locked critical** rules first, then the tenant's rules in order; no other workspace rule applies to a tenant event. A rule without `attentionClass` only chooses channels (class `standard`, adaptive). A critical decision carries no channels, and `bypassDigest` never makes an event critical. A stored critical entry with no condition never matches.
+
+`Engine.EvaluateHosted` decides for a hosted workspace (MVP step 4): the locked critical rules first, then the deployment's other rules. It removes the channels of the decision, because a hosted event goes only to the in-app inbox.

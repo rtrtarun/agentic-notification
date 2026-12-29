@@ -687,13 +687,13 @@ Read the mail at http://localhost:8025.
 
 ### Hosted sign-up with Google (milestone 50, MVP step 3)
 
-New people sign in with Google and get a workspace of their own. Do not do this on a public deployment before MVP step 4 is merged: before step 4, a workspace gets no alerts.
+New people sign in with Google and get a workspace of their own. Merge MVP steps 3 and 4 first. A workspace gets its alerts in its own in-app inbox only (no email or Slack yet). In Settings, the owner makes an agent key and gives it to the agent.
 
 1. In the Google Cloud console, make an OAuth client of type **Web application**. Add the redirect URI `<PUBLIC_URL>/api/auth/oidc/callback`.
 2. On the OAuth consent screen, use the scopes `openid`, `email` and `profile`. While the screen is in **Testing**, only its test users can sign in. Publish it to let any Google account sign in.
 3. Set `OIDC_ISSUER=https://accounts.google.com`, `OIDC_NAME=Google`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` (a secret). Set `AUTH_SECRET`, `PUBLIC_URL` and `CONSOLE_URL`.
 4. Set `TRUSTED_PROXY` ([trusted proxy](#trusted-proxy)). Without it, all people share one sign-up limit of 20 in one hour.
-5. Make a database backup. Then set `HOSTED_MODE=on`, and `HOSTED_SIGNUP_LIMIT` if 100 is not correct. At start-up the service makes the table `memberships`.
+5. Use PostgreSQL. Make a database backup. Then set `HOSTED_MODE=on`, and `HOSTED_SIGNUP_LIMIT` if 100 is not correct. At start-up the service makes the table `memberships`.
 
 To stop new sign-ups, set `HOSTED_SIGNUP_LIMIT=0`. People who signed up can still sign in. To stop one workspace, an operator suspends it (`PATCH /api/orgs/{id}`).
 

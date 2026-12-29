@@ -20,4 +20,6 @@ An event with a non-default `TenantID` gets its own keys, which start with `t|` 
 - key: `t|<tenant>|<user>|<source>|<eventType>|<subject>|<first 16 hex of sha256(title NUL body)>`
 - subject: `payload.taskId`, else `payload.jobId`, else empty.
 
+An event of a hosted workspace (tenant `~...`) gets keys that start with `h|` and the tenant, then the workspace key. Two workspaces never merge their events (MVP step 4).
+
 So the same person, task and text merge, while different text is a new fact. Workspace keys are unchanged byte for byte (golden test), as the Java service shares them through Redis.

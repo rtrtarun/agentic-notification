@@ -95,10 +95,35 @@ func (r *PostgresRepository) Get(ctx context.Context, id string) (State, error) 
 	return State{EventID: id}, nil
 }
 
+// hostedGuard is the condition of a write of a hosted workspace: the event with id $1 is one
+// of its own. The deployment's own repository has no guard, as before milestone 50.
+func (r *PostgresRepository) hostedGuard() string {
+	if r.tenant == event.DefaultTenant {
+		return ""
+	}
+	return ` WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = $1 AND e.tenant_id = ` + pq.QuoteLiteral(r.tenant) + `)`
+}
+
+// checkWritten gives ErrNotFound when a guarded write of a hosted workspace changed no row: the
+// event is not one of its own.
+func (r *PostgresRepository) checkWritten(res sql.Result, err error) error {
+	if err != nil || r.tenant == event.DefaultTenant {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *PostgresRepository) Save(ctx context.Context, s State) error {
-	_, err := r.db.ExecContext(ctx, `
+	res, err := r.db.ExecContext(ctx, `
 		INSERT INTO notification_state (`+stateColumns+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		SELECT $1::text, $2::timestamptz, $3::timestamptz, $4::timestamptz, $5::timestamptz, $6::timestamptz, $7::timestamptz, $8::text, $9::timestamptz`+r.hostedGuard()+`
 		ON CONFLICT (event_id) DO UPDATE SET
 			read_at = EXCLUDED.read_at, archived_at = EXCLUDED.archived_at,
 			deleted_at = EXCLUDED.deleted_at, acknowledged_at = EXCLUDED.acknowledged_at,
@@ -107,14 +132,14 @@ func (r *PostgresRepository) Save(ctx context.Context, s State) error {
 		s.EventID, timeArg(s.ReadAt), timeArg(s.ArchivedAt), timeArg(s.DeletedAt),
 		timeArg(s.AcknowledgedAt), timeArg(s.ResolvedAt), timeArg(s.SnoozedUntil),
 		sql.NullString{String: string(s.PriorityOverride), Valid: s.PriorityOverride != ""}, s.UpdatedAt)
-	return err
+	return r.checkWritten(res, err)
 }
 
 func (r *PostgresRepository) AppendTrail(ctx context.Context, id string, e TrailEntry) error {
-	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO event_trail (event_id, step, detail, at) VALUES ($1, $2, $3, $4)`,
+	res, err := r.db.ExecContext(ctx,
+		`INSERT INTO event_trail (event_id, step, detail, at) SELECT $1::text, $2::text, $3::text, $4::timestamptz`+r.hostedGuard(),
 		id, e.Step, e.Detail, e.At)
-	return err
+	return r.checkWritten(res, err)
 }
 
 func (r *PostgresRepository) Trail(ctx context.Context, id string) ([]TrailEntry, error) {

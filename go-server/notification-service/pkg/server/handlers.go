@@ -89,6 +89,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(orgsPrefix, protected(s.orgsHandler))
 	mux.Handle(orgsPrefix+"/", protected(s.orgsHandler))
 	mux.Handle(workspacePath, protected(s.workspaceHandler))
+	mux.Handle(workspaceKeysPath, protected(s.workspaceKeysHandler))
+	mux.Handle(workspaceKeysPath+"/", protected(s.workspaceKeysHandler))
 	// The stream is long-lived, so it skips the request timeout; it extends its own write deadline.
 	mux.Handle("/api/stream", s.corsMiddleware(s.loggingMiddleware(s.authMiddleware(http.HandlerFunc(s.streamHandler)))))
 	// Health is unauthenticated so orchestrator probes and the dashboard work without a key.
