@@ -194,10 +194,10 @@ The owner approved this fix on 2026-12-28. It has one pull request for Go and Ja
 - **Java read limit.** `lookup` and `exists` in `PostgresEventRepository` now have the same limits as the reservation. The request waits 5 seconds. The statement limit is 5 seconds. The network limit is 10 seconds.
 - **Java `save` limit.** `save` has a statement limit of 5 seconds and a network limit of 10 seconds. It now runs first after a failed reservation, when the database can be unhealthy.
 - **Write order (Go and Java).** After a failed reservation, the service runs `save`, then `complete`. A late reservation commit then finds a stored event, or `complete` finishes the reservation.
-- **Go read limit.** No change. The request timeout already limits `Lookup`.
+- **Go read limit.** No change. `REQUEST_TIMEOUT` (default 25 seconds) limited `Lookup`. The follow-ups below add a limit of 5 seconds.
 
 ### Behaviour
-- A read that gives no answer is an error. The service sends nothing and stores nothing. The sender retries. Go does the same.
+- A read that gives no answer is an error. The service sends nothing and stores nothing. The sender retries. Java stops the read after 5 seconds. Go stopped it at the request timeout, 25 seconds by default. The follow-ups below change this behaviour.
 - If `save` succeeds and `complete` fails, the event stays stored as `sent`. The request answers with an error. A retry answers `200 duplicate`.
 
 ### Tests
@@ -210,6 +210,93 @@ The owner approved this fix on 2026-12-28. It has one pull request for Go and Ja
 ### Open questions
 - A database that gives no answer to the duplicate read still delays a critical alert until a retry. Should a critical event pass a failed read and rely on the reservation? This changes Go and Java.
 - The test `aFailedUnreservedSendDoesNotBlockTheRetry` needs an owner design decision. It is not built.
+
+The owner answered the first question on 2026-12-28 (decision A1 below). The second question has [design options](#design-options-abandoned-reservation-a2).
+
+## Follow-ups: failed duplicate read and limits
+
+One pull request for Go and Java (`fix/critical-reserve-followups`).
+
+### Owner decisions (2026-12-28)
+- **A1.** A failed duplicate read of a `critical` event does not stop the alert, in both services. The service goes on to the reservation. Go gets a read limit of 5 seconds.
+- **A3.** Make the follow-ups of the check: documentation fix, more tests and a network limit for Java `complete` and `release`.
+- **A4.** The behaviour of an abandoned reservation is accepted until A2 is decided.
+- **A2.** Not decided. The design options are below.
+
+### Changes
+- **Go and Java pipeline.** A failed `lookup` is held until policy gives the class. A `critical` event then continues. The service writes a warn log with `event_id` only. Other events answer the error before dedup, so they leave no dedup entry.
+- **Go read limit.** The constant `lookupTimeout` is 5 seconds.
+- **Java limits.** `complete` and `release` use a connection with a network limit of 10 seconds.
+- **Documentation.** The text "as in Go" about the read limit was wrong. The text now gives the two values.
+
+### Behaviour of a critical event with a failed read
+| The reservation | Result |
+|---|---|
+| succeeds | The service sends the alert once. |
+| finds the event done | `200 duplicate`. The service sends nothing. |
+| finds the event in flight | `503`. The service sends nothing. |
+| also fails | The service sends the alert without the duplicate guard. A repeat of a done or in-flight event can send again. |
+
+- With a database that answers nothing, the send starts after about 10 seconds: 5 for the read and 5 for the reservation.
+- A tenant event also needs its tenant rules. If that read fails, the request fails, as before. Without the rules, the class is not known.
+- If the read fails, the service does not write the "took over a reservation" warn log.
+
+### Known limits
+- In Go, the limit uses the request context. The `lib/pq` driver sends a cancel request to the server. If the network loses all packets, the read can stay open longer than 5 seconds. `Reserve` has the same limit. Java stops its wait in all cases.
+
+### Database changes and APIs
+None. No contract file changed. A contract file cannot make a database read fail.
+
+### Tests
+- Go: `TestCriticalFailedLookupSendsTheAlertOnce`, `TestCriticalFailedLookupWithAHeldReservationSendsNothing`, `TestTenantFailedLookup` and `TestCriticalHungLookupStillSendsTheAlert`.
+- Java, `CriticalReservationTest`:
+  - `aFailedLookupOfACriticalEventSendsItOnce`. It replaces `aFailedLookupAnswersAnErrorAndTheRetrySends`.
+  - `aFailedLookupWithAHeldReservationSendsNothing` and `aFailedLookupOfAStandardEventAnswersAnError`.
+  - `aFailedSaveAfterAFailedReserveAnswersAnError` and `aFailedCompleteAfterSaveKeepsTheEventSent`.
+- Java, `PostgresReserveDeadlineTest`:
+  - `aPoolThatAnswersNothingStillSendsTheAlert` and `aLookupThatHangsAnswersAStandardEventWithAnError`. They replace `aLookupThatHangsAnswersAnErrorInTime`.
+  - `aLookupWhoseStatementNeverAnswersIsBounded`, `saveHasAStatementAndNetworkLimit` and `completeAndReleaseHaveAStatementAndNetworkLimit`.
+
+## Design options: abandoned reservation (A2)
+
+Status: not decided. No code exists.
+
+### Problem
+The service stops its wait for `Reserve` after 5 seconds. Then it sends the alert without the guard. The abandoned write can still commit later. It writes a row with the status `sending` and a lease of 2 minutes. No request owns this row.
+
+- **Send fails.** A retry gets `503` until the lease ends.
+- **`save` times out.** A sent alert can stay as `sending`. After the lease, a retry sends it a second time. If no row exists, the retry also sends a second time.
+
+### Option 1: keep the behaviour
+- **Behaviour.** No change.
+- **Risk to the invariant.** A retry that arrives only during the lease does not send. A sender with no later retry loses the alert.
+- **Double-send risk.** After a `save` time-out, one more send for each retry.
+- **Effort.** None.
+- **Tests.** The current tests.
+
+### Option 2: commit only while the caller waits
+- **Behaviour.** `Reserve` runs in a transaction. It commits only if the caller still waits. If not, it rolls back. Java sets one atomic flag, so only the caller or the writer wins. Go checks the context before `Commit`.
+- **Risk to the invariant.** Low. The service sends as before. A `COMMIT` that gets no answer can still succeed, so a small window stays.
+- **Double-send risk.** No sent alert stays as `sending`, except in that window. A `save` time-out still gives one more send on a retry.
+- **Effort.** Small. No schema change. Two more round trips before each critical send.
+- **Tests.** `aFailedUnreservedSendDoesNotBlockTheRetry` and `TestUncommittedReservationThenSaveEndsSent`, on a driver that answers late. An integration test on PostgreSQL proves the rollback.
+
+### Option 3: reservation token and background repair
+- **Behaviour.** Each reservation writes a random token. After an unreserved send, the service repeats the repair until the lease ends. A failed send deletes the row with its token. A successful send stores the event as `sent`.
+- **Risk to the invariant.** Medium. New code deletes rows. An error in the token check can delete a live reservation.
+- **Double-send risk.** Lower for a `save` time-out, because the repair stores the event. A process that stops loses the repair.
+- **Effort.** Large. The Go migration adds a column first. Then Go and Java change.
+- **Tests.** `aFailedUnreservedSendDoesNotBlockTheRetry`, the store contract for the token, and tests of the repair with an injected clock.
+
+### Option 4: shorter lease
+- **Behaviour.** The lease becomes 90 seconds. The abandoned row still blocks, for a shorter time.
+- **Risk to the invariant.** Low. The lease must stay longer than the reservation, the send and the writes together. Java has no overall send limit, so it needs one first.
+- **Double-send risk.** Higher for a slow send.
+- **Effort.** Small.
+- **Tests.** The stale takeover tests with the new value.
+
+### Recommendation
+Use option 2. It removes the cause and needs no schema change. Accept the second send after a `save` time-out, because a second alert is better than a lost alert. Use option 3 only if logs show that this second send occurs.
 
 ## Phase 45d: inbound rate limits (Go)
 
