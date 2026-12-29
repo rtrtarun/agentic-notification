@@ -34,6 +34,19 @@ The API key is entered in the browser and kept per tab. Rotate it by changing `A
 
 ## Symptoms
 
+### The service does not start and names a secret setting (milestone 45g)
+The message names the setting. It never shows the value.
+
+| Message | Action |
+|---|---|
+| `<NAME> is the placeholder "change-me"; set a real value` | Set a real value. If the setting is optional, remove it |
+| `set <NAME> or <NAME>_FILE, not both` | Remove one of the two. Look in the Deployment, the Secret and the Compose file |
+| `<NAME>_FILE names a file that cannot be read: ...` | Make sure that the path is correct and that the secret is mounted. The containers do not run as root, so the file mode must let the user read it |
+| `<NAME>_FILE names an empty file` | Write the value into the secret. Restart |
+| `DATABASE_URL is not a valid URL` or `REDIS_URL is not a valid URL` | Look for a space or a second newline in the value. Encode special characters of the password |
+
+A warning about a published local default or a short `API_KEY` does not stop the service. Set a long random value: `openssl rand -hex 32`. To rotate a secret, see [the table](deployment.md#secrets-and-variables).
+
 ### Callers get 429 `rate limit exceeded` (milestone 45d)
 Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one route group. The answer has `Retry-After`, in seconds. The service did not receive the request. It stored and sent nothing.
 

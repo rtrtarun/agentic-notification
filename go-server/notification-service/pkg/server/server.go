@@ -168,6 +168,10 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 
 	s := &Server{cfg: cfg, logger: logger, metrics: metrics.NewRegistry(), shutdown: make(chan struct{}), broker: stream.NewBroker(maxLiveConnections)}
 
+	for _, warning := range cfg.SecretWarnings() {
+		logger.Warn(warning)
+	}
+
 	if cfg.RateLimitPerMinute > 0 {
 		s.limiter = ratelimit.NewMemoryLimiter(cfg.RateLimitPerMinute, time.Now)
 	}

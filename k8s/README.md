@@ -25,7 +25,7 @@ The service-level directories `go-server/notification-service/k8s/` and `java-se
 | `REDIS_URL` | no | Shared dedup across replicas |
 | `SMTP_PASSWORD` | no | SMTP authentication |
 
-No secret value is in a ConfigMap or a Deployment. Settings that are not secret are in each `configmap.yaml`. Every setting is in [docs/configuration.md](../docs/configuration.md).
+No secret value is in a ConfigMap or a Deployment. Each secret setting can also come from a mounted file (`<NAME>_FILE`); `secret.example.yaml` shows how. The services refuse to start on the value `change-me`. Settings that are not secret are in each `configmap.yaml`. Every setting is in [docs/configuration.md](../docs/configuration.md).
 
 ## Deploy
 

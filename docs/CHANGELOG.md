@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45g: secret management, finding L1, Go and Java (`feature/m45g-secret-management`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45g-secret-management-l1)).
+  - Each secret setting also accepts `<NAME>_FILE`, the path of a mounted file. `cmd/migrate` accepts `DATABASE_URL_FILE`, and `cmd/mcp-server` accepts `AGENTPULSE_API_KEY_FILE`.
+  - **Upgrade note:** a service now refuses to start on the value `change-me`, on a setting with both forms, and on a `DATABASE_URL` or `REDIS_URL` that does not parse.
+  - A service warns about a published local default (also the Compose `SMTP_PASSWORD`) and about an `API_KEY` with fewer than 32 characters. It still starts.
+  - A bad `SMS_HTTP_HEADERS` entry is no longer shown in the Go error.
+  - The Compose files take each secret from the shell or `.env`, with the same local defaults as before. New file `deploy/env.example`.
+  - [deployment.md](deployment.md#secrets-and-variables) lists each secret, where it lives and how to rotate it.
+  - No database or API change.
 - Milestone 50b: agent registry, Go and console (`feature/m50b-agent-registry`; record: [milestones/milestone-50.md](milestones/milestone-50.md)).
   - New routes `GET /api/agents` and `GET`, `PATCH` and `DELETE /api/agents/{name}`. `PATCH` and `DELETE` need an admin. `PATCH` is a partial update.
   - A name in a registration has 1 to 100 ASCII letters, digits, `.`, `_` or `-`, with a letter or digit first. Other names get `400`.
