@@ -8,6 +8,16 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - H9: new section [Console path: `/console/` or the root path](deployment.md#console-path-console-or-the-root-path). It compares the two paths and gives the steps for each. `configuration.md` links to it and has a new "Console build" table.
   - H10: GitHub does not redeliver a failed webhook automatically. New runbook section [Redeliver a failed GitHub webhook](runbook.md#redeliver-a-failed-github-webhook), with steps for the GitHub UI and the REST API.
   - H10: `runbook.md`, `architecture.md`, `manual/flows.md` and `manual/features.md` no longer say that GitHub redelivers automatically.
+- Milestone 49c, Novu reply check, Go and Java (`feature/m49c-delivery-providers`; record: [milestones/milestone-49.md](milestones/milestone-49.md); owner decisions of 2026-12-28).
+  - A Novu trigger now counts as sent only when the reply has `data.acknowledged` true and `data.status` `processed`. Before, each 2xx reply counted, also when Novu did not run the workflow.
+  - Each other reply is a failed send that can be tried again. SMTP is then the fallback. The error holds the status word only.
+  - The shared fixture `contract/providers/novu-trigger.json` holds the reply cases for both services.
+  - CI now runs `go vet -tags live`.
+- Milestone 49c, delivery providers, repository part (`feature/m49c-delivery-providers`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
+  - Live checks for SMTP, Novu and Amazon SNS: Go tests with the build tag `live`, and Java tests in the Maven profile `live`. They include failure paths and a critical event. A test is skipped unless its `LIVE_*` variables are set.
+  - `scripts/verify_delivery.py` checks running services end to end. It sends real messages only with `--send`.
+  - The owner has not run the checks with real accounts yet. Finding F9 stays open.
+  - Fixed in [architecture.md](architecture.md) and [the flows](manual/flows.md): a critical delivery fails when one channel fails. The old text said that one successful channel was enough.
 - Milestone 45, critical reservation follow-ups, Go and Java (`fix/critical-reserve-followups`; record: [milestones/milestone-45.md](milestones/milestone-45.md#follow-ups-failed-duplicate-read-and-limits)).
   - A failed duplicate read no longer stops a `critical` event (owner decision A1). The service goes on to the reservation, which refuses a repeat. Other events answer an error, as before.
   - In Go, the duplicate read now has its own limit of 5 seconds. Before, only `REQUEST_TIMEOUT` (default 25 seconds) limited it.

@@ -1,5 +1,5 @@
 {
-  "description": "Novu trigger behaviour shared by the Go and Java services; Go is the reference. Send 'input' with 'apiKey' and 'workflow' and expect one request per recipient, in order: 'request' with each of 'request.bodies' compared as parsed JSON. No recipients means no request. 'outcomes' maps a reply status to result ok, retry or permanent; redirects are never followed. 'error' is Go's full error string; 'message' is the same text without Go's permanent marker. 'multiRecipient' gives one reply status per recipient: every recipient is tried, and the send is permanent only if every failure is permanent (Go joins the errors with a newline). 'fallback' is Novu (primary) with SMTP behind it, under the same rule. No error or log may contain the key or a recipient.",
+  "description": "Novu trigger behaviour shared by the Go and Java services; Go is the reference. Send 'input' with 'apiKey' and 'workflow' and expect one request per recipient, in order: 'request' with each of 'request.bodies' compared as parsed JSON. No recipients means no request. 'outcomes' maps a reply status to result ok, retry or permanent; redirects are never followed. A 2xx status in 'outcomes' and 'multiRecipient' comes with the body 'okReply'. 'replies' gives the body of a 201 reply: the send is ok only when 'data.acknowledged' is true and 'data.status' is \"processed\". Each other reply is a retry, and its error names the status only if it has the form [a-z_]{1,64}. 'error' is Go's full error string; 'message' is the same text without Go's permanent marker. 'multiRecipient' gives one reply status per recipient: every recipient is tried, and the send is permanent only if every failure is permanent (Go joins the errors with a newline). 'fallback' is Novu (primary) with SMTP behind it, under the same rule. No error or log may contain the key or a recipient.",
   "apiKey": "test-novu-key-DO-NOT-LOG",
   "workflow": "test-workflow",
   "input": {
@@ -28,6 +28,21 @@
       }
     ]
   },
+  "okReply": "{\"data\":{\"acknowledged\":true,\"status\":\"processed\",\"transactionId\":\"t-1\"}}",
+  "replies": [
+    { "name": "processed", "body": "{\"data\":{\"acknowledged\":true,\"status\":\"processed\"}}", "result": "ok", "message": "" },
+    { "name": "trigger not active", "body": "{\"data\":{\"acknowledged\":true,\"status\":\"trigger_not_active\"}}", "result": "retry", "message": "novu did not process the trigger (status trigger_not_active)" },
+    { "name": "no active steps", "body": "{\"data\":{\"acknowledged\":true,\"status\":\"no_workflow_active_steps_defined\"}}", "result": "retry", "message": "novu did not process the trigger (status no_workflow_active_steps_defined)" },
+    { "name": "no subscriber id", "body": "{\"data\":{\"acknowledged\":true,\"status\":\"subscriber_id_missing\"}}", "result": "retry", "message": "novu did not process the trigger (status subscriber_id_missing)" },
+    { "name": "not acknowledged", "body": "{\"data\":{\"acknowledged\":false,\"status\":\"processed\"}}", "result": "retry", "message": "novu did not process the trigger (status processed)" },
+    { "name": "no data", "body": "{}", "result": "retry", "message": "novu did not process the trigger (status unknown)" },
+    { "name": "empty body", "body": "", "result": "retry", "message": "novu did not process the trigger (status unknown)" },
+    { "name": "not JSON", "body": "<html>a@example.com</html>", "result": "retry", "message": "novu did not process the trigger (status unknown)" },
+    { "name": "cut short", "body": "{\"data\":{\"acknowledged\":true,\"status\":\"processed\"}", "result": "retry", "message": "novu did not process the trigger (status unknown)" },
+    { "name": "text after the JSON", "body": "{\"data\":{\"acknowledged\":true,\"status\":\"processed\"}} x", "result": "retry", "message": "novu did not process the trigger (status unknown)" },
+    { "name": "acknowledged is text", "body": "{\"data\":{\"acknowledged\":\"true\",\"status\":\"processed\"}}", "result": "retry", "message": "novu did not process the trigger (status unknown)" },
+    { "name": "status with an address", "body": "{\"data\":{\"acknowledged\":true,\"status\":\"rejected a@example.com\"}}", "result": "retry", "message": "novu did not process the trigger (status unknown)" }
+  ],
   "outcomes": [
     { "status": 200, "result": "ok", "error": "", "message": "" },
     { "status": 201, "result": "ok", "error": "", "message": "" },

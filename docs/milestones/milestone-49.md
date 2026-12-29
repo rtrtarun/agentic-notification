@@ -12,7 +12,7 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 |---|---|---|
 | 49a | Managed PostgreSQL and Redis; migration lock time | repository part built, awaiting review; owner actions open |
 | 49b | Language models: Ollama and Claude | check tools built, awaiting review; real runs are owner actions |
-| 49c | Delivery providers: SMTP, Novu, SNS | not started |
+| 49c | Delivery providers: SMTP, Novu, SNS | built, awaiting review; real checks not run |
 | 49d | OpenID providers: Keycloak and one hosted provider | not started |
 | 49e | SLOs, alert rules and dashboard | not started |
 | 49f | Load tests against the SLOs | not started |
@@ -314,3 +314,81 @@ No real model was called. The owner fills this table.
   - There is one request shape. `claude-opus-5-6` and `claude-sonnet-5-6` reject disabled thinking with HTTP 400. With them, the heuristic answers each event.
 
 The facts about the API in E3 come from the Claude API reference. No real request proved them yet. The live check does that.
+
+## Phase 49c: delivery providers
+
+This pull request has the repository part only. No real provider was called.
+
+### What was built
+- **Go live tests** (build tag `live`): `pkg/delivery/live_test.go` and `pkg/sms/live_test.go`.
+  - SMTP: a send with STARTTLS required, a critical event and a wrong password.
+  - Novu: a trigger, a critical event, a wrong API key, an unknown workflow and the fallback to SMTP.
+  - SNS: an accepted signature, a wrong secret and a critical event.
+  - A critical event with real email and real SMS together.
+- **Java live tests** (tag `live`, Maven profile `live`): `application/LiveDeliveryTest.java`, with the same checks. The default build does not run them.
+- **`scripts/verify_delivery.py`:** the channel list, one channel test for each channel, a critical event that is `sent` inline, the delivery log, and a search of the service log for contact values and secrets.
+- Docs: `runbook.md` (the steps), `deployment.md`, `configuration.md`, the package READMEs and `java-service.md`.
+
+### Decisions made while building
+- **One delivery change: the Novu reply check** (decision N1). The other providers did not change.
+- **No new contract file.** The shared fixture `contract/providers/novu-trigger.json` has the new reply cases.
+- **The live tests use `LIVE_*` variables, not the service settings.** A shell with service settings cannot start a real send by accident.
+- **The script sends only with `--send`.**
+- **No new Mailpit profile.** Milestone 47a added a `mail` profile with Mailpit. A local mail catcher does not prove a real provider.
+
+### Difference from the plan
+The plan says that Go counts a critical event as sent when one channel succeeds. The code does not do that. Since milestone 35, both services fail the delivery when one channel fails. The live tests and the docs follow the code. `architecture.md` and `manual/flows.md` are corrected.
+
+### Owner decisions (2026-12-28)
+
+| # | Decision | Result in this pull request |
+|---|---|---|
+| N1 | Do not wait for the live test. Novu returns 201 also when the workflow fails. Both services must read the reply. | A trigger counts only when `data.acknowledged` is true and `data.status` is `processed`. Each other reply fails the send, with the status in the error |
+| N2 | 5 tries for a number that SNS does not accept are permitted for now. | No change |
+| N3 | CI must compile the live tests. | The job `go-service` runs `go vet -tags live ./...` |
+| N4 | A critical delivery fails when one channel fails. This is correct. | The corrections in `architecture.md` and `manual/flows.md` stay |
+
+**Choice made for N1:** a reply that is not `processed` is not a permanent failure. Novu sent nothing, so a new try is safe, and the operator can activate the workflow. A reply that cannot be read, or that is larger than 64 KiB, also fails the send, with `status unknown`. An error takes a status from the reply only if it has the form `[a-z_]{1,64}`, so no address can get into a log. The limit of 10 seconds includes the reply.
+
+**Risk:** if Novu runs a workflow but its reply does not arrive, the send counts as failed. The fallback or a new try can then send the email a second time.
+
+### Database changes
+None.
+
+### APIs
+None.
+
+### Owner actions
+1. Set up a real mailbox for the sender, with STARTTLS on port 587.
+2. Publish the SPF and DKIM records of the sender domain.
+3. Make a Novu cloud account (free tier), an API key and the workflow `attention-orchestration` with one email step.
+4. Make an AWS account or user that can publish to SNS. Keep the SMS sandbox. Choose a region.
+5. Check the rules of India for the origin of text messages (decision Q10). Verify a `+91` test number.
+6. Run the Go live tests: [runbook](../runbook.md#check-the-delivery-providers-with-real-accounts).
+7. Run the Java live tests.
+8. Run `scripts/verify_delivery.py --send` against each service, with `SMS_DAILY_LIMIT=5`.
+9. Do the manual checks of the runbook: inbox or spam, Novu subscribers, the daily cap, an unverified number and the service log.
+10. Write the results in the table below. Give each failure an ID in [implementation-sync.md](../implementation-sync.md) and a `fix/` pull request.
+
+### Results
+
+| Provider | Service | Version | Date | Passed | Failed | Fix PR |
+|---|---|---|---|---|---|---|
+| SMTP | Go | not run | | | | |
+| SMTP | Java | not run | | | | |
+| Novu | Go | not run | | | | |
+| Novu | Java | not run | | | | |
+| SNS | Go | not run | | | | |
+| SNS | Java | not run | | | | |
+
+Finding F9 stays open for these providers until the table is complete.
+
+### To check in the real run
+- **The Novu reply.** Check that a real trigger gives `acknowledged` true and `processed`. If it does not, each email goes to the fallback.
+- **SNS has no permanent status.** Both services try again after each status that is not 2xx, for example for a number that is not verified (decision N2).
+
+### Tests
+- **Unit:** the fixture reply cases and the size limit, in Go and Java. Java also tests a reply that stalls.
+- **Live:** skipped, because no real account is set. The script and the Go Novu test ran against local fakes on 2026-12-28.
+- **Critical path:** a critical event goes to SMTP inline when Novu answers `trigger_not_active`, in Go and Java. Without SMTP, the Go delivery fails and the sender tries again. Each live test group also sends a critical event.
+- **Contract:** `contract/providers/novu-trigger.json` has `okReply` and `replies`. Both services run them.

@@ -11,3 +11,5 @@ The one place the service talks to a carrier. The delivery layer depends only on
 Configured in `pkg/server/delivery_setup.go` from `SMS_GATEWAY` (`mock`, `http`, `sns`). Adding a vendor means one new type implementing `Gateway`.
 
 Tests: validation, masking, mock, template escaping, error hygiene, and the SigV4 signer against the AWS `get-vanilla` test vector.
+
+Live check (milestone 49c): `live_test.go` has the build tag `live` and calls the real Amazon SNS. It is skipped unless `LIVE_AWS_*` and `LIVE_SMS_TO` are set.
