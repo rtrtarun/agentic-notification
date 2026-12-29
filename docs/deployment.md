@@ -492,6 +492,72 @@ With `MIGRATE_ON_START=true` (the default) and the runtime role, the service doe
 - The workflow `zap-baseline.yml` runs an OWASP ZAP baseline scan of the Compose stack each night and on demand. It is report only.
 - The findings and their states are in the [security review](security/review.md).
 
+### Language models (milestone 49b, Go only)
+Real Ollama and Claude are not verified yet. The checks are in the repository, and the owner runs them.
+
+**Settings.** `ATTENTION_PROVIDER` chooses the provider. `OLLAMA_MODEL` or `ATTENTION_MODEL` chooses the model.
+
+| Provider | Model setting | Choice |
+|---|---|---|
+| `ollama` | `OLLAMA_MODEL` (default `llama3.2`) | For a CPU check, use `llama3.2:1b`. Pull the model before you start the service |
+| `claude` | `ATTENTION_MODEL` (default `claude-haiku-5-5`) | Use `claude-haiku-5-5`. The client disables thinking, and `claude-sonnet-5-6` and `claude-opus-5-6` reject that with HTTP 400. With them, the heuristic answers each event |
+
+**Timeout.** `ATTENTION_TIMEOUT` is `5s` by default. A standard event waits for the model during the request, unless `ATTENTION_ASYNC=true`. A critical event never waits. A CPU server can need more than 5 seconds, and its first call also loads the model. If `fallbacks` in `GET /api/attention/status` increases, do one of these:
+- Increase `ATTENTION_TIMEOUT`.
+- Set `ATTENTION_ASYNC=true`.
+- Use a smaller model.
+
+**Spend.** `ATTENTION_MAX_CALLS_PER_MIN` (default `60`) limits the calls of one replica per minute. It is not a money limit. Set a spend limit in the Anthropic Console also. For the check run, set the value to `20` (owner decision D1: a maximum of 200 calls per run).
+
+**Check Ollama.**
+1. Start the services with the model:
+   ```bash
+   export ATTENTION_PROVIDER=ollama OLLAMA_URL=http://ollama:11434 OLLAMA_MODEL=llama3.2:1b
+   docker compose --profile verification up -d --build postgres redis go-notification-service ollama ollama-pull
+   ```
+2. Wait until `docker compose logs ollama-pull` shows `success`.
+3. Run `python scripts/verify_models.py --provider ollama --breaker`.
+4. Run the live tests from `go-server/notification-service`:
+   ```bash
+   LIVE_OLLAMA_URL=http://localhost:11434 LIVE_OLLAMA_MODEL=llama3.2:1b \
+     go test -tags live -count=1 -v -run Live ./pkg/attention/llm/ ./pkg/ollama/
+   ```
+
+**Check Claude.** This check costs money.
+1. Set `ANTHROPIC_API_KEY` in your shell. Do not put it in a file of the repository.
+2. Start the services:
+   ```bash
+   export ATTENTION_PROVIDER=claude ATTENTION_MAX_CALLS_PER_MIN=20
+   docker compose up -d --build postgres redis go-notification-service
+   ```
+3. Run `python scripts/verify_models.py --provider claude`.
+4. Run the live tests from `go-server/notification-service`:
+   ```bash
+   LIVE_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+     go test -tags live -count=1 -v -run Live ./pkg/attention/llm/ ./pkg/claude/
+   ```
+
+The live tests also read `LIVE_ATTENTION_MODEL` and `LIVE_ATTENTION_TIMEOUT`. They skip a provider that has no `LIVE_*` variable. CI does not run them.
+### Password reset and email verification (milestone 47a)
+
+1. Set `CONSOLE_URL` to the console address.
+2. Set an email provider: `SMTP_HOST` and `SMTP_SENDER`, or `NOVU_API_KEY`.
+3. To verify new sign-ups, set `AUTH_EMAIL_VERIFICATION=required`.
+
+With Novu, the Novu workflow gets the link in the message. Thus Novu can read the link.
+
+A Java service on the same database does not verify its sign-ups (phase 47b). Set `AUTH_SIGNUP=off` on Java before you set `required` on Go.
+
+The limit for each client address uses the connecting address. Behind a proxy, all people share the limit of the proxy.
+
+To test the mail on your computer, start Mailpit:
+
+```bash
+SMTP_HOST=mailpit SMTP_PORT=1025 CONSOLE_URL=http://localhost:5173 docker compose --profile mail up -d --build
+```
+
+Read the mail at http://localhost:8025.
+
 ## Worked example: Render and Neon
 One concrete path through "Order of work". Dashboard labels change; match by meaning. Not tested on these providers.
 

@@ -16,6 +16,8 @@ export interface AuthUser {
   role: Role
   disabled?: boolean
   status?: AccountStatus
+  /** False for a self sign-up that did not use its verification link. */
+  emailVerified?: boolean
 }
 
 export interface Identity {
@@ -28,6 +30,10 @@ export interface AuthStatus {
   needsSetup: boolean
   /** True when people may ask for an account (an admin approves it). */
   signup?: boolean
+  /** True if the service can send password reset links. */
+  passwordReset?: boolean
+  /** "required" if a self sign-up must verify its email address. */
+  emailVerification?: 'off' | 'required'
   sso: { enabled: boolean; name?: string; startPath?: string }
 }
 
@@ -63,6 +69,14 @@ export interface AuthClient {
   login(email: string, password: string): Promise<Identity>
   /** Ask for an account. It starts pending; an admin must approve it before it can sign in. */
   signup(email: string, name: string, password: string): Promise<void>
+  /** Ask for a password reset link. The answer never tells if the email has an account. */
+  requestPasswordReset(email: string): Promise<void>
+  /** Set a new password with the token of a reset link. */
+  confirmPasswordReset(token: string, password: string): Promise<void>
+  /** Verify an email address with the token of a verification link. */
+  verifyEmail(token: string): Promise<void>
+  /** Ask for a new verification link. The answer never tells if the email has an account. */
+  resendVerification(email: string): Promise<void>
   logout(): Promise<void>
   changePassword(current: string, next: string): Promise<void>
   users(signal?: AbortSignal): Promise<AuthUser[]>
@@ -80,7 +94,7 @@ const DEMO_USERS: AuthUser[] = [
   { id: 'u4', email: 'newhire@example.com', name: 'New Hire', role: 'member', status: 'pending' },
 ]
 
-export type LoginFailure = 'locked' | 'invalid' | 'unreachable' | 'pending' | 'rejected' | 'cookie'
+export type LoginFailure = 'locked' | 'invalid' | 'unreachable' | 'pending' | 'rejected' | 'cookie' | 'unverified'
 
 /**
  * Plain-language reason a sign-in failed. The same wording for a wrong email and a
@@ -92,6 +106,7 @@ export function loginFailureKey(err: unknown): LoginFailure {
     if (err.code === 'pending') return 'pending'
     if (err.code === 'rejected') return 'rejected'
     if (err.code === 'cookie') return 'cookie'
+    if (err.code === 'unverified') return 'unverified'
     if (/too many failed/i.test(err.message)) return 'locked'
     if (err.kind === 'unreachable') return 'unreachable'
   }
@@ -107,6 +122,20 @@ export function signupFailure(err: unknown): SignupFailure {
     if (/too many/i.test(err.message)) return { key: 'tooMany' }
     if (/not available/i.test(err.message)) return { key: 'disabled' }
     if (err.kind === 'rejected') return { key: 'invalid', detail: err.message }
+  }
+  return { key: 'failed' }
+}
+
+export type LinkFailure = { key: 'invalid' | 'tooMany' | 'off' | 'unreachable' | 'failed' } | { key: 'detail'; detail: string }
+
+/** The cause of a failed password reset or email verification request. */
+export function linkFailure(err: unknown): LinkFailure {
+  if (err instanceof ApiError) {
+    if (err.kind === 'unreachable') return { key: 'unreachable' }
+    if (err.kind === 'unconfigured') return { key: 'off' }
+    if (/invalid or has expired/i.test(err.message)) return { key: 'invalid' }
+    if (/too many/i.test(err.message)) return { key: 'tooMany' }
+    if (err.kind === 'rejected') return { key: 'detail', detail: err.message }
   }
   return { key: 'failed' }
 }
@@ -127,7 +156,7 @@ export function demoAuthClient(): AuthClient {
   let users = DEMO_USERS.map((u) => ({ ...u }))
   return {
     async status() {
-      return { needsSetup: false, signup: true, sso: { enabled: false } }
+      return { needsSetup: false, signup: true, passwordReset: true, emailVerification: 'off', sso: { enabled: false } }
     },
     async me() {
       return { via: 'demo', user: DEMO_USER }
@@ -136,6 +165,11 @@ export function demoAuthClient(): AuthClient {
       return { via: 'demo', user: DEMO_USER }
     },
     async signup() {},
+    // Demo mode sends no mail and calls no service.
+    async requestPasswordReset() {},
+    async confirmPasswordReset() {},
+    async verifyEmail() {},
+    async resendVerification() {},
     async logout() {},
     async changePassword() {},
     async users() {
@@ -203,6 +237,18 @@ export function httpAuth(settings: Settings): AuthClient {
     },
     async signup(email, name, password) {
       await request(settings, '/api/auth/signup', { method: 'POST', body: JSON.stringify({ email, name, password }) })
+    },
+    async requestPasswordReset(email) {
+      await request(settings, '/api/auth/password-reset', { method: 'POST', body: JSON.stringify({ email }) })
+    },
+    async confirmPasswordReset(token, password) {
+      await request(settings, '/api/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify({ token, password }) })
+    },
+    async verifyEmail(token) {
+      await request(settings, '/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) })
+    },
+    async resendVerification(email) {
+      await request(settings, '/api/auth/verify-email/resend', { method: 'POST', body: JSON.stringify({ email }) })
     },
     async logout() {
       try {

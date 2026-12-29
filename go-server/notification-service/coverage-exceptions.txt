@@ -1,0 +1,11 @@
+# Packages that can be below 80 percent coverage. scripts/coverage-gate.sh reads this file.
+# Each line is "<package> <reason>". A line without a reason makes the gate fail.
+# Add a line only if a behaviour test is not practical. The owner approves each line.
+#
+# CI measures coverage with the integration tests. Thus, these packages need no line,
+# although they are below 80 percent without PostgreSQL:
+# pkg/auth, pkg/db, pkg/event, pkg/feedback, pkg/inbox, pkg/learning, pkg/overrides, pkg/rules.
+
+cmd/migrate Process entry point. It connects to PostgreSQL, migrates and exits. pkg/db tests the migration.
+cmd/notification-service Process entry point. It only loads the settings and starts pkg/server.
+pkg/db/dbtest Helper for integration tests. It has no tests of its own. Only tests use it.
