@@ -53,6 +53,8 @@ func largeTableIndexes() []largeTableIndex {
 		index("events_trace_steps_idx", "events (tenant_id, trace_id, created_at) WHERE trace_id IS NOT NULL"),
 		index("events_held_idx", "events (tenant_id, created_at) WHERE decision_status IN ('digest','delayed','budget_exceeded') AND merged_into IS NULL AND attention_class <> 'critical'"),
 		index("events_source_idx", "events (tenant_id, source, created_at DESC)"),
+		// The activity of the discovered agents (milestone 50b), read by pkg/event for pkg/agents.
+		index("events_agent_idx", "events (tenant_id, agent_name, created_at DESC) WHERE agent_name IS NOT NULL"),
 	}
 }
 

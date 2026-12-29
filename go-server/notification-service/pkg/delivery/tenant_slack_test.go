@@ -82,7 +82,7 @@ func TestTenantSlackJobWithoutAContactOrBotDiesWithoutRetry(t *testing.T) {
 		d, out, store, _ := slackTenantSetup(t, api, &scriptedProvider{}, &fakeDirectory{addr: map[string]string{}}, nil)
 		out.Enqueue(context.Background(), tenantMsg("n-1", ChannelSlack))
 		d.RunOnce(context.Background())
-		if j := onlyTenantJob(t, store); j.Status != StatusDead || j.Attempts != 1 || !strings.Contains(j.LastError, "no Slack contact") {
+		if j := onlyTenantJob(t, store); j.Status != StatusDead || j.Attempts != 1 || !strings.Contains(j.LastError, "person has no slack address") {
 			t.Fatalf("job = %+v", j)
 		}
 		if len(api.recorded()) != 0 {

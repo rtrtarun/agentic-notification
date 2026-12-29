@@ -78,8 +78,9 @@ These rules apply to all code:
 | `learning` | Domain | Suggestions, score tuning, runs, app suggestions. |
 | `inbox`, `insights` | Domain | The console inbox state, analytics and the tenant feedback report. |
 | `auth` | Domain | Accounts, passwords, sessions, roles, lock-out, audit, OpenID Connect. |
-| `contacts`, `feed`, `tenant` | Domain | Tenant contacts, the in-app feed, and id validation. |
+| `contacts`, `recipients`, `feed`, `tenant` | Domain | Tenant contacts, the in-app feed, and id validation. |
 | `agentevents`, `traces` | Domain | Agent steps and runs. |
+| `agents` | Domain | The agent registry. It only describes agents. |
 | `channels`, `integrations` | Domain | Channel status and tests, integration status. |
 | `delivery` | Infrastructure | Providers, the queue, the dispatcher, the outbox. |
 | `sms`, `mail`, `claude`, `ollama` | Infrastructure | Clients for outside systems. No vendor SDK. |
@@ -98,7 +99,7 @@ These rules apply to all code:
 4. Make the SMS gateway, the channel targets and the routes.
 5. Make the rules service. Start accounts (`initAuth`): bootstrap the first admin.
 6. Make the delivery store, the outbox and attention intelligence.
-7. Make the contacts service and the dispatcher, with the tenant contact lookup.
+7. Make the contacts service and the dispatcher. Then make the address resolver (`recipients`) for the dispatcher.
 8. Make callbacks, the channel tester, preferences, tenant preferences and tenant rules.
 9. Make the inbox, insights, feedback, action links and the Slack bot.
 10. Make the API reference (only if `API_DOCS_ENABLED=true`).
@@ -245,7 +246,7 @@ The allowed channels are the channels of the request (all five if it names none)
 | `dedup.Deduper` | `dedup` | `Check`, `Forget` | `MemoryDeduper`, `RedisDeduper` |
 | `delivery.Provider` | `delivery` | `Send`, `Name` | SMTP, Novu, webhook, SMS, Slack bot, multi |
 | `delivery.Store` | `delivery` | `Enqueue`, `Record`, `Claim`, `ClaimTenant`, `Complete`, `Fail`, `Requeue`, `List`, `Counts`, `CountSent` | memory, PostgreSQL |
-| `delivery.Recipients` | `delivery` | `Address(tenant, user, channel)` | `contacts.Service` |
+| `delivery.Recipients` | `delivery` | `Address(tenant, user, channel)` | `recipients.Resolver` |
 | `delivery.JobSender` | `delivery` | `Send(job)` | `callbacks.Sender` |
 | `delivery.MessageDecorator` | `delivery` | add text at send time | `actions.Decorator` |
 | `attention.Classifier` | `attention` | `Classify` | `Heuristic`, `llm` (wrapped by `Guarded`) |

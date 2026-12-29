@@ -286,8 +286,10 @@ sequenceDiagram
 2. The service sends the browser to the identity provider.
 3. The provider sends the browser to `GET /api/auth/oidc/callback` with a code.
 4. The service exchanges the code. It checks the RS256 signature, the issuer, the audience, the expiry and the nonce.
-5. The service finds the account by issuer and subject. Or it links the account by email. Or it makes a new account, if the domain is on `OIDC_ALLOWED_DOMAINS`.
+5. The service finds the account by issuer and subject. If there is no link, the ID token must have `email_verified` set to the boolean `true`. The service then links the account by email. Or it makes a new account, if the domain is on `OIDC_ALLOWED_DOMAINS`.
 6. The service makes a session and sends the browser to `CONSOLE_URL`.
+
+A maximum of four sign-ins can wait for the provider at the same time. The next one gets `503`.
 
 Set `AUTH_SECRET` when you use single sign-on. If you do not set it, a sign-in fails after a restart or on a different replica.
 

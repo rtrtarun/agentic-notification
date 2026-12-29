@@ -24,7 +24,7 @@ Tests: provider behaviour, the store contract (memory; PostgreSQL under `-tags i
 `Job` gains `TenantID` and `RecipientID` (`json:"-"`), `Message` gains `TenantID`, `RecipientID` and `NotBefore`. `Store.ClaimTenant` leases due jobs of every tenant except `default` (same lease, `FOR UPDATE SKIP LOCKED`); `Claim` still returns only `default`. `List`, `Counts` and `Requeue` ignore tenant jobs in memory exactly as in PostgreSQL (a tenant job is `ErrNotFound` for a retry); `CountSent` counts every tenant because the daily cap limits spend. `Depth` (milestone 42a) counts `pending`, `sending` and `dead` jobs of every tenant. The `/metrics` queue gauge uses it. This is a deliberate exception to the tenant filter, and the answer holds no tenant. `Dispatcher.WithRecorder` gives a `Recorder` the result of each attempt (`sent`, `retry` or `dead`). It also reports when the daily cap stops a job. See `docs/metrics.md`.
 
 - **Outbox:** a tenant message gets jobs for exactly `Message.Channels`, never the route table or workspace targets; `NextAttemptAt = max(now, NotBefore)`; `RecordDirect` writes tenant and recipient.
-- **Dispatcher:** `WithRecipients(Recipients)` (`Address(ctx, tenant, user, channel)`) turns on tenant delivery. `RunOnce` then also claims a `ClaimTenant` batch. A tenant job is email only; the address is read when it is sent (a contact changed after queuing is honoured); no address is a permanent failure ("recipient has no email contact"); a lookup error retries with backoff; any other channel is a permanent failure. The request holds only that one address. Without `WithRecipients` tenant jobs are never claimed, and the Java dispatcher claims `default` only.
+- **Dispatcher:** `WithRecipients(Recipients)` (`Address(ctx, tenant, user, channel)`) turns on tenant delivery. `RunOnce` then also claims a `ClaimTenant` batch. A tenant job is email only; the address is read when it is sent (a contact changed after queuing is honoured); no address is a permanent failure ("person has no email address"); a lookup error retries with backoff; any other channel is a permanent failure. The request holds only that one address. Without `WithRecipients` tenant jobs are never claimed, and the Java dispatcher claims `default` only.
 - **Redaction:** `RedactError` also replaces email addresses with `<email>`, since SMTP errors quote the recipient.
 
 ## Job senders and per-channel limits (milestone 40b-2)
@@ -45,3 +45,13 @@ Tests: provider behaviour, the store contract (memory; PostgreSQL under `-tags i
 - **Critical events never get here:** `Outbox.Enqueue` still returns 0 for them; the pipeline sends their Slack DM best-effort and in the background (`pipeline/tenant_slack.go`).
 
 `NewSlackBotProvider` refuses, by itself, a base URL that is not https on `slack.com` or a subdomain (http(s) on `localhost` or `127.0.0.1` for tests), or that has user info, a query or a fragment. It uses `config.ValidateSlackAPIURL`, the same check as `SLACK_API_URL`, so the bot token can only go to Slack.
+
+## Personal jobs (milestone 47d)
+
+- `Job.IsPersonal` is true for each tenant job, and for a `default` job that names a recipient. The dispatcher finds the address through `Recipients` at the time of sending.
+- A personal job never uses the workspace targets or the workspace Slack webhook. Email and Slack are the only channels.
+- With `AUTH_EMAIL_VERIFICATION=required`, a console job for an unverified person becomes a dead letter: `person email is not verified` (`ErrEmailNotVerified`).
+- If the person has no address, the job becomes a dead letter: `person has no email address` or `person has no slack address`. The error holds no address.
+- A `default` personal job gets no action links.
+- `SlackBotProvider.ByEmail` calls `users.lookupByEmail` (scope `users:read.email`). The address is in the request body, not in the URL.
+- The Java dispatcher does not claim a job that names a recipient.

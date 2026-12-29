@@ -115,7 +115,7 @@ func TestTenantJobWithNoEmailContactDiesWithoutRetry(t *testing.T) {
 	out.Enqueue(context.Background(), tenantMsg("n-1", ChannelEmail))
 	d.RunOnce(context.Background())
 	j := onlyTenantJob(t, store)
-	if j.Status != StatusDead || j.Attempts != 1 || j.LastError != "permanent delivery failure: recipient has no email contact" {
+	if j.Status != StatusDead || j.Attempts != 1 || j.LastError != "permanent delivery failure: person has no email address" {
 		t.Fatalf("job = %+v", j)
 	}
 	if p.calls != 0 {

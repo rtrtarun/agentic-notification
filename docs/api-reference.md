@@ -103,6 +103,8 @@ What the web console reads and changes.
 | `GET /api/deliveries`, `POST /api/deliveries/{id}/retry` | key, admin to retry | The delivery queue and dead letters |
 | `GET`/`PUT /api/preferences` | key to read, admin to change | Workspace quiet hours and mutes |
 | `GET`/`PUT /api/me/preferences` | signed-in person | Personal preferences with workspace fallback |
+| `GET /api/me/delivery` | signed-in person | Where the personal messages of the person go. Answers `200` `{enabled, channels:{email:{reachable, address, reason}, slack:{reachable, reason}}}`; the address is masked. `400` for a service key |
+| `POST /api/me/delivery/test` | signed-in person, CSRF | Optional body `{channels:["email","slack"]}`. Answers `202` `{queued, unreachable}`; `400` unknown channel or service key; `403` bad CSRF; `409` `PERSONAL_DELIVERY` is off; `429` with `Retry-After` (one test for each person in 10 seconds); `503` when `DISPATCHER_ENABLED` is `false` on this service (no job is queued) |
 | `GET`/`POST`/`DELETE /api/overrides` | key | Always and never notify choices |
 | `GET /api/digests`, `GET /api/digests/{id}`, `POST /api/digests/generate` | key; admin to generate | Workspace digests; `?scope=me` for the signed-in person's own (any person may make theirs) |
 | `GET /api/explain/{eventId}` | key | Plain-language reason for a decision, labelled heuristic or model |
@@ -117,6 +119,10 @@ What the web console reads and changes.
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /api/traces`, `GET /api/traces/{id}` | key | Agent runs and their ordered steps with decisions |
+| `GET /api/agents` | key | Milestone 50b, Go only: `{agents:[{name, registered, displayName, owner, team, status, lastSeenAt, steps24h, failures24h, worstClass24h}]}`, in the order of the names. It has the registered agents and the agents that the events name. `status` is absent for an unregistered agent |
+| `GET /api/agents/{name}` | key | Milestone 50b, Go only: one agent, with `description`. 404 `agent not found` if it is not registered and no event names it. Percent-encode the name |
+| `PATCH /api/agents/{name}` | admin, CSRF | Milestone 50b, Go only: `{displayName?, owner?, team?, description?, status?}`. A partial update: a field that is not in the body keeps its value. The name has 1 to 100 ASCII letters, digits, `.`, `_` or `-`, with a letter or digit first. 201 for a new registration, 200 for a change, 400 names the field, 403. `status` is `active` or `retired`. The registry is only descriptive |
+| `DELETE /api/agents/{name}` | admin, CSRF | Milestone 50b, Go only: removes the registration. The events stay. 204, 404, 403 |
 | `POST /api/mcp` | key | Model Context Protocol over HTTP, with one JSON-RPC message per request. `publish_event` returns a tool error with the text `event is being delivered; retry shortly` while the same critical event is being sent (milestone 45a; Java 45b) |
 
 The stdio MCP server (`cmd/mcp-server`) offers the same tools as `POST /api/mcp`; setting it up is in [deployment](deployment.md#mcp-clients-built-in-milestone-31-checked-with-real-clients-in-slice-39d).

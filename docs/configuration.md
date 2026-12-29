@@ -24,6 +24,47 @@ This page is the full list for the Go service. Production values are in the [dep
 | `OVERRIDES_ADMIN_ONLY` | `false` | Limits creating always and never notify overrides to admins |
 | `API_DOCS_ENABLED` | `false` | `true` serves the interactive API reference at `/docs` and the OpenAPI description at `/openapi.json`, with no key. Docker Compose turns it on. The pages describe the API and hold no data; leave it off on a public production service |
 
+## Secrets from files (milestone 45g)
+
+Each secret setting also accepts `<NAME>_FILE`. Its value is the path of a file that holds the secret. This is the convention of Docker and Kubernetes secret mounts.
+
+| Setting | File form | Services |
+|---|---|---|
+| `ACTIONS_CALLBACK_SECRET` | `ACTIONS_CALLBACK_SECRET_FILE` | Go |
+| `AGENTPULSE_API_KEY` | `AGENTPULSE_API_KEY_FILE` | `cmd/mcp-server` |
+| `ACTIONS_SIGNING_SECRET` | `ACTIONS_SIGNING_SECRET_FILE` | Go |
+| `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY_FILE` | Go |
+| `API_KEY` | `API_KEY_FILE` | Go and Java |
+| `AUTH_BOOTSTRAP_PASSWORD` | `AUTH_BOOTSTRAP_PASSWORD_FILE` | Go and Java |
+| `AUTH_SECRET` | `AUTH_SECRET_FILE` | Go |
+| `AWS_ACCESS_KEY_ID` | `AWS_ACCESS_KEY_ID_FILE` | Go and Java |
+| `AWS_SECRET_ACCESS_KEY` | `AWS_SECRET_ACCESS_KEY_FILE` | Go and Java |
+| `AWS_SESSION_TOKEN` | `AWS_SESSION_TOKEN_FILE` | Go and Java |
+| `DATABASE_URL` | `DATABASE_URL_FILE` | Go and Java |
+| `GITHUB_WEBHOOK_SECRET` | `GITHUB_WEBHOOK_SECRET_FILE` | Go and Java |
+| `NOVU_API_KEY` | `NOVU_API_KEY_FILE` | Go and Java |
+| `OIDC_CLIENT_SECRET` | `OIDC_CLIENT_SECRET_FILE` | Go |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `OTEL_EXPORTER_OTLP_HEADERS_FILE` | Go and Java |
+| `REDIS_URL` | `REDIS_URL_FILE` | Go and Java |
+| `SLACK_BOT_TOKEN` | `SLACK_BOT_TOKEN_FILE` | Go |
+| `SLACK_WEBHOOK_URL` | `SLACK_WEBHOOK_URL_FILE` | Go and Java |
+| `SMS_HTTP_HEADERS` | `SMS_HTTP_HEADERS_FILE` | Go and Java |
+| `SMTP_PASSWORD` | `SMTP_PASSWORD_FILE` | Go and Java |
+| `TEAMS_WEBHOOK_URL` | `TEAMS_WEBHOOK_URL_FILE` | Go and Java |
+
+Rules:
+
+- The service removes one trailing newline from the content of the file.
+- The service refuses to start if you set a setting and its `_FILE` form. An empty variable counts as unset.
+- The service refuses to start if it cannot read the file, or if the file is empty or has only spaces.
+- The service refuses to start if a secret is `change-me`, the placeholder of the committed examples.
+- The service refuses to start if `DATABASE_URL` or `REDIS_URL` is a URL that does not parse.
+- The service logs a warning if `API_KEY` or `GITHUB_WEBHOOK_SECRET` is `local-dev-key`, `local-dev-webhook-secret` or `contract-key`.
+- The service logs a warning if `SMTP_PASSWORD` is `password`, the default of the Compose files.
+- The service logs a warning if `API_KEY` has fewer than 32 characters.
+- An error or a warning names the setting. It never shows a value or a path.
+- The service reads each file one time, at start-up. Restart the service after a change.
+
 ## Storage and scaling
 
 | Variable | Default | Purpose |
@@ -104,7 +145,8 @@ The API key keeps working alongside accounts.
 |---|---|---|
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | none | Creates the first admin, together, only when no account exists |
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. A sign-up gets no session or data until an admin approves it |
-| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address before sign-in. It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. Go only |
+| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address before sign-in, and personal messages go only to verified addresses. It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. Go only |
+| `PERSONAL_DELIVERY` | `off` | Go only. `on` lets the service create personal jobs for console people (today: the test message). Set it `on` only after all replicas are upgraded. `off` or `on`; other values stop the start |
 | `AUTH_SESSION_TTL` | `12h` | Session length |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false` |
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Put the console and the service on one site and keep `lax` ([one site](deployment.md#console-and-api-on-one-site)). Use `none` only when they are on different sites. `none` forces `Secure`, Safari can still block the cookie, and Go and Java log a warning at start-up |
@@ -113,6 +155,8 @@ The API key keeps working alongside accounts.
 | `CONSOLE_URL` | none | The console address. Single sign-on returns the person to it. Password reset and verification links open it. Without it and an email provider, password reset is off. Include the console path, for example `https://console.<domain>/console/` ([console path](deployment.md#console-path-console-or-the-root-path)) |
 | `ENTRA_TENANT_ID` or `OIDC_ISSUER` | none | Single sign-on with Microsoft Entra ID or any OpenID Connect provider |
 | `OIDC_NAME`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_DOMAINS` | none | The provider's label, client, secret and the email domains allowed in |
+
+The provider must send the boolean claim `email_verified` in the ID token. Without it, only identities that are already linked can sign in. No account is linked or made. Microsoft Entra ID normally does not send this claim. No setting turns off this check.
 
 ## App integrations (`/v1/`, Go only)
 
@@ -125,7 +169,7 @@ These are for the [tenant API](app-integration.md). Each secret is at least 32 b
 | `ACTIONS_CALLBACK_ALLOW_INSECURE` | `false` | Tests only. Allows http and turns off the private-address block, so a callback could reach internal hosts. Leave unset |
 | `ACTIONS_PUBLIC_BASE_URL` | none | Where action links point, for example `https://attention.example.com`. Unset means emails carry no action links |
 | `ACTIONS_SIGNING_SECRET` | none | Required with `ACTIONS_PUBLIC_BASE_URL` and different from `ACTIONS_CALLBACK_SECRET`. Signs link tokens. **Rotating it voids every open link** |
-| `SLACK_BOT_TOKEN` | none (Slack direct messages off) | A Slack bot token (`xoxb-...`) of an app with the `chat:write` scope, installed in the deployment's one Slack workspace. Sends app users direct messages at their contact's `slackUserId`. Must start with `xoxb-` or start fails. A secret: never logged |
+| `SLACK_BOT_TOKEN` | none (Slack direct messages off) | A Slack bot token (`xoxb-...`) of an app with the `chat:write` scope, installed in the deployment's one Slack workspace. Sends app users direct messages at their contact's `slackUserId`. With the scope `users:read.email`, it also finds console people by their email. Must start with `xoxb-` or start fails. A secret: never logged |
 | `SLACK_API_URL` | `https://slack.com/api` | Tests only; leave unset. Only https on `slack.com`, or `localhost` and `127.0.0.1` for a fake Slack, are accepted |
 
 ## Observability and process
