@@ -37,7 +37,7 @@ func fill(t testing.TB, conn *sql.DB, n int) {
 func TestPostgresPageUsesIndex(t *testing.T) {
 	conn := dbtest.OpenIsolated(t)
 	fill(t, conn, 5000)
-	query, args := pageStatement(PageQuery{Before: &pagination.Cursor{At: queryBase, ID: "e0002500"}}, 50)
+	query, args := pageStatement(NewPostgresRepository(nil).inTenant(), PageQuery{Before: &pagination.Cursor{At: queryBase, ID: "e0002500"}}, 50)
 	rows, err := conn.QueryContext(context.Background(), `EXPLAIN `+query, args...)
 	if err != nil {
 		t.Fatal(err)

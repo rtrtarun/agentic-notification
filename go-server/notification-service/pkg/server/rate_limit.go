@@ -82,6 +82,9 @@ func (s *Server) caller(group string, r *http.Request) (key, kind string) {
 	}
 	p, ok := principalFrom(r.Context())
 	switch {
+	case ok && p.workspace != nil:
+		// Each hosted workspace has its own bucket, so one workspace cannot use up another's.
+		return callerService + ":" + p.workspace.orgID, callerService
 	case ok && !p.service:
 		return callerUser + ":" + p.user.ID, callerUser
 	case s.cfg.APIKey == "":

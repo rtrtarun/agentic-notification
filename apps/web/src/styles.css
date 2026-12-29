@@ -1197,6 +1197,15 @@ button {
 
 /* ---------- Agent traces (AgentPulse) ---------- */
 
+/* A list of cards (runs, agents, suggestions). The cards are the markers, so no bullets. */
+.item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
 .traces-layout {
   display: grid;
   gap: 1.25rem;

@@ -101,3 +101,15 @@ func BenchmarkGet(b *testing.B) {
 		return err
 	})
 }
+
+func TestPostgresStoreWorkspaceIsolation(t *testing.T) {
+	conn := dbtest.OpenIsolated(t)
+	hosted, err := NewPostgresStore(conn).ForTenant(hostedA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaceIsolation(t, workspaceStores{
+		events: event.NewPostgresRepository(conn), state: NewPostgresRepository(conn),
+		def: NewPostgresStore(conn), hosted: hosted,
+	})
+}

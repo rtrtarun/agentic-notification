@@ -63,3 +63,9 @@ func TestPostgresRecipientContract(t *testing.T) {
 	conn := dbtest.OpenIsolated(t)
 	recipientContract(t, NewPostgresRepository(conn))
 }
+
+// TestPostgresWorkspaceContract runs the workspace-view contract against a real database.
+func TestPostgresWorkspaceContract(t *testing.T) {
+	conn := dbtest.OpenIsolated(t)
+	workspaceContract[*PostgresRepository](t, NewPostgresRepository(conn))
+}

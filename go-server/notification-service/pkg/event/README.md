@@ -9,7 +9,9 @@ Event model and persistence.
 
 ## Lookups and pages (milestone 43b)
 
-These methods read events of any age. They read the default workspace only. They have no tenant exception.
+These methods read events of any age. They read one workspace only: the default workspace, or the hosted workspace of a `ForTenant` view (milestone 50d). They have no tenant exception.
+
+`ForTenant(tenantID)` on `PostgresRepository` and `InMemoryRepository` returns a view on the same store. Its console reads (`List`, `Get`, `GetMany`, `Page` and the `ReportReader`) see only the events of `tenantID`. The id is `DefaultTenant` or a hosted id (`IsHostedTenant`: `~` and 26 lowercase base32 characters). Each other id gives `ErrNotAWorkspace`. Writes, `Exists` and the work queue do not change. `workspaceContract` (`workspace_contract_test.go`) runs on the two stores. `TestNoNewDefaultTenantFilters` fails on a new SQL filter on `'default'` in a file that is not in its allow-list.
 
 | Method | Result |
 |---|---|

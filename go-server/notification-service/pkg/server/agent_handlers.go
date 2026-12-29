@@ -92,12 +92,13 @@ func (s *Server) tracesHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	ids, err := s.eventRepo.RecentTraceIDs(r.Context(), limit)
+	events := s.eventsFor(r.Context())
+	ids, err := events.RecentTraceIDs(r.Context(), limit)
 	if err != nil {
 		s.traceReadFailed(w, r, err)
 		return
 	}
-	steps, err := s.eventRepo.TraceSteps(r.Context(), ids)
+	steps, err := events.TraceSteps(r.Context(), ids)
 	if err != nil {
 		s.traceReadFailed(w, r, err)
 		return
@@ -116,7 +117,7 @@ func (s *Server) traceHandler(w http.ResponseWriter, r *http.Request, id string)
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: "not found"})
 		return
 	}
-	steps, err := s.eventRepo.TraceSteps(r.Context(), []string{id})
+	steps, err := s.eventsFor(r.Context()).TraceSteps(r.Context(), []string{id})
 	if err != nil {
 		s.traceReadFailed(w, r, err)
 		return

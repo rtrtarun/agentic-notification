@@ -86,6 +86,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(deliveriesPrefix+"/", protected(s.deliveriesHandler))
 	mux.Handle("/api/integrations", protected(s.integrationsHandler))
 	mux.Handle("/api/preferences", protected(s.preferencesHandler))
+	mux.Handle(orgsPrefix, protected(s.orgsHandler))
+	mux.Handle(orgsPrefix+"/", protected(s.orgsHandler))
+	mux.Handle(workspacePath, protected(s.workspaceHandler))
 	// The stream is long-lived, so it skips the request timeout; it extends its own write deadline.
 	mux.Handle("/api/stream", s.corsMiddleware(s.loggingMiddleware(s.authMiddleware(http.HandlerFunc(s.streamHandler)))))
 	// Health is unauthenticated so orchestrator probes and the dashboard work without a key.
@@ -455,7 +458,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		cursor = &c
 	}
-	stored, more, err := s.eventRepo.Page(r.Context(), event.PageQuery{
+	stored, more, err := s.eventsFor(r.Context()).Page(r.Context(), event.PageQuery{
 		TraceID: r.URL.Query().Get("traceId"), Before: cursor, Limit: limit,
 	})
 	if err != nil {

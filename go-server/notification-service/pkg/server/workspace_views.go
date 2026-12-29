@@ -1,0 +1,132 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/agentpulse/notification-service/pkg/event"
+	"github.com/agentpulse/notification-service/pkg/inbox"
+	"github.com/agentpulse/notification-service/pkg/insights"
+)
+
+// workspaceViews are the console reads of one hosted workspace (milestone 50d). Each one reads
+// only the events of the workspace's tenant. serveWorkspace builds them for each request.
+type workspaceViews struct {
+	events   event.Repository
+	inbox    *inbox.Service
+	insights *insights.Service
+}
+
+// errNoWorkspaceViews is the error when the event store cannot give a view for each workspace.
+var errNoWorkspaceViews = errors.New("the event store has no workspace views")
+
+// workspaceViewsFor builds the reads of workspace tenantID over the stores of the deployment.
+func (s *Server) workspaceViewsFor(tenantID string) (*workspaceViews, error) {
+	if s.inboxState == nil {
+		return nil, errNoWorkspaceViews
+	}
+	var (
+		events event.Repository
+		store  inbox.Store
+		state  inbox.Repository
+	)
+	switch repo := s.eventRepo.(type) {
+	case *event.InMemoryRepository:
+		view, err := repo.ForTenant(tenantID)
+		if err != nil {
+			return nil, err
+		}
+		events, state = view, s.inboxState
+		store = inbox.NewMemoryStore(view, state)
+	case *event.PostgresRepository:
+		view, err := repo.ForTenant(tenantID)
+		if err != nil {
+			return nil, err
+		}
+		pgState, ok := s.inboxState.(*inbox.PostgresRepository)
+		if !ok {
+			return nil, errNoWorkspaceViews
+		}
+		scopedState, err := pgState.ForTenant(tenantID)
+		if err != nil {
+			return nil, err
+		}
+		scopedStore, err := inbox.NewPostgresStore(s.sqlDB).ForTenant(tenantID)
+		if err != nil {
+			return nil, err
+		}
+		events, state, store = view, scopedState, scopedStore
+	default:
+		return nil, errNoWorkspaceViews
+	}
+	box := inbox.NewService(events, state, store)
+	return &workspaceViews{events: events, inbox: box, insights: insights.NewService(box)}, nil
+}
+
+// viewsOf returns the workspace views of the caller, or nil for every principal that is not a
+// hosted workspace.
+func viewsOf(ctx context.Context) *workspaceViews {
+	if p, ok := principalFrom(ctx); ok && p.workspace != nil {
+		return p.workspace.views
+	}
+	return nil
+}
+
+// eventsFor returns the events that the caller may read.
+func (s *Server) eventsFor(ctx context.Context) event.Repository {
+	if v := viewsOf(ctx); v != nil {
+		return v.events
+	}
+	return s.eventRepo
+}
+
+// inboxFor returns the inbox that the caller may read.
+func (s *Server) inboxFor(ctx context.Context) *inbox.Service {
+	if v := viewsOf(ctx); v != nil {
+		return v.inbox
+	}
+	return s.inbox
+}
+
+// insightsFor returns the analytics that the caller may read.
+func (s *Server) insightsFor(ctx context.Context) *insights.Service {
+	if v := viewsOf(ctx); v != nil {
+		return v.insights
+	}
+	return s.insights
+}
+
+// workspaceReadPaths are the console reads that a hosted workspace may use. Each one answers
+// from workspaceViews. A path that ends in "/" allows exactly one more path segment.
+var workspaceReadPaths = []string{
+	workspacePath,
+	"/events",
+	apiEventsPath,
+	tracesPrefix,
+	tracesPrefix + "/",
+	"/api/notifications",
+	"/api/notifications/",
+	"/api/analytics",
+}
+
+// workspaceRoute reports whether a hosted workspace may use this method and path. In milestone
+// 50d a workspace only reads: every write answers 403 until 50f.
+func workspaceRoute(method, path string) bool {
+	if method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
+	for _, allowed := range workspaceReadPaths {
+		if !strings.HasSuffix(allowed, "/") {
+			if path == allowed {
+				return true
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(path, allowed); ok && rest != "" && !strings.Contains(rest, "/") {
+			return true
+		}
+	}
+	return false
+}

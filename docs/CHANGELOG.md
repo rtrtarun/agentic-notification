@@ -11,6 +11,37 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - When four sign-ins wait for the provider, the next one gets `503` with `Retry-After` (L1). The token and key addresses must use `https` (L2).
   - Contract file `36-sso-email-verified.json` now runs on Java. New files `38-sso.json` and `39-sso-off.json` run on both services. Both runners have a new check, `redirect`.
   - Java needs the column `users.email_verified`. Upgrade the Go service first. No schema change in Java, no new library and no change to the critical path.
+- Milestone 50d-lite: a hosted workspace reads only its own data, Go only (`feature/m50d-workspace-reads`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 2 of the MVP path for hosted sign-up.
+  - A workspace key can now read `GET /events`, `GET /api/events`, `GET /api/traces`, `GET /api/traces/{id}`, `GET /api/notifications`, `GET /api/notifications/{id}` and `GET /api/analytics`. Each one answers only with the rows of the workspace. The id of a row of another workspace answers `404`.
+  - All writes of a workspace key still answer `403`. Each other route still answers `403`.
+  - New `ForTenant` views in `pkg/event` and `pkg/inbox`. The deployment's own reads do not change.
+  - New test `TestNoNewDefaultTenantFilters`: a new SQL filter on `'default'` fails the build.
+  - No database change.
+- Milestone 50c-lite: workspaces and a key for each workspace, Go only (`feature/m50c-workspaces`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is the first step of the MVP path for hosted sign-up.
+  - New package `pkg/orgs`: organisations ("workspaces"), their console tenant and their API keys. It has a memory store and a PostgreSQL store, with one store contract.
+  - New tables `orgs`, `tenants` and `api_keys`, and the index `api_keys_org_idx`. Each change is additive. Do not run the Java service on a database that has hosted organisations.
+  - New setting `HOSTED_MODE` (`off` or `on`, default `off`). While it is `off`, an operator cannot make a workspace, and the behaviour does not change.
+  - New routes for an operator: `POST` and `GET /api/orgs`, `GET` and `PATCH /api/orgs/{id}`, `POST` and `GET /api/orgs/{id}/keys`, `DELETE /api/orgs/{id}/keys/{keyId}`. The service shows a key one time and keeps only its SHA-256 hash.
+  - New route `GET /api/workspace`: the workspace of the caller.
+  - A workspace key can only read `GET /api/workspace` now. Each other route answers `403 not available for hosted workspaces yet`. A workspace key is never an admin of the deployment. Each workspace has its own rate limit bucket.
+  - A revoked key and a key of a suspended workspace stop at once.
+- App store fields in the console's manifest (`feat/store-manifest`). No service change.
+  - `apps/web/public/manifest.webmanifest` now has `id`, `lang`, `dir`, `orientation`, `categories` and six labelled screenshots (three wide, three phone) in `apps/web/public/screenshots/`. PWABuilder listed these as recommended for the Microsoft Store and Play packages. Test: `apps/web/src/installable.test.ts`.
+- Privacy policy: copies hosted for a customer (`docs/privacy-hosted`). No code change.
+  - New section in `docs/privacy.md`. A hosted copy has its own service and database, the owner can see its data, and the customer can ask for deletion.
+- Deploy to Render button (`docs/deploy-to-render`). No service change.
+  - New `render.yaml` Blueprint at the repository root. It runs the published Go image `0.40.0` on Render's free plan. You give your own PostgreSQL URL (Neon direct host) and the first admin. Render makes `API_KEY` and `GITHUB_WEBHOOK_SECRET`. `CORS_ALLOWED_ORIGINS` allows the hosted console, and `AUTH_COOKIE_SAMESITE` is `none`. Auto-deploy is off.
+  - New README section "Use it with your own events": the button and five steps to connect the hosted console to your own copy.
+- Privacy policy for the console app (`docs/store-privacy`). No code change.
+  - New page `docs/privacy.md`. It says what the console keeps on the device, what it sends when you connect a service, and that it has no ads, analytics or tracking. App stores ask for this page.
+  - The documentation menu and the README link to it.
+- First-run and launch: a path to try the project with no sign-in (`docs/first-run-launch`). No service change.
+  - The root `README.md` now starts with what the project does, a link to the live demo (no sign-in), a screenshot, and "Try it in two minutes": the published Docker image, two webhooks and one explanation. The milestone status moved to "Project status" under "Roadmap and known issues".
+  - The CI badge shows `master`. Before, it showed the old branch `feature/java-parity`. The clone command uses HTTPS. `CONTRIBUTING.md` and the README say to branch from `master`.
+  - New screenshots of the demo console in `docs/assets/screenshots/` (inbox, traces, rules).
+  - The console has a web app manifest and icons. On a phone you can add it to the home screen, and it opens as an app. Test: `apps/web/src/installable.test.ts`.
+  - Card lists (agent runs, agents, learning suggestions) no longer show list bullets.
+  - New issue form `.github/ISSUE_TEMPLATE/feedback.yml` for first-run feedback.
 - Milestone 45c: trusted proxy, finding F11, Go and Java (`feature/m45c-trusted-proxy`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
   - New setting `TRUSTED_PROXY`: IP addresses or CIDR ranges of your proxy. The default is empty. A bad entry stops the start and names its position.
   - `0.0.0.0/0`, `::/0` and each range of length 0 stop the start (owner decision M1, 2026-12-28).

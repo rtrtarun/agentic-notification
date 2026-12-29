@@ -58,6 +58,14 @@ type Purger interface {
 const DefaultListLimit = 1000
 
 type InMemoryRepository struct {
+	// memoryData is shared by the repository and each view that ForTenant returns.
+	*memoryData
+	// tenant is the workspace that the console reads see. NewInMemoryRepository sets DefaultTenant.
+	tenant string
+}
+
+// memoryData holds the events of every tenant.
+type memoryData struct {
 	mu     sync.Mutex
 	events []Event
 	work   map[string]*workState
@@ -67,7 +75,24 @@ type InMemoryRepository struct {
 }
 
 func NewInMemoryRepository() *InMemoryRepository {
-	return &InMemoryRepository{}
+	return &InMemoryRepository{memoryData: &memoryData{}, tenant: DefaultTenant}
+}
+
+// ForTenant returns a view of the same events whose console reads see only workspace tenantID.
+// tenantID is DefaultTenant or a hosted tenant id (IsHostedTenant).
+func (r *InMemoryRepository) ForTenant(tenantID string) (*InMemoryRepository, error) {
+	if err := checkWorkspaceTenant(tenantID); err != nil {
+		return nil, err
+	}
+	return &InMemoryRepository{memoryData: r.memoryData, tenant: tenantID}, nil
+}
+
+// inView reports whether e belongs to the workspace that the console reads of r see.
+func (r *InMemoryRepository) inView(e Event) bool {
+	if r.tenant == DefaultTenant {
+		return e.IsDefaultTenant()
+	}
+	return e.TenantID == r.tenant
 }
 
 func (r *InMemoryRepository) Save(ctx context.Context, evt Event) error {
@@ -130,7 +155,7 @@ func (r *InMemoryRepository) ListAll(ctx context.Context) ([]Event, error) {
 	// Tenant events are not part of the console's view, exactly as the PostgreSQL queries filter them.
 	out := make([]Event, 0, len(r.events))
 	for _, e := range r.events {
-		if e.IsDefaultTenant() {
+		if r.inView(e) {
 			out = append(out, e)
 		}
 	}
@@ -150,7 +175,7 @@ func (r *InMemoryRepository) Get(ctx context.Context, id string) (Event, error) 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if i := r.indexOf(id); i >= 0 && r.events[i].IsDefaultTenant() {
+	if i := r.indexOf(id); i >= 0 && r.inView(r.events[i]) {
 		return r.events[i], nil
 	}
 	return Event{}, ErrNotFound
@@ -169,7 +194,7 @@ func (r *InMemoryRepository) GetMany(ctx context.Context, ids []string) ([]Event
 	defer r.mu.Unlock()
 	var out []Event
 	for _, e := range r.events {
-		if wanted[e.ID] && e.IsDefaultTenant() {
+		if wanted[e.ID] && r.inView(e) {
 			out = append(out, e)
 		}
 	}
@@ -188,7 +213,7 @@ func (r *InMemoryRepository) Page(ctx context.Context, q PageQuery) ([]Event, bo
 	r.mu.Lock()
 	var out []Event
 	for _, e := range r.events {
-		if !e.IsDefaultTenant() || (q.TraceID != "" && e.TraceID != q.TraceID) {
+		if !r.inView(e) || (q.TraceID != "" && e.TraceID != q.TraceID) {
 			continue
 		}
 		if q.Before != nil && !q.Before.Before(e.CreatedAt, e.ID) {

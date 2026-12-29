@@ -56,7 +56,7 @@ func (r *InMemoryRepository) RecentTraceIDs(ctx context.Context, limit int) ([]s
 	newest := map[string]time.Time{}
 	r.mu.Lock()
 	for _, e := range r.events {
-		if !e.IsDefaultTenant() || e.TraceID == "" {
+		if !r.inView(e) || e.TraceID == "" {
 			continue
 		}
 		if at, ok := newest[e.TraceID]; !ok || e.CreatedAt.After(at) {
@@ -149,7 +149,7 @@ func (r *InMemoryRepository) consoleOldestFirst(keep func(Event) bool) []Event {
 	r.mu.Lock()
 	var out []Event
 	for _, e := range r.events {
-		if e.IsDefaultTenant() && keep(e) {
+		if r.inView(e) && keep(e) {
 			out = append(out, e)
 		}
 	}

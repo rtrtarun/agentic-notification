@@ -12,6 +12,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/apidocs"
 	"github.com/agentpulse/notification-service/pkg/auth"
 	"github.com/agentpulse/notification-service/pkg/config"
+	"github.com/agentpulse/notification-service/pkg/orgs"
 	"github.com/agentpulse/notification-service/pkg/util"
 )
 
@@ -54,7 +55,7 @@ var knownRoutes = map[string]bool{
 	"/notify": true, "/health": true, "/healthz": true, "/v1/tenants": true, "/v1/rules": true, "/v1/notify": true, v1FeedbackPath: true, v1LearningPrefix: true, "/v1/analytics": true, "/metrics": true, "/webhooks/github": true, "/feedback": true, "/events": true,
 	inboxPrefix:      true,
 	"/api/analytics": true, "/api/activity": true, "/api/rules": true, "/api/policies": true,
-	"/api/channels": true, "/api/deliveries": true, "/api/auth": true, "/api/users": true, "/api/audit": true, "/api/overrides": true, "/api/digests": true, "/api/explain": true, "/api/attention": true, "/api/learning": true, "/api/events": true, "/api/mcp": true, "/api/traces": true, "/api/agents": true, "/api/me": true, "/api/integrations": true, "/api/preferences": true, "/api/stream": true,
+	"/api/channels": true, "/api/deliveries": true, "/api/auth": true, "/api/users": true, "/api/audit": true, "/api/overrides": true, "/api/digests": true, "/api/explain": true, "/api/attention": true, "/api/learning": true, "/api/events": true, "/api/mcp": true, "/api/traces": true, "/api/agents": true, "/api/me": true, "/api/integrations": true, "/api/preferences": true, "/api/stream": true, orgsPrefix: true, workspacePath: true,
 	apidocs.DocsPath: true, apidocs.SpecPath: true,
 }
 
@@ -132,12 +133,17 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	service := principal{service: true}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if key := apiKeyFrom(r); key != "" && s.cfg.APIKey != "" {
-			if !validAPIKey(s.cfg.APIKey, key) {
-				util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: "missing or invalid api key"})
-				return
-			}
+		key := apiKeyFrom(r)
+		if key != "" && s.cfg.APIKey != "" && validAPIKey(s.cfg.APIKey, key) {
 			next.ServeHTTP(w, withPrincipal(r, service))
+			return
+		}
+		if key != "" && s.orgs != nil && orgs.LooksLikeKey(key) {
+			s.serveWorkspace(w, r, key, next)
+			return
+		}
+		if key != "" && s.cfg.APIKey != "" {
+			util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: errBadAPIKey})
 			return
 		}
 		if s.auth != nil {
@@ -160,8 +166,45 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, withPrincipal(r, service))
 			return
 		}
-		util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: "missing or invalid api key"})
+		util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: errBadAPIKey})
 	})
+}
+
+// errBadAPIKey is the one answer for every key that does not work.
+const errBadAPIKey = "missing or invalid api key"
+
+// errNotForWorkspaces is the answer of a route that a hosted workspace cannot use yet.
+const errNotForWorkspaces = "not available for hosted workspaces yet"
+
+// serveWorkspace resolves the key of a hosted workspace and serves the request as that workspace.
+// A workspace reaches only the routes that workspaceRoute allows (milestone 50, MVP path). Each
+// other route answers 403, so a route that still reads the deployment's own workspace can never
+// serve a hosted one. A route is allowed only when its handler reads workspaceViews, with a test
+// that two workspaces cannot see each other's rows.
+func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request, key string, next http.Handler) {
+	p, err := s.orgs.Authenticate(r.Context(), key)
+	if errors.Is(err, orgs.ErrBadKey) {
+		util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: errBadAPIKey})
+		return
+	}
+	if err != nil {
+		s.logFor(r.Context()).Error("check workspace key failed", "error", err)
+		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
+		return
+	}
+	if !workspaceRoute(r.Method, r.URL.Path) {
+		util.WriteJSON(w, http.StatusForbidden, util.ErrorResponse{Error: errNotForWorkspaces})
+		return
+	}
+	views, err := s.workspaceViewsFor(p.TenantID)
+	if err != nil {
+		s.logFor(r.Context()).Error("build workspace views failed", "error", err)
+		util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
+		return
+	}
+	next.ServeHTTP(w, withPrincipal(r, principal{workspace: &workspacePrincipal{
+		orgID: p.OrgID, tenantID: p.TenantID, keyID: p.KeyID, views: views,
+	}}))
 }
 
 // apiKeyFrom returns the API key a request carries: X-API-Key, or else a Bearer token in

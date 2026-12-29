@@ -148,6 +148,7 @@ The API key keeps working alongside accounts.
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. A sign-up gets no session or data until an admin approves it |
 | `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address before sign-in, and personal messages go only to verified addresses. It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. Go only |
 | `PERSONAL_DELIVERY` | `off` | Go only. `on` lets the service create personal jobs for console people (today: the test message). Set it `on` only after all replicas are upgraded. `off` or `on`; other values stop the start |
+| `HOSTED_MODE` | `off` | Go only. `on` lets an operator make hosted organisations, each with its own workspace and API keys (milestone 50, MVP path). A workspace key reaches only `GET /api/workspace` now. `off` or `on`; other values stop the start. Do not run the Java service on a database with hosted organisations |
 | `AUTH_SESSION_TTL` | `12h` | Session length |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false` |
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Put the console and the service on one site and keep `lax` ([one site](deployment.md#console-and-api-on-one-site)). Use `none` only when they are on different sites. `none` forces `Secure`, Safari can still block the cookie, and Go and Java log a warning at start-up |

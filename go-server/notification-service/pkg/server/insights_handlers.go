@@ -24,7 +24,7 @@ func (s *Server) analyticsHandler(w http.ResponseWriter, r *http.Request) {
 		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})
 		return
 	}
-	result, err := s.insights.Analytics(r.Context(), rng)
+	result, err := s.insightsFor(r.Context()).Analytics(r.Context(), rng)
 	if err != nil {
 		s.insightsFailed(w, r, "analytics", err)
 		return
