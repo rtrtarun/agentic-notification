@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45, critical reservation follow-ups, Go and Java (`fix/critical-reserve-followups`; record: [milestones/milestone-45.md](milestones/milestone-45.md#follow-ups-failed-duplicate-read-and-limits)).
+  - A failed duplicate read no longer stops a `critical` event (owner decision A1). The service goes on to the reservation, which refuses a repeat. Other events answer an error, as before.
+  - In Go, the duplicate read now has its own limit of 5 seconds. Before, only `REQUEST_TIMEOUT` (default 25 seconds) limited it.
+  - In Java, `complete` and `release` now have a network limit of 10 seconds. Their statement limit stays at 2 seconds.
+  - If the duplicate read and the reservation both fail, a repeat can send the alert again.
+  - The record has design options for an abandoned reservation (A2). No code for them exists.
+  - No API, database or contract change.
 - Security fix: single sign-on now needs a verified email, Go (`fix/sso-email-verified`; record: [milestone 23](archived/milestones/milestone-23.md#security-fix-after-milestone-23-2026-12-28)).
   - Before, an account was found by email and linked with no check of `email_verified`. A person with an unverified email at the provider could sign in to the account of another person, also an admin.
   - Now a link to an account, or a new account, needs the boolean `email_verified == true` in the ID token. A missing claim, the text `"true"` and `false` are refused. A linked identity signs in as before.
@@ -65,7 +72,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - `agents.md` section 8, the writing rules in `docs/manual/README.md`, every subagent in `.claude/agents/` and the `milestone` skill state the rule.
   - Code, identifiers, command output and quoted text do not change.
 - Milestone 45, fix after 45a and 45b, Go and Java (`fix/critical-reserve-bounds`; record: [milestones/milestone-45.md](milestones/milestone-45.md#fix-after-45b-bounds-and-write-order)).
-  - In Java, the duplicate read before the reservation now has a limit of 5 seconds. Before, a hung database could stop all request threads. A read that gives no answer is an error, as in Go. The service sends nothing, and the sender retries.
+  - In Java, the duplicate read before the reservation now has a limit of 5 seconds. Before, a hung database could stop all request threads. A read that gives no answer is an error. The service sends nothing, and the sender retries. In Go, `REQUEST_TIMEOUT` (default 25 seconds) limited the read. The follow-up above changes this for `critical` events.
   - In Java, `save` now has a statement limit of 5 seconds.
   - In Go and Java, when the reservation fails, the service now runs `save` before `complete` after the send. Before, a late reservation commit could leave a sent alert with the status `sending`.
   - No API, database or contract change.

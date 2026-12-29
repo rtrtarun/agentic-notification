@@ -19,6 +19,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -124,15 +125,42 @@ class PostgresReserveDeadlineTest {
         }
     }
 
-    /** A read with no answer releases the request thread and returns an error, as in Go. */
+    /** Owner decision A1: with a silent pool, a critical alert is sent after the read and reservation limits. */
     @Test
     @Timeout(30)
-    void aLookupThatHangsAnswersAnErrorInTime() {
+    void aPoolThatAnswersNothingStillSendsTheAlert() throws Exception {
+        AtomicInteger sends = new AtomicInteger();
+        CountDownLatch sent = new CountDownLatch(1);
+        Pipeline pipeline = criticalPipeline(counting(sends, sent), poolThatStopsAnswering(0));
+        ExecutorService request = Executors.newSingleThreadExecutor();
+        try {
+            long start = System.nanoTime();
+            Future<Event> answer = request.submit(() -> pipeline.handle(advisory("unread")));
+
+            assertTrue(sent.await(13, TimeUnit.SECONDS), "sent while the pool is still silent");
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            assertTrue(took.compareTo(Duration.ofSeconds(10)) >= 0, "after both limits, took " + took);
+            assertEquals(1, sends.get());
+
+            released.countDown();
+            ExecutionException failed = assertThrows(ExecutionException.class, () -> answer.get(10, TimeUnit.SECONDS));
+            assertTrue(failed.getCause() instanceof Pipeline.PipelineException);
+        } finally {
+            released.countDown();
+            request.shutdownNow();
+        }
+    }
+
+    /** For a standard event, a read with no answer releases the request thread and returns an error. */
+    @Test
+    @Timeout(30)
+    void aLookupThatHangsAnswersAStandardEventWithAnError() {
         AtomicInteger sends = new AtomicInteger();
         Pipeline pipeline = criticalPipeline(counting(sends, new CountDownLatch(1)), poolThatStopsAnswering(0));
         long start = System.nanoTime();
         try {
-            assertThrows(PortException.class, () -> pipeline.handle(advisory("unread")));
+            assertThrows(PortException.class,
+                    () -> pipeline.handle(new Event("unread", "github", "star", "acme/api", null)));
 
             Duration took = Duration.ofNanos(System.nanoTime() - start);
             assertTrue(took.compareTo(Duration.ofSeconds(5)) >= 0 && took.compareTo(Duration.ofSeconds(8)) < 0,
@@ -141,6 +169,77 @@ class PostgresReserveDeadlineTest {
         } finally {
             released.countDown();
         }
+    }
+
+    /** The limits that the repository sets on the connections and statements of one call. */
+    private static final class Limits {
+        final List<Integer> network = new CopyOnWriteArrayList<>();
+        final List<Integer> statement = new CopyOnWriteArrayList<>();
+    }
+
+    /** Records the limits. Each query waits for {@code queries}; each update succeeds. */
+    private static DataSource recording(Limits limits, CountDownLatch queries) {
+        PreparedStatement statement = stub(PreparedStatement.class, (p, m, a) -> switch (m.getName()) {
+            case "setQueryTimeout" -> {
+                limits.statement.add((Integer) a[0]);
+                yield null;
+            }
+            case "executeQuery" -> {
+                queries.await();
+                throw new SQLException("connection closed");
+            }
+            case "executeUpdate" -> 1;
+            default -> null;
+        });
+        Connection connection = stub(Connection.class, (p, m, a) -> {
+            if (m.getName().equals("setNetworkTimeout")) {
+                limits.network.add((Integer) a[1]);
+            }
+            return m.getName().equals("prepareStatement") ? statement : null;
+        });
+        return stub(DataSource.class, (p, m, a) -> m.getName().equals("getConnection") ? connection : null);
+    }
+
+    /** The pool gives a connection, and then the statement gets no answer. */
+    @Test
+    @Timeout(30)
+    void aLookupWhoseStatementNeverAnswersIsBounded() {
+        Limits limits = new Limits();
+        PostgresEventRepository repository = new PostgresEventRepository(recording(limits, released));
+        long start = System.nanoTime();
+        try {
+            assertThrows(PortException.class, () -> repository.lookup("unread"));
+
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            assertTrue(took.compareTo(Duration.ofSeconds(5)) >= 0 && took.compareTo(Duration.ofSeconds(8)) < 0,
+                    "bounded near 5 seconds, took " + took);
+            assertEquals(List.of(10_000), limits.network);
+            assertEquals(List.of(5), limits.statement);
+        } finally {
+            released.countDown();
+        }
+    }
+
+    @Test
+    void saveHasAStatementAndNetworkLimit() {
+        Limits limits = new Limits();
+
+        new PostgresEventRepository(recording(limits, released)).save(advisory("saved"));
+
+        assertEquals(List.of(10_000), limits.network);
+        assertEquals(List.of(5), limits.statement);
+    }
+
+    @Test
+    void completeAndReleaseHaveAStatementAndNetworkLimit() {
+        Limits limits = new Limits();
+        PostgresEventRepository repository = new PostgresEventRepository(recording(limits, released));
+
+        repository.complete(advisory("done"));
+        repository.release(advisory("done"));
+
+        assertEquals(List.of(10_000, 10_000), limits.network);
+        assertEquals(List.of(2, 2), limits.statement);
     }
 
     @Test
