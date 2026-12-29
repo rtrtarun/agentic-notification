@@ -34,6 +34,19 @@ The API key is entered in the browser and kept per tab. Rotate it by changing `A
 
 ## Symptoms
 
+### The service does not start and names a secret setting (milestone 45g)
+The message names the setting. It never shows the value.
+
+| Message | Action |
+|---|---|
+| `<NAME> is the placeholder "change-me"; set a real value` | Set a real value. If the setting is optional, remove it |
+| `set <NAME> or <NAME>_FILE, not both` | Remove one of the two. Look in the Deployment, the Secret and the Compose file |
+| `<NAME>_FILE names a file that cannot be read: ...` | Make sure that the path is correct and that the secret is mounted. The containers do not run as root, so the file mode must let the user read it |
+| `<NAME>_FILE names an empty file` | Write the value into the secret. Restart |
+| `DATABASE_URL is not a valid URL` or `REDIS_URL is not a valid URL` | Look for a space or a second newline in the value. Encode special characters of the password |
+
+A warning about a published local default or a short `API_KEY` does not stop the service. Set a long random value: `openssl rand -hex 32`. To rotate a secret, see [the table](deployment.md#secrets-and-variables).
+
 ### Callers get 429 `rate limit exceeded` (milestone 45d)
 Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one route group. The answer has `Retry-After`, in seconds. The service did not receive the request. It stored and sent nothing.
 
@@ -223,7 +236,11 @@ A person can find that a different person made an account with their address. Te
 With `AUTH_EMAIL_VERIFICATION=required`, a person without the mail stays `unverified`. Set the value to `off` to let approved people sign in.
 
 ### Single sign-on (Microsoft Entra ID)
-Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the service log, never in the address.
+Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web redirect URI, create a client secret, then set `ENTRA_TENANT_ID` (a tenant ID or domain, not `common`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `PUBLIC_URL`, `CONSOLE_URL` and `OIDC_ALLOWED_DOMAINS` (comma list of email domains whose people may be created as members; empty means only existing accounts can sign in). With several replicas set the same `AUTH_SECRET` on each. A refused sign-in returns to the console with `?signin=denied` or `failed`; the reason is in the audit log or the service log, never in the address.
+
+A first sign-in needs `email_verified` set to `true` in the ID token. This applies to a link to an existing account and to a new account. Microsoft Entra ID normally does not send this claim, so a first sign-in with Entra ID is refused. The audit log then shows `email not verified by identity provider`. Identities that are already linked sign in as before.
+
+A `503` from `/api/auth/oidc/*` means that four sign-ins already wait for the provider. Examine the provider.
 
 ### An event was not delivered because of an override
 Open the event: its decision reason names the override ("never notify override for github / star"). Preferences > Always and never notify lists every override with who chose it; remove it there. Critical events ignore overrides, so a missing critical alert is a different problem (see "Critical alerts are not arriving"). To stop members from creating overrides set `OVERRIDES_ADMIN_ONLY=true`.
@@ -238,15 +255,21 @@ Read the `decisionStatus` and reason of the event first (the 202 answer carries 
 - `digest` (or `held`): a mute in the person's preferences (a mute holds even an event sent with `bypassDigest`; only a critical event overrides it), a background rule or a digest-only `channels` list, or the request or rule allowed only webhook (not delivered to app users), or only Slack for a person with no Slack id or on a service without `SLACK_BOT_TOKEN`. `GET /v1/tenants/{tenantId}/users/{userId}/preferences` and `GET /v1/rules?tenantId=` show the settings.
 - `budget_exceeded`: the person used their hour's interruptions (`ATTENTION_BUDGET_PER_HOUR`, counted per person). In-app is unaffected.
 - `delayed`: the person is in quiet hours; the email job is due when the window ends.
-- `queued` but nothing arrived: no Go dispatcher is running (`DISPATCHER_ENABLED=false` everywhere), or the job is dead. `GET /api/deliveries` does not list tenant jobs; look in `delivery_jobs` where `tenant_id <> 'default'` (`status`, `last_error`, addresses are masked as `<email>`). "recipient has no email contact" means the contact was removed after queueing.
+- `queued` but nothing arrived: no Go dispatcher is running (`DISPATCHER_ENABLED=false` everywhere), or the job is dead. `GET /api/deliveries` does not list tenant jobs; look in `delivery_jobs` where `tenant_id <> 'default'` (`status`, `last_error`, addresses are masked as `<email>`). "person has no email address" means that the contact was removed after the job entered the queue.
 - Taskify reports 503 for a critical event: the inline email failed (the log says `tenant notify failed` with the masked reason). Nothing was stored; Taskify's retry sends it again once the mail server answers.
 - Logs and spans never carry a tenant id, user id, title, body or address; use the `event_id` (the answer's `id`).
+
+### A personal test message does not arrive (milestone 47d)
+1. Call `GET /api/me/delivery`. Read `reason` for the channel.
+2. If the answer to the test is `409`, set `PERSONAL_DELIVERY=on`.
+3. If the answer to the test is `503`, set `DISPATCHER_ENABLED=true` on the service that you call. If the job stays `pending`, make sure that a Go dispatcher runs.
+4. Read `last_error` of the job in `GET /api/deliveries`. For `slack error: missing_scope`, add the scope `users:read.email` to the Slack app.
 
 ### Slack DMs are not arriving (`POST /v1/notify`, milestone 40d-2)
 Check in this order. Tenant Slack messages are not listed in `/api/channels` or `/api/deliveries`; look in `delivery_jobs` where `tenant_id <> 'default'` and `channel = 'slack'` (`status`, `last_error`), and for a critical event in the log (`critical slack direct message failed`, with the same code).
 - No job at all: `SLACK_BOT_TOKEN` is unset (the start-up log says `Slack direct messages ... are disabled`), the person's contact has no `slackUserId`, or the request or a rule excludes `slack` from `channels`. The event's reason shows how it was routed.
 - Job `pending` with attempts: Slack is rate limiting or down. `slack rate limited the request` waits at least Slack's `Retry-After`; `slack returned status 5xx` and network errors retry with backoff (30 s doubling to 1 h, five attempts).
-- Job `dead`, by `last_error`: `slack error: invalid_auth`, `not_authed` or `token_revoked`: the token is wrong, revoked or from another app; set a new `SLACK_BOT_TOKEN` and restart; dead jobs are not retried by themselves, see the requeue steps below. `account_inactive`: the bot's account was deactivated. `channel_not_found` or `user_not_found`: the `slackUserId` is wrong or belongs to a different Slack workspace than the bot; fix the contact. `invalid_blocks` or `msg_too_long`: a service bug or an extreme body; report it. `slack direct messages are not configured`: a job was queued, then the token was removed. `recipient has no Slack contact`: the contact was changed after queueing. `unknown_error`: Slack answered with a code the service does not keep.
+- Job `dead`, by `last_error`: `slack error: invalid_auth`, `not_authed` or `token_revoked`: the token is wrong, revoked or from another app; set a new `SLACK_BOT_TOKEN` and restart; dead jobs are not retried by themselves, see the requeue steps below. `account_inactive`: the bot's account was deactivated. `channel_not_found` or `user_not_found`: the `slackUserId` is wrong or belongs to a different Slack workspace than the bot; fix the contact. `invalid_blocks` or `msg_too_long`: a service bug or an extreme body; report it. `slack direct messages are not configured`: a job was queued, then the token was removed. `person has no slack address`: the contact changed after the job entered the queue. `unknown_error`: Slack answered with a code the service does not keep.
 - A critical event with no Slack message: it is best-effort by design (the email is the delivery); check the log line above. The email and the answer to the app are not affected by Slack.
 - **Many Slack jobs `dead` after a token problem:** a revoked or invalid token (`invalid_auth`, `not_authed`, `token_revoked`, `missing_scope`) dead-letters every pending tenant Slack job, and fixing the token does not revive them. After setting the new `SLACK_BOT_TOKEN` and restarting, requeue them like callbacks (only for events you still want delivered):
   `UPDATE delivery_jobs SET status = 'pending', attempts = 0, next_attempt_at = NOW(), last_error = '' WHERE channel = 'slack' AND tenant_id <> 'default' AND status = 'dead' AND last_error LIKE 'slack error: %';`
@@ -274,6 +297,8 @@ Check in this order. Tenant Slack messages are not listed in `/api/channels` or 
 - The migration transaction before the build is short. Its `ALTER TABLE` statements lock the table until the commit.
 - The [milestone record](milestones/milestone-49.md#lock-time-measurements) gives the measured times.
 - If a build fails, see "Log shows `index build failed`".
+
+**Upgrade to milestone 50b.** The service builds the index `events_agent_idx` with `CREATE INDEX CONCURRENTLY`, as the indexes above. Writes continue during the build. You do not have to build it by hand. With more than 1 million events, run `./migrate` as a one-off job before the rollout.
 
 ## Backup and recovery
 

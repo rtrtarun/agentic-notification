@@ -148,7 +148,7 @@ func TestChannelsReceivesFollowsTheParsedRoutes(t *testing.T) {
 	handler := newContractServer(t, map[string]string{
 		"SMS_GATEWAY": "mock", "SMS_RECIPIENTS": "+14155550100", "SLACK_WEBHOOK_URL": "", "SLACK_BOT_TOKEN": "xoxb-test",
 		"NOTIFY_STANDARD_CHANNELS": "SMS", "NOTIFY_BACKGROUND_CHANNELS": "Slack, Email",
-	})
+	}, nil)
 	req := httptest.NewRequest(http.MethodGet, "/api/channels", nil)
 	req.Header.Set("X-API-Key", contractKey)
 	rr := httptest.NewRecorder()
@@ -218,7 +218,7 @@ func TestChannelTestNeedsAdminAndCSRF(t *testing.T) {
 func TestChannelTestStoresNoEventAndQueuesNothing(t *testing.T) {
 	handler := newContractServer(t, map[string]string{
 		"SMS_GATEWAY": "mock", "SMS_RECIPIENTS": "+14155550100", "NOTIFY_STANDARD_CHANNELS": "sms",
-	})
+	}, nil)
 	do := func(method, path string) string {
 		req := httptest.NewRequest(method, path, nil)
 		req.Header.Set("X-API-Key", contractKey)

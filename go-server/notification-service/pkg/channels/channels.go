@@ -80,7 +80,7 @@ func Describe(s Settings) []Channel {
 		email.Configured = true
 		masked := make([]string, 0, len(s.EmailRecipients))
 		for _, r := range s.EmailRecipients {
-			masked = append(masked, maskEmail(r))
+			masked = append(masked, MaskEmail(r))
 		}
 		email.Target = strings.Join(masked, ", ")
 	}
@@ -116,8 +116,8 @@ func contains(list []string, v string) bool {
 	return false
 }
 
-// maskEmail keeps the first letter and the domain: "alice@example.com" becomes "a***@example.com".
-func maskEmail(addr string) string {
+// MaskEmail keeps the first letter and the domain: "alice@example.com" becomes "a***@example.com".
+func MaskEmail(addr string) string {
 	at := strings.LastIndex(addr, "@")
 	if at <= 0 {
 		return "***"

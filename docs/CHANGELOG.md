@@ -10,6 +10,38 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - If the duplicate read and the reservation both fail, a repeat can send the alert again.
   - The record has design options for an abandoned reservation (A2). No code for them exists.
   - No API, database or contract change.
+- Security fix: single sign-on now needs a verified email, Go (`fix/sso-email-verified`; record: [milestone 23](archived/milestones/milestone-23.md#security-fix-after-milestone-23-2026-12-28)).
+  - Before, an account was found by email and linked with no check of `email_verified`. A person with an unverified email at the provider could sign in to the account of another person, also an admin.
+  - Now a link to an account, or a new account, needs the boolean `email_verified == true` in the ID token. A missing claim, the text `"true"` and `false` are refused. A linked identity signs in as before.
+  - **Action for operators:** a provider that does not send `email_verified` can no longer link or make accounts. Microsoft Entra ID normally does not send it.
+  - A maximum of four sign-ins can wait for the identity provider at the same time. The service answers the next one with `503` and `Retry-After`.
+  - The token address and the key address from the discovery document must use `https`.
+  - New contract file `36-sso-email-verified.json` (Go only until the Java service has single sign-on). No database, API route or setting change.
+- Milestone 45g: secret management, finding L1, Go and Java (`feature/m45g-secret-management`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45g-secret-management-l1)).
+  - Each secret setting also accepts `<NAME>_FILE`, the path of a mounted file. `cmd/migrate` accepts `DATABASE_URL_FILE`, and `cmd/mcp-server` accepts `AGENTPULSE_API_KEY_FILE`.
+  - **Upgrade note:** a service now refuses to start on the value `change-me`, on a setting with both forms, and on a `DATABASE_URL` or `REDIS_URL` that does not parse.
+  - A service warns about a published local default (also the Compose `SMTP_PASSWORD`) and about an `API_KEY` with fewer than 32 characters. It still starts.
+  - A bad `SMS_HTTP_HEADERS` entry is no longer shown in the Go error.
+  - The Compose files take each secret from the shell or `.env`, with the same local defaults as before. New file `deploy/env.example`.
+  - [deployment.md](deployment.md#secrets-and-variables) lists each secret, where it lives and how to rotate it.
+  - No database or API change.
+- Milestone 50b: agent registry, Go and console (`feature/m50b-agent-registry`; record: [milestones/milestone-50.md](milestones/milestone-50.md)).
+  - New routes `GET /api/agents` and `GET`, `PATCH` and `DELETE /api/agents/{name}`. `PATCH` and `DELETE` need an admin. `PATCH` is a partial update.
+  - A name in a registration has 1 to 100 ASCII letters, digits, `.`, `_` or `-`, with a letter or digit first. Other names get `400`.
+  - The list has the registered agents and the agents that the events name. Each agent has its last time and the step count, failure count and worst class of the last 24 hours.
+  - The registry is only descriptive. It does not change how the service handles an event (owner decision D2). `critical` events do not change.
+  - New table `agents` and new index `events_agent_idx`. The service builds the index with `CREATE INDEX CONCURRENTLY` (milestone 49a). See [the runbook](runbook.md#deploying).
+  - The Traces screen has a new `Agents` tab. Demo mode shows sample agents.
+  - New contract file [contract/37-agents.json](contract/37-agents.json), for Go only. The Java service does not change.
+- Milestone 47d, address resolution for console people, Go and Java (`feature/m47d-address-resolution`; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - The new package `pkg/recipients` finds the address of a person at the time of sending. No job holds an address.
+  - New setting `PERSONAL_DELIVERY` (Go; default `off`).
+  - New routes `GET /api/me/delivery` and `POST /api/me/delivery/test` for signed-in people.
+  - A job that names a person never uses the workspace targets. Without an address, it becomes a dead letter.
+  - The error texts of the dispatcher changed to `person has no email address` and `person has no slack address`.
+  - The Java dispatcher does not claim a job with a recipient. Upgrade all services before you set the switch `on`.
+  - Slack for console people needs the bot scope `users:read.email` (owner step). No database change.
+  - With `AUTH_EMAIL_VERIFICATION=required`, personal messages go only to a verified address. For an unverified person, the job does not send: `person email is not verified`.
 - Milestone 49a: managed PostgreSQL and Redis, the repository part (`feature/m49a-managed-stores`; record: [milestones/milestone-49.md](milestones/milestone-49.md)). Nothing was run against a managed service yet.
   - The eight indexes that release 0.40.0 does not have are now built with `CREATE INDEX CONCURRENTLY`. Before, the upgrade blocked writes to `events`, `critical` events included (45.7 seconds at 1 million events on a test machine).
   - A replica now waits for the migration lock and for a running index build before it changes the schema. `cmd/migrate` has a limit of 2 hours.

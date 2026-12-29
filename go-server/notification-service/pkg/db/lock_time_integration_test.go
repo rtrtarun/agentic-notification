@@ -36,7 +36,7 @@ const seedEvents = `INSERT INTO events (id, source, event_type, repository, atte
 // deferredIndexes are the indexes of db.BuildIndexes on events and event_trail.
 var deferredIndexes = []string{
 	"events_tenant_task_idx", "events_tenant_created_id_idx", "events_merged_into_idx", "events_repository_idx",
-	"event_trail_at_idx", "events_trace_steps_idx", "events_held_idx", "events_source_idx",
+	"event_trail_at_idx", "events_trace_steps_idx", "events_held_idx", "events_source_idx", "events_agent_idx",
 }
 
 // TestMigrationLockTime measures how long a write of a critical event waits while the indexes of

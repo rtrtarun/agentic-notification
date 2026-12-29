@@ -80,6 +80,8 @@ This page is the threat model of milestone 49h. It examines each entry point and
 | STRIDE | Threat | Control | Reference |
 |---|---|---|---|
 | S | A forged ID token | RS256 only, issuer, audience, expiry, nonce, PKCE, signed state | TM-13 |
+| S, E | An unverified email at the provider takes over an account | A link by email and a new account need `email_verified == true` | THREAT_MODEL TM-29 |
+| D | A slow provider uses all request handlers | Four sign-ins can wait; the next gets `503` | THREAT_MODEL TM-30 |
 | I | The authorization code in logs | Logs carry the path, not the query | TM-16 |
 
 ### MCP (`/api/mcp`, `cmd/mcp-server`, B1)

@@ -66,6 +66,28 @@ Configuration: `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD`, `AUTH_SESSION_
 - Lock-out counters are in memory and the address is the connecting one, so behind a proxy it is the proxy's address.
 - Other languages fall back to English for the new screens.
 
+## Security fix after milestone 23 (2026-12-28)
+
+Branch `fix/sso-email-verified`, Go only.
+
+**Problem.** `LoginFederated` found an account by email and linked it with no check of `email_verified`. A person who could set an unverified email at the identity provider could sign in to the account of another person.
+
+**Owner decisions (2026-12-28).**
+
+- **S1.** A link to an existing account, and a new account through `OIDC_ALLOWED_DOMAINS`, need the boolean `email_verified == true`. A missing claim, the text `"true"` and `false` are not verified. A linked identity (issuer and subject) signs in as before. The refusal is `ErrNotAllowed`, with the audit reason `email not verified by identity provider`.
+- **L1.** A maximum of four sign-ins can wait for the identity provider at the same time. The next one gets `503` at once, with no queue. A slow provider thus cannot use all request handlers and delay `critical` events.
+- **L2.** The token address and the key address from discovery must use `https`.
+
+**Decision made while building.** The claim speaks about the `email` claim only. When the service takes the email from `preferred_username`, the email is not verified.
+
+**`users.email_verified` (milestone 47a).** An account that SSO makes is verified. A link also marks an account as verified, if the account has no password. An unverified account with a password stays unverified. Another person can have set that password, so it must not start to work.
+
+**Effect.** A provider that does not send `email_verified` can sign in linked identities only. Microsoft Entra ID normally does not send it.
+
+**Not done.** Identity links that were made before the fix stay. Examine the table `user_identities` for links that you do not expect. The Java service gets the same checks with milestone 47c.
+
+**Tests.** `TestAnUnverifiedEmailNeitherLinksNorCreatesAnAccount`, `TestEmailVerifiedIsAStrictBoolean`, `TestSingleSignOnNeedsAVerifiedEmail`, `TestOnlyFourSignInsWaitForTheProvider`, `TestTheFifthWaitingSignInGets503AtOnce`, `TestTokenAndKeyAddressesMustBeHTTPS` and the contract file `36-sso-email-verified.json`.
+
 ## Review checklist
 - [ ] Start the service with `AUTH_BOOTSTRAP_*`, open the console without an API key and sign in.
 - [ ] Add a member, sign in as them, and try to save a preference (expect "admin access required").
