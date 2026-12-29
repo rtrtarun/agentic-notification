@@ -125,6 +125,25 @@ The stdio MCP server (`cmd/mcp-server`) offers the same tools as `POST /api/mcp`
 
 ## Accounts
 
+Password reset and email verification (milestone 47a, Go only) are public routes. Each needs `POST` and a JSON body.
+
+| Route | Request | Answers |
+|---|---|---|
+| `/api/auth/password-reset` | `{email}` | `202` `{"status":"requested"}` for each email |
+| `/api/auth/password-reset/confirm` | `{token, password}` | `204`, or `400` |
+| `/api/auth/verify-email` | `{token}` | `204`, or `400` |
+| `/api/auth/verify-email/resend` | `{email}` | `202` for each email |
+
+- Each route can also answer `400` (bad JSON or no `email`), `405`, `413`, `429` with `Retry-After`, `500` and `503` (feature off).
+- A bad, used or expired token gets `400` `this link is invalid or has expired`.
+- `429` counts requests for each client address. The limit is 20 link requests and 20 link uses in one hour.
+- An account gets a maximum of three reset mails and three verification mails in one hour. The service ignores more requests and tells nobody.
+- A pending account can reset its password. A successful reset marks the address as verified.
+- `POST /api/auth/login` can answer `403` with `code` `unverified`. It does this only after a correct password.
+- `GET /api/auth/status` adds `passwordReset` (`true` or `false`) and `emailVerification` (`off` or `required`).
+- Each user in `GET /api/users` has `emailVerified`.
+
+
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `/api/auth/*`, `/api/users`, `GET /api/audit` | public sign-in routes; admin for users and audit | Accounts, sessions, single sign-on (Go), audit trail; milestone 36 adds public `POST /api/auth/signup` (a pending account, off unless `AUTH_SIGNUP=approval`), `status` in the auth status answer and on users, a `403` with `code` `pending` or `rejected` at sign-in, and `PATCH /api/users/{id}` with `status` to approve or reject. `GET /health` returns `version`. The Java service has the same routes except single sign-on |

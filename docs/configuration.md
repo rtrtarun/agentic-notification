@@ -74,12 +74,14 @@ This page is the full list for the Go service. Production values are in the [dep
 | `ATTENTION_PROVIDER` | `heuristic` | `heuristic`, `ollama` or `claude`. A model that fails falls back to the heuristic; see `GET /api/attention/status`. Tenant (`/v1/`) events always use the heuristic |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | none | When the provider is `ollama` |
 | `ANTHROPIC_API_KEY` | none | Required when the provider is `claude` |
-| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name |
+| `ATTENTION_MODEL` | `claude-haiku-5-5` | Claude model name. The model must accept disabled thinking; see [Language models](deployment.md#language-models-milestone-49b-go-only) |
 | `ATTENTION_TIMEOUT` | `5s` | Deadline for one model call |
 | `ATTENTION_MAX_CALLS_PER_MIN` | `60` | Rate cap on model calls |
 | `ATTENTION_BUDGET_PER_HOUR` | `10` | Standard interruptions per rolling hour; `0` turns the budget off. Events over it are held for the digest, never dropped |
 | `ATTENTION_ASYNC` | `false` | Move the attention step to a background worker, off the ingest path |
 | `ATTENTION_WORKER_INTERVAL` | `2s` | How often that worker polls |
+
+Docker Compose gives these model settings from your shell to the Go service: `ATTENTION_PROVIDER`, `OLLAMA_URL`, `OLLAMA_MODEL`, `ANTHROPIC_API_KEY`, `ATTENTION_MODEL`, `ATTENTION_TIMEOUT` and `ATTENTION_MAX_CALLS_PER_MIN`. An empty value gives the default. [Language models](deployment.md#language-models-milestone-49b-go-only) gives the model choice, the timeout, the spend limit and the live checks.
 
 ### Learning
 
@@ -102,13 +104,14 @@ The API key keeps working alongside accounts.
 |---|---|---|
 | `AUTH_BOOTSTRAP_EMAIL`, `AUTH_BOOTSTRAP_PASSWORD` | none | Creates the first admin, together, only when no account exists |
 | `AUTH_SIGNUP` | `off` | `approval` lets people ask for an account. A sign-up gets no session or data until an admin approves it |
+| `AUTH_EMAIL_VERIFICATION` | `off` | `off` or `required`. With `required`, a self sign-up must verify its email address before sign-in, and personal messages go only to verified addresses. It needs `CONSOLE_URL` and an email provider. Without them, the service ignores it and logs a warning. Go only |
 | `PERSONAL_DELIVERY` | `off` | Go only. `on` lets the service create personal jobs for console people (today: the test message). Set it `on` only after all replicas are upgraded. `off` or `on`; other values stop the start |
 | `AUTH_SESSION_TTL` | `12h` | Session length |
 | `AUTH_COOKIE_SECURE` | `auto` | `auto`, `true` or `false` |
 | `AUTH_COOKIE_SAMESITE` | `lax` | `lax`, `strict` or `none`. Put the console and the service on one site and keep `lax` ([one site](deployment.md#console-and-api-on-one-site)). Use `none` only when they are on different sites. `none` forces `Secure`, Safari can still block the cookie, and Go and Java log a warning at start-up |
 | `AUTH_SECRET` | random at each start | Signs single sign-on state. Set it when single sign-on is on, or a sign-in in progress fails across a restart or between replicas |
 | `PUBLIC_URL` | none | The service's own address, for single sign-on redirects |
-| `CONSOLE_URL` | none | Where single sign-on returns the person to |
+| `CONSOLE_URL` | none | The console address. Single sign-on returns the person to it. Password reset and verification links open it. Without it and an email provider, password reset is off |
 | `ENTRA_TENANT_ID` or `OIDC_ISSUER` | none | Single sign-on with Microsoft Entra ID or any OpenID Connect provider |
 | `OIDC_NAME`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_DOMAINS` | none | The provider's label, client, secret and the email domains allowed in |
 

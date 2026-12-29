@@ -82,17 +82,19 @@ type Server struct {
 	dispatcher      *delivery.Dispatcher
 	smsGateway      sms.Gateway
 	auth            *auth.Service
-	oidc            *auth.OIDC
-	authSecret      []byte
-	eventRepo       event.Repository
-	sqlDB           *sql.DB
-	inbox           *inbox.Service
-	insights        *insights.Service
-	rules           *rules.Service
-	channelTester   *channels.Tester
-	routes          map[string][]string // parsed (lower-cased) route table, per attention class
-	preferences     *preferences.Service
-	contacts        *contacts.Service
+	// mailSender sends password reset and verification links. It is nil if the two features are off.
+	mailSender    *auth.MailSender
+	oidc          *auth.OIDC
+	authSecret    []byte
+	eventRepo     event.Repository
+	sqlDB         *sql.DB
+	inbox         *inbox.Service
+	insights      *insights.Service
+	rules         *rules.Service
+	channelTester *channels.Tester
+	routes        map[string][]string // parsed (lower-cased) route table, per attention class
+	preferences   *preferences.Service
+	contacts      *contacts.Service
 	// accounts is the account store. The resolver reads it when the service sends to a console person.
 	accounts auth.Store
 	// personal serves the delivery views of a console person.
@@ -587,6 +589,7 @@ func (s *Server) drainBackground() {
 // closeAll releases the resources opened by NewServer, joining any errors.
 func (s *Server) closeAll() error {
 	s.drainBackground()
+	s.drainMail()
 	var errs []error
 	for _, closeFn := range s.closers {
 		errs = append(errs, closeFn())

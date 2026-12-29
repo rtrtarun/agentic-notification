@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 
 	"github.com/agentpulse/notification-service/pkg/auth"
+	"github.com/agentpulse/notification-service/pkg/delivery"
+	"github.com/agentpulse/notification-service/pkg/notification"
 )
 
 // crossSiteCookieWarning is logged at start-up when AUTH_COOKIE_SAMESITE=none
@@ -17,6 +20,9 @@ const crossSiteCookieWarning = "AUTH_COOKIE_SAMESITE=none: Safari and strict pri
 
 // oneSiteGuide is where the deployment guide explains the one-site set-up.
 const oneSiteGuide = "docs/deployment.md#console-and-api-on-one-site"
+
+// emailVerificationRequired is the AUTH_EMAIL_VERIFICATION value that turns on verification.
+const emailVerificationRequired = "required"
 
 // initAuth builds the account service, creates the first admin when asked to,
 // and sets up single sign-on when it is configured.
@@ -31,6 +37,8 @@ func (s *Server) initAuth(ctx context.Context) error {
 	}
 	s.accounts = store
 	s.auth = auth.NewService(store, s.cfg.AuthSessionTTL).WithSignup(s.cfg.AuthSignup == "approval")
+
+	s.initAccountMail()
 
 	if s.cfg.AuthBootstrapEmail != "" {
 		made, err := s.auth.Bootstrap(ctx, s.cfg.AuthBootstrapEmail, s.cfg.AuthBootstrapPassword)
@@ -56,6 +64,44 @@ func (s *Server) initAuth(ctx context.Context) error {
 	}
 	s.oidc = oidc
 	return nil
+}
+
+// accountMailer sends account mail through the configured email provider.
+type accountMailer struct{ provider delivery.Provider }
+
+// Send implements auth.Mailer.
+func (m accountMailer) Send(ctx context.Context, to, subject, text string) error {
+	return m.provider.Send(ctx, notification.NotificationRequest{Title: subject, Message: text, EmailRecipients: []string{to}})
+}
+
+// initAccountMail turns on password reset and email verification.
+// This needs an email provider and a console address.
+func (s *Server) initAccountMail() {
+	provider := emailProvider(s.cfg)
+	console, err := url.Parse(s.cfg.ConsoleURL)
+	usable := err == nil && (console.Scheme == "https" || console.Scheme == "http") && console.Host != ""
+	if provider == nil || !usable {
+		if s.cfg.AuthEmailVerification == emailVerificationRequired {
+			s.logger.Warn("AUTH_EMAIL_VERIFICATION=required is ignored: it needs an email provider and an http or https CONSOLE_URL; " +
+				"sign-ups are NOT asked to verify their address")
+		}
+		return
+	}
+	s.mailSender = auth.NewMailSender(accountMailer{provider}, s.logger)
+	s.auth.WithAccountMail(auth.AccountMail{
+		Sender: s.mailSender, ConsoleURL: s.cfg.ConsoleURL,
+		RequireVerification: s.cfg.AuthEmailVerification == emailVerificationRequired,
+	})
+}
+
+// drainMail waits for the account mail in the buffer, for a maximum of backgroundDrainTimeout.
+func (s *Server) drainMail() {
+	if s.mailSender == nil {
+		return
+	}
+	if left := s.mailSender.Close(backgroundDrainTimeout); left > 0 {
+		s.logger.Warn("shutdown did not send every account mail", "unsent", left)
+	}
 }
 
 // buildOIDC returns nil when single sign-on is off. Microsoft Entra ID is a

@@ -3,6 +3,9 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -115,6 +118,48 @@ func storeContract(t *testing.T, s Store) {
 		}
 	})
 
+	t.Run("email verification is stored, and only SetEmailVerified changes it", func(t *testing.T) {
+		u := User{ID: "u-unverified", Email: "unverified@corp.com", Name: "Una", Role: RoleMember, PasswordHash: "hash", Status: StatusPending, CreatedAt: contractNow}
+		if err := s.CreateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.UserByID(ctx, u.ID); got.EmailVerified {
+			t.Fatal("an account created unverified must read back unverified")
+		}
+		if err := s.SetEmailVerified(ctx, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		// An old copy, for example from an admin edit, must not set the account to unverified.
+		u.Name = "Una B."
+		if err := s.UpdateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.UserByID(ctx, u.ID); !got.EmailVerified || got.Name != "Una B." {
+			t.Fatalf("after update: %+v", got)
+		}
+		if err := s.SetEmailVerified(ctx, "nobody"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing user: %v", err)
+		}
+	})
+
+	t.Run("SetPassword changes only the password", func(t *testing.T) {
+		before, _ := s.UserByID(ctx, "u-member")
+		if err := s.SetPassword(ctx, "u-member", "new-hash"); err != nil {
+			t.Fatal(err)
+		}
+		after, _ := s.UserByID(ctx, "u-member")
+		before.PasswordHash = "new-hash"
+		before.CreatedAt, after.CreatedAt = time.Time{}, time.Time{}
+		if after != before {
+			t.Fatalf("got %+v, want %+v", after, before)
+		}
+		if err := s.SetPassword(ctx, "nobody", "h"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing user: %v", err)
+		}
+	})
+
+	t.Run("account link tokens", func(t *testing.T) { tokenContract(t, s) })
+
 	t.Run("session lifecycle", func(t *testing.T) {
 		live := Session{Hash: "h-live", UserID: "u-admin", CSRF: "csrf", ExpiresAt: contractNow.Add(time.Hour), CreatedAt: contractNow}
 		old := Session{Hash: "h-old", UserID: "u-admin", CSRF: "csrf2", ExpiresAt: contractNow.Add(-time.Hour), CreatedAt: contractNow.Add(-2 * time.Hour)}
@@ -172,6 +217,105 @@ func storeContract(t *testing.T, s Store) {
 			t.Fatalf("limit ignored: %d", len(two))
 		}
 	})
+}
+
+// tokenContract holds the rules for account link tokens. The users u-admin and u-member exist.
+func tokenContract(t *testing.T, s Store) {
+	t.Helper()
+	ctx := context.Background()
+	issue := func(hash, user, purpose string, at time.Time, ttl time.Duration, void bool) bool {
+		t.Helper()
+		ok, err := s.IssueToken(ctx, TokenIssue{
+			Token: Token{Hash: hash, UserID: user, Purpose: purpose, CreatedAt: at, ExpiresAt: at.Add(ttl)},
+			Since: at.Add(-time.Hour), Max: 3, VoidEarlier: void,
+		})
+		if err != nil {
+			t.Fatalf("issue %s: %v", hash, err)
+		}
+		return ok
+	}
+	consume := func(hash, purpose string, at time.Time) (string, error) {
+		return s.ConsumeToken(ctx, hash, purpose, at)
+	}
+	refused := func(hash, purpose string, at time.Time, why string) {
+		t.Helper()
+		if _, err := consume(hash, purpose, at); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: got %v, want ErrNotFound", why, err)
+		}
+	}
+
+	issue("r1", "u-admin", PurposeResetPassword, contractNow, time.Hour, true)
+	issue("v1", "u-admin", PurposeVerifyEmail, contractNow, time.Hour, false)
+	refused("r1", PurposeVerifyEmail, contractNow, "the wrong purpose")
+	refused("unknown", PurposeResetPassword, contractNow, "an unknown token")
+	refused("r1", PurposeResetPassword, contractNow.Add(time.Hour), "an expired token")
+	issue("r2", "u-admin", PurposeResetPassword, contractNow.Add(time.Minute), time.Hour, true)
+	refused("r1", PurposeResetPassword, contractNow.Add(time.Minute), "a voided token")
+
+	// The limit counts cancelled tokens and counts each purpose alone. It resets after the window.
+	if !issue("r2b", "u-admin", PurposeResetPassword, contractNow.Add(90*time.Second), time.Hour, false) {
+		t.Fatal("a verification token must not use the reset limit")
+	}
+	if issue("r3", "u-admin", PurposeResetPassword, contractNow.Add(2*time.Minute), time.Hour, true) {
+		t.Fatal("a fourth mail within the hour must be refused")
+	}
+	if id, err := consume("r2", PurposeResetPassword, contractNow.Add(2*time.Minute)); err != nil || id != "u-admin" {
+		t.Fatalf("a refused request must not void the live link: %q %v", id, err)
+	}
+	refused("r2", PurposeResetPassword, contractNow.Add(2*time.Minute), "a used token")
+	if _, err := consume("v1", PurposeVerifyEmail, contractNow.Add(2*time.Minute)); err != nil {
+		t.Fatalf("voiding reset links must not void verification links: %v", err)
+	}
+	if !issue("r4", "u-admin", PurposeResetPassword, contractNow.Add(2*time.Hour), time.Hour, true) {
+		t.Fatal("the limit must free up after the window")
+	}
+
+	// Many uses at the same time: only one is successful.
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := consume("r4", PurposeResetPassword, contractNow.Add(2*time.Hour)); err == nil {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins.Load() != 1 {
+		t.Fatalf("a token was used %d times", wins.Load())
+	}
+
+	// Many issues at the same time: the store obeys the limit.
+	var saved atomic.Int32
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ok, err := s.IssueToken(ctx, TokenIssue{
+				Token: Token{Hash: fmt.Sprintf("c%d", i), UserID: "u-member", Purpose: PurposeVerifyEmail, CreatedAt: contractNow, ExpiresAt: contractNow.Add(time.Hour)},
+				Since: contractNow.Add(-time.Hour), Max: 3,
+			})
+			if err == nil && ok {
+				saved.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if saved.Load() != 3 {
+		t.Fatalf("saved %d tokens, want 3", saved.Load())
+	}
+
+	// The store deletes old used or expired tokens and keeps live tokens.
+	issue("live", "u-admin", PurposeVerifyEmail, contractNow.Add(5*time.Hour), 100*time.Hour, false)
+	if err := s.DeleteStaleTokens(ctx, contractNow.Add(50*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := consume("live", PurposeVerifyEmail, contractNow.Add(6*time.Hour)); err != nil {
+		t.Fatalf("a live token was deleted: %v", err)
+	}
+	refused("c0", PurposeVerifyEmail, contractNow, "a deleted expired token")
 }
 
 func TestMemoryStoreContract(t *testing.T) { storeContract(t, NewMemoryStore()) }

@@ -194,6 +194,18 @@ func Migrate(ctx context.Context, db Execer) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id)`,
+		// Account email links (milestone 47a). See pkg/auth. Current rows are verified. Rows that Java
+		// adds without the column are also verified. The table holds only the SHA-256 of a token.
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE`,
+		`CREATE TABLE IF NOT EXISTS auth_tokens (
+			token_hash TEXT PRIMARY KEY,
+			user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			purpose    TEXT NOT NULL CHECK (purpose IN ('verify_email','reset_password','invite')),
+			expires_at TIMESTAMPTZ NOT NULL,
+			used_at    TIMESTAMPTZ,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE INDEX IF NOT EXISTS auth_tokens_user_idx ON auth_tokens (user_id, purpose, created_at DESC)`,
 		// What people said about notifications, and the always/never choices that came from it.
 		// See pkg/feedback and pkg/overrides.
 		`CREATE TABLE IF NOT EXISTS feedback (

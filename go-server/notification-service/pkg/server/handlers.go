@@ -34,6 +34,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(authPrefix+"/status", public(s.authStatusHandler))
 	mux.Handle(authPrefix+"/login", public(s.loginHandler))
 	mux.Handle(authPrefix+"/signup", public(s.signupHandler))
+	mux.Handle(authPrefix+"/password-reset", public(s.passwordResetHandler))
+	mux.Handle(authPrefix+"/password-reset/confirm", public(s.passwordResetConfirmHandler))
+	mux.Handle(authPrefix+"/verify-email", public(s.verifyEmailHandler))
+	mux.Handle(authPrefix+"/verify-email/resend", public(s.verifyEmailResendHandler))
 	mux.Handle(authPrefix+"/oidc/start", public(s.oidcStartHandler))
 	mux.Handle(authPrefix+"/oidc/callback", public(s.oidcCallbackHandler))
 	mux.Handle(authPrefix+"/logout", protected(s.logoutHandler))
@@ -133,7 +137,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	var background sync.WaitGroup
 	s.keepConfigFresh(ctx, &background)
-	if s.purger != nil && s.cfg.EventRetention > 0 {
+	if s.auth != nil || (s.purger != nil && s.cfg.EventRetention > 0) {
 		background.Add(1)
 		go func() {
 			defer background.Done()
