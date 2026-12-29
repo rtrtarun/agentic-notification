@@ -13,7 +13,8 @@ import (
 	"github.com/agentpulse/notification-service/pkg/db"
 )
 
-const timeout = 60 * time.Second
+// timeout is long because the first build of an index on a large table can take many minutes.
+const timeout = 2 * time.Hour
 
 func main() {
 	if err := run(); err != nil {
@@ -39,5 +40,5 @@ func run() error {
 		return err
 	}
 	defer conn.Close()
-	return db.MigrateLocked(ctx, conn)
+	return db.MigrateAll(ctx, conn)
 }

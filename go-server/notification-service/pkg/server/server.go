@@ -419,10 +419,16 @@ func (s *Server) initEventRepository(ctx context.Context) (event.Repository, err
 		s.logger.Info("connected to PostgreSQL; migrations skipped (MIGRATE_ON_START=false)")
 		return event.NewPostgresRepository(sqlDB), nil
 	}
-	if err := migrate(ctx, sqlDB); err != nil {
+	s.logger.Info("connected to PostgreSQL; running migrations")
+	if err := db.MigrateLocked(ctx, sqlDB); err != nil {
 		return nil, err
 	}
-	s.logger.Info("connected to PostgreSQL and ran migrations")
+	// The indexes make queries faster and nothing needs them to be correct, so a failed build
+	// does not stop the service.
+	if err := db.BuildIndexes(ctx, sqlDB); err != nil {
+		s.logger.Warn("index build failed; the next start tries again", "error", err)
+	}
+	s.logger.Info("ran migrations")
 	return event.NewPostgresRepository(sqlDB), nil
 }
 
@@ -477,10 +483,6 @@ func (s *Server) initTenantRuleStore() rules.TenantStore {
 		return rules.NewMemoryTenantStore()
 	}
 	return rules.NewPostgresTenantStore(s.sqlDB)
-}
-
-func migrate(ctx context.Context, sqlDB *sql.DB) error {
-	return db.MigrateLocked(ctx, sqlDB)
 }
 
 // connectRedis opens the shared Redis client once, for every feature that needs it
