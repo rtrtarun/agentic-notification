@@ -14,6 +14,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/feedback"
 	"github.com/agentpulse/notification-service/pkg/policy"
+	"github.com/agentpulse/notification-service/pkg/schedule"
 )
 
 type tuneRig struct {
@@ -562,11 +563,11 @@ func TestTheAdjustmentIDMatchesTheOneJavaComputes(t *testing.T) {
 
 func TestSchedulingWithAZeroIntervalDoesNothingAndACancelledContextStops(t *testing.T) {
 	r := newTuneRig(TunerConfig{}, defaultRules()...)
-	r.tuner.Schedule(context.Background(), 0)
+	r.tuner.Schedule(context.Background(), schedule.NewMemoryStore(), 0)
 	r.tuner.KeepSnapshotFresh(context.Background(), 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	r.tuner.Schedule(ctx, time.Hour)
+	r.tuner.Schedule(ctx, schedule.NewMemoryStore(), time.Hour)
 	r.tuner.KeepSnapshotFresh(ctx, time.Hour)
 }
 
@@ -577,7 +578,7 @@ func TestTheScheduleMakesRunsAndTheRefresherKeepsTheSnapshot(t *testing.T) {
 	r.signals(5, twoPeople, feedback.ActionDismissed, "pull_request")
 	_ = r.adj.Save(ctx, Adjustment{ID: "x", Source: "github", EventType: "push", Delta: -3, Status: AdjustmentActive, Version: 1, CreatedAt: now, UpdatedAt: now})
 	done := make(chan struct{})
-	go func() { r.tuner.Schedule(ctx, 5*time.Millisecond); close(done) }()
+	go func() { r.tuner.Schedule(ctx, schedule.NewMemoryStore(), 5*time.Millisecond); close(done) }()
 	refreshed := make(chan struct{})
 	go func() { r.tuner.KeepSnapshotFresh(ctx, 5*time.Millisecond); close(refreshed) }()
 	deadline := time.After(5 * time.Second)

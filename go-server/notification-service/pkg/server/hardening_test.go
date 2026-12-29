@@ -21,6 +21,7 @@ import (
 	"github.com/agentpulse/notification-service/pkg/notification"
 	"github.com/agentpulse/notification-service/pkg/pipeline"
 	"github.com/agentpulse/notification-service/pkg/policy"
+	"github.com/agentpulse/notification-service/pkg/schedule"
 )
 
 const testAPIKey = "test-key"
@@ -307,6 +308,7 @@ func TestRetentionPurgesAtStartupAndStopsOnCancel(t *testing.T) {
 	purger := &fakePurger{deleted: 3}
 	s := &Server{
 		cfg:    &config.Config{EventRetention: 48 * time.Hour},
+		leases: schedule.NewMemoryStore(),
 		logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	}
 
@@ -342,7 +344,7 @@ func TestRetentionPurgesAtStartupAndStopsOnCancel(t *testing.T) {
 
 func TestRetentionLogsPurgeErrors(t *testing.T) {
 	var logs bytes.Buffer
-	s := &Server{cfg: &config.Config{EventRetention: time.Hour}, logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	s := &Server{cfg: &config.Config{EventRetention: time.Hour}, leases: schedule.NewMemoryStore(), logger: slog.New(slog.NewTextHandler(&logs, nil))}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		time.Sleep(50 * time.Millisecond)

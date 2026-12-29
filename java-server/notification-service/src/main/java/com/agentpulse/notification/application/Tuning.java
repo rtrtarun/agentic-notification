@@ -790,11 +790,18 @@ public final class Tuning {
 
         private final Tuner tuner;
         private final Duration trainEvery;
+        private Leases leases = new Leases.Memory(Clock.systemUTC());
         private ScheduledExecutorService executor;
 
         public Background(Tuner tuner, Duration trainEvery) {
             this.tuner = tuner;
             this.trainEvery = trainEvery;
+        }
+
+        /** Shares the learning lease with other replicas. Then only one replica makes each scheduled run. */
+        public Background withLeases(Leases leases) {
+            this.leases = leases;
+            return this;
         }
 
         public synchronized void start() {
@@ -808,7 +815,8 @@ public final class Tuning {
             });
             executor.scheduleWithFixedDelay(this::refresh, SNAPSHOT_REFRESH.toMillis(), SNAPSHOT_REFRESH.toMillis(), TimeUnit.MILLISECONDS);
             if (!trainEvery.isZero() && !trainEvery.isNegative()) {
-                executor.scheduleWithFixedDelay(this::train, trainEvery.toMillis(), trainEvery.toMillis(), TimeUnit.MILLISECONDS);
+                long poll = Leases.pollEvery(trainEvery).toMillis();
+                executor.scheduleWithFixedDelay(this::train, poll, poll, TimeUnit.MILLISECONDS);
             }
         }
 
@@ -820,7 +828,18 @@ public final class Tuning {
             }
         }
 
+        /** Makes one run if the interval is over and no other replica holds the lease. */
         void train() {
+            Runnable release;
+            try {
+                release = Leases.take(leases, Leases.LEARNING_TRAIN, STALE_RUN_AFTER, trainEvery).orElse(null);
+            } catch (RuntimeException e) {
+                LOG.warn("scheduled learning run skipped error={}", e.getMessage());
+                return;
+            }
+            if (release == null) {
+                return;
+            }
             try {
                 Run run = tuner.runNow();
                 LOG.info("learning run finished run={} status={} proposals={}", run.id(), run.status(), run.proposalsMade());
@@ -828,6 +847,8 @@ public final class Tuning {
                 LOG.info("scheduled learning run skipped reason={}", e.getMessage());
             } catch (RuntimeException e) {
                 LOG.error("scheduled learning run failed error={}", e.getMessage());
+            } finally {
+                release.run();
             }
         }
 

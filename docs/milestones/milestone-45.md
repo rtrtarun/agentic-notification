@@ -4,17 +4,17 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-28): 45a, 45d, 45f and 45h are merged. The live move of 45h is an owner action. 45b and 45g are built and await review.** See the table for the other phases.
+**State (2026-12-28): 45a, 45b, 45d, 45f, 45g and 45h are merged. The live move of 45h is an owner action. 45c is built and awaits review.** See the table for the other phases.
 
 | Finding | Phase | Scope | Services | Status |
 |---|---|---|---|---|
 | F2 | 45a | Reserve, then deliver, for critical events | Go (plus one console label) | merged |
-| F2 | 45b | The same | Java | built, awaiting review |
-| F11 | 45c | `TRUSTED_PROXY` | Go and Java | not started |
+| F2 | 45b | The same | Java | merged (PR #92) |
+| F11 | 45c | `TRUSTED_PROXY` | Go and Java | built, awaiting review |
 | F1 | 45d | Inbound rate limits and a new contract file | Go | merged |
 | F1 | 45e | Inbound rate limits | Java | not started |
 | F6 | 45f | Connect to the address that was checked | Java | merged |
-| L1 | 45g | Secret management | Both, compose, k8s, docs | built, awaiting review |
+| L1 | 45g | Secret management | Both, compose, k8s, docs | merged (PR #101) |
 | F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | merged (PR #90); not deployed |
 
 ## Phase 45a: reserve, then deliver, for critical events (Go)
@@ -499,3 +499,49 @@ None.
 1. Rotate the Neon password and the Slack webhook that were shared on 2026-11-07, if you did not do it.
 2. Before the next rollout, make sure that no live secret is `change-me`, and that no setting has both forms.
 3. If the live `API_KEY` has fewer than 32 characters, make a longer one.
+
+## Phase 45c: trusted proxy (F11), Go and Java
+
+### What was built
+- **Setting `TRUSTED_PROXY`.** A comma-separated list of IP addresses or CIDR ranges, IPv4 or IPv6. The default is empty. A bad entry stops the start. The message names the position of the entry, not its text.
+- **One rule in each service.** Go: `resolveClientAddress` in `pkg/server/client_address.go`. Java: `interfaces/ClientAddress`, with the address parser in `infrastructure/IpRange`.
+  - An untrusted peer is the client, whatever the header says.
+  - For a trusted peer, the service reads all `X-Forwarded-For` lines from right to left and skips trusted entries.
+  - An entry that is not an IP address stops the search, and the peer is the client.
+  - If all entries are trusted, the leftmost entry is the client.
+- **Where it is used.** The sign-in limit, the sign-up limit, the limits for password reset and email verification (C3), the audit trail and the log line for a rejected webhook. In Java, this includes the audit lines of overrides, digests and learning.
+
+### Critical events
+This phase does not change the pipeline. The pipeline does not read the client address.
+
+### Decisions made while building
+- **The rate limiter does not change.** The buckets of 45d have a caller, not an address, as the plan says.
+- **IPv4-mapped entries are refused in the setting.** An IPv4 proxy is written in IPv4 form. In the header, a mapped address counts as IPv4.
+- **Zones are refused** in the setting and in the header.
+- **Empty entries in the setting are ignored**, as in the other lists.
+- **The log line for a rejected webhook** shows the address and port of the connection, as before. It shows the client address only when that address comes from the header.
+- **An IPv6 address from the header** has the short form of RFC 5952 in both services.
+- **Java has no address parser that does not use DNS.** `IpRange` has a strict parser that accepts what Go accepts.
+
+### Database changes
+None.
+
+### APIs
+No new endpoints and no new status codes.
+
+### Known limits
+- A range that is too wide, but not of length 0, is accepted. For example, `0.0.0.0/1` trusts half of all IPv4 addresses.
+- The service reads `X-Forwarded-For` only. It does not read `Forwarded` or `X-Real-IP`.
+- `X-Forwarded-Proto` is read from all peers, as before.
+
+### Tests
+- The fixture `docs/contract/fixtures/client-address.json` runs in Go (`TestClientAddressFixture`) and in Java (`ClientAddressTest`). It also holds the bad setting values.
+- Server tests in both services: a spoofed header does not change the lock key, and two clients behind a trusted proxy lock independently.
+- Go also tests the sign-up limit, the audit address and the webhook log line.
+
+### Owner decisions (2026-12-28)
+- **M1:** refuse `0.0.0.0/0` and `::/0` in `TRUSTED_PROXY` at start, in both services. The services refuse each range of length 0. The error names the setting and the position of the entry. The fixture holds the cases (`trustAllSettings`).
+- **C3:** the 47a limits use the client address. This PR builds it, because 47a was on `master` before 45c. It applies to `/api/auth/password-reset`, `/api/auth/password-reset/confirm`, `/api/auth/verify-email` and `/api/auth/verify-email/resend`. Java does not have these routes. Test: `TestAccountLinkLimitsUseTheClientAddress`.
+
+### Owner actions
+- At rollout, log one peer address in production. Then set `TRUSTED_PROXY` on Render to the range of the Render proxy. See [trusted proxy](../deployment.md#trusted-proxy).

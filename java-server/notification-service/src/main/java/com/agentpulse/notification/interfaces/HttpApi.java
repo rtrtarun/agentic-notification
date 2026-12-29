@@ -247,7 +247,7 @@ public final class HttpApi {
             return;
         }
         if (!secret.isEmpty() && !Signature.valid(secret, body, x.getRequestHeaders().getFirst("X-Hub-Signature-256"))) {
-            LOG.warn("rejected webhook with invalid signature remote={}", x.getRemoteAddress());
+            LOG.warn("rejected webhook with invalid signature remote={}", api.remoteForLog(x));
             api.error(x, 401, "invalid signature");
             return;
         }

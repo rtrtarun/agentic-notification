@@ -9,7 +9,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -178,8 +177,7 @@ final class FeedbackApi {
     /** Writes a security-relevant change to the audit trail, never failing the request. */
     private void audit(HttpExchange x, ApiSupport.Principal who, String action, String target) {
         if (accounts != null) {
-            InetSocketAddress a = x.getRemoteAddress();
-            String ip = a == null || a.getAddress() == null ? "unknown" : a.getAddress().getHostAddress();
+            String ip = api.clientAddress(x);
             accounts.auditEvent(who.actor(), action, target, ip, "");
         }
     }

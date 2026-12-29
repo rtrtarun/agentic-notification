@@ -8,7 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,8 +83,7 @@ final class LearningApi {
             return;
         }
         if (accounts != null) {
-            InetSocketAddress a = x.getRemoteAddress();
-            String ip = a == null || a.getAddress() == null ? "unknown" : a.getAddress().getHostAddress();
+            String ip = api.clientAddress(x);
             accounts.auditEvent(who.actor(), "learning." + action, sug.kind() + " " + sug.source() + " " + sug.eventType(), ip, sug.proposed());
         }
         api.reply(x, 200, Map.of("suggestion", Learning.toMap(sug)));

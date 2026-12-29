@@ -134,7 +134,7 @@ func overrideTarget(res feedback.Result) string {
 // auditChange writes a security-relevant change to the audit trail, never failing the request.
 func (s *Server) auditChange(r *http.Request, action, target, detail string) {
 	if s.auth != nil {
-		s.auth.AuditEvent(r.Context(), actorOf(r), action, target, clientIP(r), detail)
+		s.auth.AuditEvent(r.Context(), actorOf(r), action, target, s.clientAddress(r), detail)
 	}
 }
 

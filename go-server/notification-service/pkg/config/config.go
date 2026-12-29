@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -66,6 +67,9 @@ type Config struct {
 	SMSDailyLimit int
 	// RateLimitPerMinute caps the inbound requests of one caller to one route group. 0 turns it off.
 	RateLimitPerMinute int
+	// TrustedProxies holds the addresses of TRUSTED_PROXY. Only they can name the client in X-Forwarded-For.
+	// If it is empty, the client address is the address of the connection.
+	TrustedProxies     []netip.Prefix
 	AWSRegion          string
 	AWSAccessKeyID     string
 	AWSSecretAccessKey string
@@ -380,6 +384,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if cfg.RateLimitPerMinute, err = envInt("RATE_LIMIT_PER_MINUTE", DefaultRateLimitPerMinute, 0, maxRateLimitPerMinute); err != nil {
+		return nil, err
+	}
+	if cfg.TrustedProxies, err = ParseTrustedProxies(os.Getenv("TRUSTED_PROXY")); err != nil {
 		return nil, err
 	}
 	cfg.AWSRegion = os.Getenv("AWS_REGION")

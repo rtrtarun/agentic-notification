@@ -41,7 +41,13 @@ func (s *Server) webhookAuthMiddleware(next http.Handler) http.Handler {
 		}
 
 		if secret != "" && !validSignature(secret, body, r.Header.Get(signatureHeader)) {
-			s.logFor(r.Context()).Warn("rejected webhook with invalid signature", "remote", r.RemoteAddr)
+			// The log shows the address of the connection. If a trusted proxy gave a client address, the log shows
+			// that address.
+			remote := r.RemoteAddr
+			if address, forwarded := resolveClientAddress(peerHost(r), r.Header.Values(forwardedForHeader), s.cfg.TrustedProxies); forwarded {
+				remote = address
+			}
+			s.logFor(r.Context()).Warn("rejected webhook with invalid signature", "remote", remote)
 			util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: "invalid signature"})
 			return
 		}

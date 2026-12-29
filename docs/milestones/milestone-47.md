@@ -161,7 +161,7 @@ Results on 2026-12-28:
   - Each purpose now has its own limit of three mails in one hour. Thus requests for verification links cannot stop a reset mail.
   - Tests: `TestResetGivesASquattedAccountBackToTheMailboxOwner` and `TestResetEndsTheSessionOfASquatter`.
 - **C2: an admin approval does not verify the address.** This is correct. No change.
-- **C3: the limits for each client address.** After this phase and phase 45c (trusted proxy, PR #104) are merged, the 47a limits use the client address from 45c. This is not built yet. Until then, all people behind a proxy share one limit.
+- **C3: the limits for each client address.** After this phase and phase 45c (trusted proxy, PR #104) are merged, the 47a limits use the client address from 45c. Built on 2026-12-28 in PR #104 ([milestone 45](milestone-45.md#phase-45c-trusted-proxy-f11-go-and-java)). Set `TRUSTED_PROXY` behind a proxy. Without it, all people behind the proxy share one limit.
 
 ### Review checklist
 - [ ] With Mailpit, a reset link sets a new password and ends old sessions.

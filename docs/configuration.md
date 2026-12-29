@@ -20,6 +20,7 @@ This page is the full list for the Go service. Production values are in the [dep
 | `NOTIFY_ALLOWED_EMAIL_DOMAINS` | empty (any valid address) | Restrict `emailRecipients` to these domains |
 | `MAX_BODY_BYTES` | `1048576` | Request body limit on every route (`413` when exceeded) |
 | `RATE_LIMIT_PER_MINUTE` | `600` | Go only. The maximum requests in one minute for one caller and one route group, then `429` with `Retry-After`. `0` turns the limit off. Maximum `1000000`. See [the runbook](runbook.md#callers-get-429-rate-limit-exceeded-milestone-45d) |
+| `TRUSTED_PROXY` | none | Go and Java. The addresses of your proxy: a comma-separated list of IP addresses or CIDR ranges, IPv4 or IPv6. The service reads `X-Forwarded-For` only from these addresses. Empty means that the service ignores the header. A bad entry stops the start. `0.0.0.0/0`, `::/0` and each range of length 0 also stop the start. See [trusted proxy](deployment.md#trusted-proxy) |
 | `REQUEST_TIMEOUT` | `25s` | The deadline of each request, with queries and sends. It does not apply to the send of a critical event, which has its own 60-second deadline. |
 | `OVERRIDES_ADMIN_ONLY` | `false` | Limits creating always and never notify overrides to admins |
 | `API_DOCS_ENABLED` | `false` | `true` serves the interactive API reference at `/docs` and the OpenAPI description at `/openapi.json`, with no key. Docker Compose turns it on. The pages describe the API and hold no data; leave it off on a public production service |
@@ -111,7 +112,7 @@ Rules:
 | Variable | Default | Purpose |
 |---|---|---|
 | `ATTENTION_CLASSIFY` | `true` | Classify standard and background events (critical events never reach this layer) |
-| `ATTENTION_DIGEST_EVERY` | `0` | How often digests are made, for example `24h`. `0` means on request only |
+| `ATTENTION_DIGEST_EVERY` | `0` | How often digests are made, for example `24h`. `0` means on request only. All replicas on one database share one schedule. The Java service makes no scheduled digest with a database |
 | `ATTENTION_PROVIDER` | `heuristic` | `heuristic`, `ollama` or `claude`. A model that fails falls back to the heuristic; see `GET /api/attention/status`. Tenant (`/v1/`) events always use the heuristic |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | none | When the provider is `ollama` |
 | `ANTHROPIC_API_KEY` | none | Required when the provider is `claude` |
@@ -135,7 +136,7 @@ Nothing learning proposes changes a score until an admin approves it, and it nev
 | `LEARNING_MIN_PEOPLE` | `2` | Distinct people a score proposal needs |
 | `LEARNING_MAX_ADJUSTMENT` | `20` | Largest proposed change, in points (at most `50` either way) |
 | `LEARNING_HALF_LIFE` | `336h` | How fast old feedback counts less |
-| `LEARNING_TRAIN_EVERY` | `0` | How often a learning run starts by itself. `0` means only when an admin starts one with `POST /api/learning/runs`. With two services on one database, set `0` on one |
+| `LEARNING_TRAIN_EVERY` | `0` | How often a learning run starts by itself. `0` means only when an admin starts one with `POST /api/learning/runs`. All replicas on one database share one schedule |
 
 ## Accounts and sign-in
 

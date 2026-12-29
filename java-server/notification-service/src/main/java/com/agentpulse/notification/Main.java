@@ -5,6 +5,7 @@ import com.agentpulse.notification.application.Budgets;
 import com.agentpulse.notification.application.ConfigRefresh;
 import com.agentpulse.notification.application.Dedup;
 import com.agentpulse.notification.application.Digests;
+import com.agentpulse.notification.application.Leases;
 import com.agentpulse.notification.application.Feedback;
 import com.agentpulse.notification.application.Insights;
 import com.agentpulse.notification.application.Overrides;
@@ -41,6 +42,7 @@ import com.agentpulse.notification.infrastructure.InMemoryEventRepository;
 import com.agentpulse.notification.infrastructure.InboxStateStores;
 import com.agentpulse.notification.infrastructure.JedisKeyStore;
 import com.agentpulse.notification.infrastructure.LearningStores;
+import com.agentpulse.notification.infrastructure.ScheduleLeases;
 import com.agentpulse.notification.infrastructure.TuningStores;
 import com.agentpulse.notification.infrastructure.MemoryAccountStore;
 import com.agentpulse.notification.infrastructure.MemoryStores;
@@ -108,6 +110,7 @@ public final class Main {
         Tuning.AdjustmentRepository adjustmentRepository;
         Tuning.RunRepository runRepository;
         InboxStateReader inboxState;
+        Leases leases;
         if (config.databaseUrl().isEmpty()) {
             LOG.warn("DATABASE_URL unset; events, rules and deliveries are kept in memory and lost on restart");
             repository = new InMemoryEventRepository(clock);
@@ -121,6 +124,7 @@ public final class Main {
             adjustmentRepository = new TuningStores.MemoryAdjustments();
             runRepository = new TuningStores.MemoryRuns();
             inboxState = new InboxStateStores.Memory();
+            leases = new Leases.Memory(clock);
         } else {
             database = Database.connect(config.databaseUrl());
             Database.waitForSchema(database, SCHEMA_WAIT);
@@ -135,6 +139,7 @@ public final class Main {
             adjustmentRepository = new TuningStores.PostgresAdjustments(database);
             runRepository = new TuningStores.PostgresRuns(database);
             inboxState = new InboxStateStores.Postgres(database);
+            leases = new ScheduleLeases(database);
         }
         Accounts.Service accounts = new Accounts.Service(accountStore, config.authSessionTtl(), clock)
                 .withSignup("approval".equals(config.authSignup()));
@@ -202,7 +207,11 @@ public final class Main {
         }
         Digests.Generator digests = new Digests.Generator(() -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW), digestStore,
                 heuristic, heuristic, clock).withRecorder(metrics);
-        Digests.Scheduler digestScheduler = new Digests.Scheduler(digests, config.attentionDigestEvery());
+        Duration digestEvery = Digests.scheduleEvery(config.attentionDigestEvery(), database != null);
+        if (!digestEvery.equals(config.attentionDigestEvery())) {
+            LOG.warn("ATTENTION_DIGEST_EVERY has no effect with a database: the Go service makes the scheduled digest");
+        }
+        Digests.Scheduler digestScheduler = new Digests.Scheduler(digests, digestEvery);
         Learning.Service learning = new Learning.Service(learningRepository, feedbackStore::list,
                 () -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW), Learning.ruleEditor(rules), overrides::upsert,
                 new Learning.Config(config.learningMinSignals(), 0, config.learningLookback()), clock);
@@ -216,7 +225,7 @@ public final class Main {
             // The service starts and scores as it did without learning until the next refresh works.
             LOG.warn("loading the learned adjustments failed; scoring without them error={}", e.getMessage());
         }
-        Tuning.Background tuningBackground = new Tuning.Background(tuner, config.learningTrainEvery());
+        Tuning.Background tuningBackground = new Tuning.Background(tuner, config.learningTrainEvery()).withLeases(leases);
         Dispatcher dispatcher = new Dispatcher(deliveryStore, targets, byChannel, clock,
                 Dispatcher.DEFAULT_MAX_ATTEMPTS, Dispatcher.DEFAULT_BACKOFF_BASE)
                 .withDailyCap(Targets.SMS, config.sms().dailyLimit())
@@ -248,12 +257,12 @@ public final class Main {
                 .withChannels(channelSettings, new com.agentpulse.notification.application.Channels.Tester(provider, channelSettings,
                         com.agentpulse.notification.application.Channels.TEST_GAP, clock))
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()
-                        .filter(e -> e.getId().equals(id)).findFirst(), config.attentionDigestEvery(), accounts)
+                        .filter(e -> e.getId().equals(id)).findFirst(), digestEvery, accounts)
                 .withSingleSignOn(oidc, ssoPolicy)
                 .start(config.port());
         // As in Go: only a store that can purge (PostgreSQL) gets retention, whatever DISPATCHER_ENABLED says.
         Retention retention = new Retention(repository instanceof Ports.EventPurger purger ? purger : null,
-                config.eventRetention(), clock);
+                config.eventRetention(), clock).withLeases(leases);
         retention.start();
         digestScheduler.start();
         tuningBackground.start();

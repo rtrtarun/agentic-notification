@@ -11,6 +11,21 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - When four sign-ins wait for the provider, the next one gets `503` with `Retry-After` (L1). The token and key addresses must use `https` (L2).
   - Contract file `36-sso-email-verified.json` now runs on Java. New files `38-sso.json` and `39-sso-off.json` run on both services. Both runners have a new check, `redirect`.
   - Java needs the column `users.email_verified`. Upgrade the Go service first. No schema change in Java, no new library and no change to the critical path.
+- Milestone 45c: trusted proxy, finding F11, Go and Java (`feature/m45c-trusted-proxy`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
+  - New setting `TRUSTED_PROXY`: IP addresses or CIDR ranges of your proxy. The default is empty. A bad entry stops the start and names its position.
+  - `0.0.0.0/0`, `::/0` and each range of length 0 stop the start (owner decision M1, 2026-12-28).
+  - The limits for password reset and email verification (47a) use the client address (owner decision C3, 2026-12-28).
+  - Behind a trusted proxy, the sign-in limit, the sign-up limit, the audit trail and the log line for a rejected webhook use the client address from `X-Forwarded-For`. The service ignores the header from all other addresses.
+  - With `TRUSTED_PROXY` unset, the behaviour does not change.
+  - The rate limits count callers, not addresses. Thus they do not change. `X-Forwarded-Proto` does not change.
+  - New shared fixture `docs/contract/fixtures/client-address.json`. No contract file changed.
+- Milestone 48d: one schedule for each cluster, Go and Java (`feature/m48d-one-schedule`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - The workspace digest, the scheduled learning run and the event retention now run one time in each interval. This applies to all replicas of the two services.
+  - `POST /api/digests/generate` answers `409` while the service makes a digest.
+  - New table `schedule_leases`. The Java service needs it. Upgrade the Go service first.
+  - Learning runs and retention no longer need a setting on the second service.
+  - With a database, Java does not make scheduled digests and does not take the digest lease. `ATTENTION_DIGEST_EVERY` has no effect on Java then. Java cannot send a digest yet.
+  - A Java digest run that is longer than 5 minutes stores nothing.
 - Documentation: Java gaps, the console path and GitHub redelivery (`docs/readme-console-runbook`, owner decisions H4, H9 and H10 of 2026-12-28). No code change.
   - H4: the root `README.md` gives the Java gaps of `master`, from `docs/java-service.md` and the code. SMS, Novu, the channels API, `/metrics`, analytics, event retention and the critical reservation are no longer gaps.
   - H9: new section [Console path: `/console/` or the root path](deployment.md#console-path-console-or-the-root-path). It compares the two paths and gives the steps for each. `configuration.md` links to it and has a new "Console build" table.

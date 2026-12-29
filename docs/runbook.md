@@ -68,7 +68,7 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
   - The fix is one site: for example `console.<domain>` and `api.<domain>`, with `AUTH_COOKIE_SAMESITE=lax`. Follow [Console and API on one site](deployment.md#console-and-api-on-one-site).
   - As a temporary step, set `AUTH_COOKIE_SAMESITE=none` (it forces `Secure`). Some browsers still block the cookie.
   - On one site, make sure that `CORS_ALLOWED_ORIGINS` is the exact console origin, for example `https://console.<domain>`.
-- **Sign-up answers 404:** `AUTH_SIGNUP` is unset (off). Set `AUTH_SIGNUP=approval`. **429:** too many sign-up requests from one address in an hour; behind a proxy everyone shares one address (finding F11).
+- **Sign-up answers 404:** `AUTH_SIGNUP` is unset (off). Set `AUTH_SIGNUP=approval`. **429:** too many sign-up requests from one address in an hour. Behind a proxy, set `TRUSTED_PROXY`, or all people share one address ([trusted proxy](deployment.md#trusted-proxy)).
 - **Locked out of every admin:** the bootstrap admin is only created when there are no accounts. Use the API key to `PATCH /api/users/{id}` (a new password, or re-enable the account).
 
 ### No spans reach the collector
@@ -270,7 +270,10 @@ A `503` from `/api/auth/oidc/*` means that four sign-ins already wait for the pr
 Open the event: its decision reason names the override ("never notify override for github / star"). Preferences > Always and never notify lists every override with who chose it; remove it there. Critical events ignore overrides, so a missing critical alert is a different problem (see "Critical alerts are not arriving"). To stop members from creating overrides set `OVERRIDES_ADMIN_ONLY=true`.
 
 ### Digests are empty, or something was held that should not be
-A digest covers events whose outcome is `digest` or `delayed` since the last one. If it is empty, nothing was held: check Activity for outcomes. If something was held that should not be, open it and press "Explain in words": it names the rule, any override and whether Attention Intelligence took part. To stop Attention refining a rule, edit the rule and turn off "Let Attention refine this"; to stop it everywhere set `ATTENTION_CLASSIFY=false`. A digest is only delivered when `NOTIFY_DIGEST_CHANNELS` names a configured channel; otherwise it is stored and visible under Digests. Digests are made every `ATTENTION_DIGEST_EVERY` after start (`24h` is typical) or by an admin on request.
+A digest covers events whose outcome is `digest` or `delayed` since the last one. If it is empty, nothing was held: check Activity for outcomes. If something was held that should not be, open it and press "Explain in words": it names the rule, any override and whether Attention Intelligence took part. To stop Attention refining a rule, edit the rule and turn off "Let Attention refine this"; to stop it everywhere set `ATTENTION_CLASSIFY=false`. A digest is only delivered when `NOTIFY_DIGEST_CHANNELS` names a configured channel; otherwise it is stored and visible under Digests. Digests are made every `ATTENTION_DIGEST_EVERY` (`24h` is typical) or by an admin on request. All Go replicas share one schedule. Java makes no scheduled digest with a database. A digest on request starts the interval again.
+
+### A scheduled job does not run
+The digest, the learning run and retention each have a row in `schedule_leases`. Read `holder`, `lease_until` and `last_run_at`. A job runs when `lease_until` is in the past and `last_run_at` is one interval old or more. A replica that stopped during a job holds the lease until `lease_until`. A log line says "skipped" when the service cannot read the table. Do not delete a row while a job runs.
 
 ### An app user was not emailed (`POST /v1/notify`)
 Read the `decisionStatus` and reason of the event first (the 202 answer carries the status; the reason is stored with the event). Then, in this order:
