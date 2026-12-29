@@ -161,6 +161,16 @@ class DeliveryTest {
     }
 
     @Test
+    void aJobForOnePersonIsNeverClaimed() {
+        Instant now = Instant.parse("2026-01-01T00:00:00Z");
+        store.enqueue(new Delivery.Job("personal", "e-personal", "email", "standard", "t", "m", "",
+                Delivery.Status.PENDING, 0, now, Instant.EPOCH, "", false, now, now, "user-1"));
+
+        assertTrue(store.claim(now, Duration.ofMinutes(1), 10).isEmpty());
+        assertEquals(1, store.list(10).size());
+    }
+
+    @Test
     void aFailedJobIsRetriedWithDoublingBackoffThenDeadLettered() {
         outbox(Map.of("standard", List.of("slack"))).enqueue(standard("e1"));
         slackFails = true;

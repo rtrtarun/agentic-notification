@@ -95,9 +95,14 @@ type JobSender interface {
 	Send(ctx context.Context, j Job) error
 }
 
-// Recipients resolves how to reach one person of a tenant. It is read when a job is sent, so a
-// contact changed after the job was queued is honoured. Address returns "" when the person has
-// no address for the channel; it never returns an address in an error.
+// ErrEmailNotVerified means that verification is required and the person did not verify the
+// email address. Recipients returns it, and the job becomes a dead letter.
+var ErrEmailNotVerified = fmt.Errorf("%w: person email is not verified", ErrPermanent)
+
+// Recipients finds how to reach one person of a tenant. This includes the console workspace
+// ("default"). The dispatcher reads it when it sends a job. Thus it uses a contact that changed
+// after the job entered the queue. Address returns "" if the person has no address for the
+// channel. An error from Address never holds an address.
 type Recipients interface {
 	Address(ctx context.Context, tenantID, userID, channel string) (string, error)
 }
@@ -146,8 +151,9 @@ func (d *Dispatcher) WithDailyCap(channel string, max int) *Dispatcher {
 	return d
 }
 
-// WithRecipients lets the dispatcher claim and send tenant jobs, looking each person's address
-// up through r at send time. Without it tenant jobs are never claimed.
+// WithRecipients lets the dispatcher claim and send tenant jobs. The dispatcher reads the address
+// of each person from r at the time of sending. Without r, it does not claim tenant jobs. A console
+// job that names a person then becomes a dead letter.
 func (d *Dispatcher) WithRecipients(r Recipients) *Dispatcher {
 	d.recipients = r
 	return d
@@ -173,9 +179,9 @@ func (d *Dispatcher) WithDecorator(dec MessageDecorator) *Dispatcher {
 	return d
 }
 
-// WithTenantSlack makes p send the jobs of tenant people on the slack channel, as direct messages.
-// Without it those jobs are dead-lettered. The workspace's Slack webhook provider is never used
-// for a tenant job, and p is never used for a workspace job.
+// WithTenantSlack makes p send the slack jobs for one person as direct messages. Without p, those
+// jobs become dead letters. A personal job never uses the Slack webhook of the workspace. A
+// workspace job never uses p.
 func (d *Dispatcher) WithTenantSlack(p Provider, links ActionLinker) *Dispatcher {
 	d.tenantSlack, d.links = p, links
 	return d
@@ -294,8 +300,8 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 		return js.Send(ctx, j)
 	}
 	provider, ok := d.providers[j.Channel]
-	if !j.IsDefaultTenant() && j.Channel == ChannelSlack {
-		// A tenant person's Slack message goes through the bot, never the workspace webhook.
+	if j.IsPersonal() && j.Channel == ChannelSlack {
+		// The bot sends the Slack message of a person. The workspace webhook never sends it.
 		provider, ok = d.tenantSlack, d.tenantSlack != nil
 		if !ok {
 			return fmt.Errorf("%w: slack direct messages are not configured", ErrPermanent)
@@ -305,7 +311,7 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 		return fmt.Errorf("%w: no provider for channel %q", ErrPermanent, j.Channel)
 	}
 	var req notification.NotificationRequest
-	if j.IsDefaultTenant() {
+	if !j.IsPersonal() {
 		req, ok = d.targets.Request(j.Channel, j.Title, j.Message, j.Group)
 		if !ok {
 			return fmt.Errorf("%w: channel %q is not configured", ErrPermanent, j.Channel)
@@ -331,27 +337,28 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 	return provider.Send(ctx, req)
 }
 
-// tenantRequest builds the request of a tenant job: email or a Slack direct message, to the one
-// address the person has now. Workspace targets are never used. Errors never carry the address.
+// tenantRequest builds the request of a personal job. The request is an email or a Slack direct
+// message to the current address of the person. It never uses the workspace targets. An error
+// never holds the address. Only notifications of app users get action links.
 func (d *Dispatcher) tenantRequest(ctx context.Context, j Job) (notification.NotificationRequest, error) {
 	if j.Channel == ChannelSlack {
 		return d.tenantSlackRequest(ctx, j)
 	}
 	if j.Channel != ChannelEmail {
-		return notification.NotificationRequest{}, fmt.Errorf("%w: tenant deliveries are email and slack only", ErrPermanent)
+		return notification.NotificationRequest{}, fmt.Errorf("%w: personal deliveries are email and slack only", ErrPermanent)
 	}
 	if d.recipients == nil {
 		return notification.NotificationRequest{}, fmt.Errorf("%w: no recipient directory is configured", ErrPermanent)
 	}
 	addr, err := d.recipients.Address(ctx, j.TenantID, j.RecipientID, j.Channel)
 	if err != nil {
-		return notification.NotificationRequest{}, fmt.Errorf("look up recipient: %w", err)
+		return notification.NotificationRequest{}, lookupError(err)
 	}
 	if addr == "" {
-		return notification.NotificationRequest{}, fmt.Errorf("%w: recipient has no email contact", ErrPermanent)
+		return notification.NotificationRequest{}, fmt.Errorf("%w: person has no email address", ErrPermanent)
 	}
 	message := j.Message
-	if d.decorator != nil {
+	if d.decorator != nil && !j.IsDefaultTenant() {
 		if message, err = d.decorator.Decorate(ctx, j, message); err != nil {
 			return notification.NotificationRequest{}, fmt.Errorf("decorate message: %w", err)
 		}
@@ -362,30 +369,38 @@ func (d *Dispatcher) tenantRequest(ctx context.Context, j Job) (notification.Not
 	}, nil
 }
 
-// tenantSlackRequest builds the direct message of a tenant job: the person's Slack user id as
-// it is now, and the link buttons of the notification. A button that cannot be made is left
-// out; a failed read of the notification is retried.
+// tenantSlackRequest builds the direct message of a personal job. It uses the current Slack user
+// ID of the person. For an app user, it adds the link buttons of the notification. It omits a
+// button that it cannot make. If it cannot read the notification, the dispatcher tries again.
 func (d *Dispatcher) tenantSlackRequest(ctx context.Context, j Job) (notification.NotificationRequest, error) {
 	if d.recipients == nil {
 		return notification.NotificationRequest{}, fmt.Errorf("%w: no recipient directory is configured", ErrPermanent)
 	}
 	id, err := d.recipients.Address(ctx, j.TenantID, j.RecipientID, j.Channel)
 	if err != nil {
-		return notification.NotificationRequest{}, fmt.Errorf("look up recipient: %w", err)
+		return notification.NotificationRequest{}, lookupError(err)
 	}
 	if id == "" {
-		return notification.NotificationRequest{}, fmt.Errorf("%w: recipient has no Slack contact", ErrPermanent)
+		return notification.NotificationRequest{}, fmt.Errorf("%w: person has no slack address", ErrPermanent)
 	}
 	req := notification.NotificationRequest{
 		Agent: notification.AgentInfo{Name: "attention-orchestration", Group: j.Group},
 		Title: j.Title, Message: j.Message, SlackUserIDs: []string{id},
 	}
-	if d.links != nil {
+	if d.links != nil && !j.IsDefaultTenant() {
 		if req.Actions, err = d.links.ActionLinks(ctx, j); err != nil {
 			return notification.NotificationRequest{}, fmt.Errorf("build action links: %w", err)
 		}
 	}
 	return req, nil
+}
+
+// lookupError keeps the text of ErrEmailNotVerified and adds context to each other error.
+func lookupError(err error) error {
+	if errors.Is(err, ErrEmailNotVerified) {
+		return err
+	}
+	return fmt.Errorf("look up recipient: %w", err)
 }
 
 // backoff doubles from the base each attempt, up to an hour.
