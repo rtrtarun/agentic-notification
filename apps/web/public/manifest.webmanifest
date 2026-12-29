@@ -1,15 +1,28 @@
 {
+  "id": "./",
   "name": "Attention",
   "short_name": "Attention",
   "description": "See which events should interrupt you, which events wait for a digest, and why. The demo uses sample data and needs no sign-in.",
+  "lang": "en",
+  "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#f3f4f8",
   "theme_color": "#0b1020",
+  "categories": ["productivity", "utilities", "business"],
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "screenshots/wide-inbox.png", "sizes": "1280x800", "type": "image/png", "form_factor": "wide", "label": "The inbox: what needs you now and what can wait" },
+    { "src": "screenshots/wide-traces.png", "sizes": "1280x800", "type": "image/png", "form_factor": "wide", "label": "Why an event was sent or held, step by step" },
+    { "src": "screenshots/wide-rules.png", "sizes": "1280x800", "type": "image/png", "form_factor": "wide", "label": "The rules that decide what interrupts you" },
+    { "src": "screenshots/narrow-welcome.png", "sizes": "500x992", "type": "image/png", "form_factor": "narrow", "label": "Try the demo with no sign-in" },
+    { "src": "screenshots/narrow-inbox.png", "sizes": "500x992", "type": "image/png", "form_factor": "narrow", "label": "The inbox on a phone" },
+    { "src": "screenshots/narrow-why.png", "sizes": "500x992", "type": "image/png", "form_factor": "narrow", "label": "The reason behind each decision" }
   ]
 }

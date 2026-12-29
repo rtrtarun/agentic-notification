@@ -33,6 +33,18 @@ audit records. By default the app connects to the project's own test service. On
 the project owner made can sign in to it. If you run your own service, you control its data. See
 [Deployment](deployment.md) and the [threat model](THREAT_MODEL.md).
 
+## Copies hosted for you
+You can run your own copy of the service (see "Use it with your own events" in the README). Then
+only you hold its data. You can also ask the project owner (GitHub user `rtrtarun`) to host a copy for you.
+For a hosted copy:
+
+- Your copy has its own service and its own database. No other customer's copy uses them.
+- The service runs on Render and the database on Neon, on the owner's accounts.
+- The owner runs the servers, so the owner can see the data in your copy: accounts, events,
+  notifications and audit records. The owner uses it only to run and fix your copy.
+- Your first admin account uses your email address.
+- Ask the owner to delete your copy and its database at any time. Both are then deleted.
+
 ## Hosting
 GitHub Pages serves the app. GitHub can log your IP address and browser details when you load the
 page. See the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).

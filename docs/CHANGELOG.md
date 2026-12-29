@@ -11,6 +11,13 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - New route `GET /api/workspace`: the workspace of the caller.
   - A workspace key can only read `GET /api/workspace` now. Each other route answers `403 not available for hosted workspaces yet`. A workspace key is never an admin of the deployment. Each workspace has its own rate limit bucket.
   - A revoked key and a key of a suspended workspace stop at once.
+- App store fields in the console's manifest (`feat/store-manifest`). No service change.
+  - `apps/web/public/manifest.webmanifest` now has `id`, `lang`, `dir`, `orientation`, `categories` and six labelled screenshots (three wide, three phone) in `apps/web/public/screenshots/`. PWABuilder listed these as recommended for the Microsoft Store and Play packages. Test: `apps/web/src/installable.test.ts`.
+- Privacy policy: copies hosted for a customer (`docs/privacy-hosted`). No code change.
+  - New section in `docs/privacy.md`. A hosted copy has its own service and database, the owner can see its data, and the customer can ask for deletion.
+- Deploy to Render button (`docs/deploy-to-render`). No service change.
+  - New `render.yaml` Blueprint at the repository root. It runs the published Go image `0.40.0` on Render's free plan. You give your own PostgreSQL URL (Neon direct host) and the first admin. Render makes `API_KEY` and `GITHUB_WEBHOOK_SECRET`. `CORS_ALLOWED_ORIGINS` allows the hosted console, and `AUTH_COOKIE_SAMESITE` is `none`. Auto-deploy is off.
+  - New README section "Use it with your own events": the button and five steps to connect the hosted console to your own copy.
 - Privacy policy for the console app (`docs/store-privacy`). No code change.
   - New page `docs/privacy.md`. It says what the console keeps on the device, what it sends when you connect a service, and that it has no ads, analytics or tracking. App stores ask for this page.
   - The documentation menu and the README link to it.
