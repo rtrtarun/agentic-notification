@@ -164,6 +164,6 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
   - When the service uses the address of the connection, an IPv6 address has the long Java form. Go writes the short form. An address from the header has the short form in both services.
 - Rule patterns support `*` and `?` as `path.Match` does; character classes and escapes are rejected at load.
 - Both services edit `policy_rules` and `overrides`. The service that makes a change applies it immediately. Each other replica, of both services, applies it at its next reload (`CONFIG_REFRESH_INTERVAL`, milestone 48c).
-- Traces, digests, MCP reads and explanations look at the newest 1000 events (finding F10, milestone 43). The Go service reads events of any age for them (milestones 43b and 43c).
+- Traces, digests, MCP reads and explanations look at the newest 1000 events (finding F10, milestone 43). The Go service reads events of any age for them (milestones 43b and 43c). Thus the digest cursor of owner decision H5 (no skipped event at the 500-event boundary) applies in Java only inside the newest 1000 events.
 - Java refuses invalid UTF-8 in a request body as invalid JSON, where Go accepts it and replaces the bad bytes.
 - The SMTP, Novu and SNS providers have live checks (`mvn -Plive test`, milestone 49c). The owner has not run them yet. Slack is tested against a local fake.

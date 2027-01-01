@@ -73,7 +73,7 @@ func assertReportsMatchTheOldAlgorithm(t *testing.T, s *Server) {
 			held = append(held, e.ID)
 		}
 	}
-	got, err := s.eventRepo.Held(ctx, time.Time{}, time.Now(), maxEventsLimit)
+	got, err := s.eventRepo.Held(ctx, event.HeldCursor{}, time.Now(), maxEventsLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

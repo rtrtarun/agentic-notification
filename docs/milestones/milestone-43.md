@@ -155,7 +155,7 @@ The migration builds them in its transaction. On a test machine, the three build
 **Known limits.**
 
 - The traces list loads all steps of the listed runs (a maximum of 100 runs). Very long runs use much memory.
-- When more than 500 events are held, a digest ends at the time of event 500. Other held events with exactly that time do not go into a digest. This behaviour is older than this phase.
+- When more than 500 events are held, a digest ends at the time of event 500. Other held events with exactly that time do not go into a digest. This behaviour is older than this phase. The fix for owner decision H5 removes this limit (see [the digest cursor](#fix-after-43c-the-digest-cursor-owner-decision-h5)).
 
 **Not done.** `-race` did not run, because the machine has no cgo. CI runs it.
 
@@ -164,6 +164,48 @@ The migration builds them in its transaction. On a test machine, the three build
 - [ ] A digest does not include a `critical` event.
 - [ ] The migration and the isolation cases pass in CI.
 - [ ] The growth of the traces list and the source summary times is acceptable.
+
+## Fix after 43c: the digest cursor (owner decision H5)
+
+**Decision.** Owner decision H5: a digest window ends at a `(created_at, id)` cursor. No held event at the 500-event boundary is skipped or reported two times. The fix applies to Go and Java in one change (`fix/digest-cursor`).
+
+**Design selection.** Two agents wrote a design each, and a judge scored them against a sealed rubric. The low-level design won with 52 points against 48. The build brief took the winner and added these parts of the other design: a `critical` and a merged event at the boundary in the store contract, more contract cases, a test of the id byte order at the cap, and the full list of `Held` callers.
+
+**Rule (both services, all stores).**
+
+1. The order of held events is `created_at` ascending, then the UTF-8 bytes of `id` ascending.
+2. A cursor is `(At, ID)`. An event is after the cursor when `created_at > At`, or when `ID` is not empty, `created_at = At` and `id > ID`.
+3. An empty `ID` means that each event at `At` is covered. Old Go rows have no `toId`, so they keep their meaning.
+4. A full read (more than 500 events) ends at the cursor of the last event read, also when a person's choices removed that event.
+5. A read that is not full ends at `(to, "")`. `to` is the current time, truncated to microseconds.
+6. The next digest starts at the end cursor of the latest digest of the same scope (the workspace, or one person).
+7. If the read, the summary or the store fails, no digest is stored. The cursor does not move.
+
+**Code.**
+
+- Go `pkg/event`: new type `HeldCursor`. `Held(ctx, after, to, limit)` replaces `Held(ctx, from, to, limit)`. The PostgreSQL query keeps the predicate of `events_held_idx` and adds one clause for the ids at the start time (`id COLLATE "C" > $3`).
+- Go `pkg/attention`: `Digest.ToID` (JSON `toId`, left out when empty). The generator starts at `(To, ToID)` of the latest digest.
+- Java `Digests`: `Digest.toId`, the helper `after`, and the sort by time and then by id bytes (`InboxItems.byteOrder`). `toMap` and `fromMap` write and read `toId` as Go does.
+- The filter of `critical` and merged events does not change in either service.
+
+**Database changes.** None. The cursor id is the optional key `toId` in `digests.body`. `window_end` stays `to`.
+
+**Tests.**
+
+- Go `pkg/attention`: ties at the cap (500 and 3, with a `critical` and a merged event at the boundary), a tie of 1100 events (500, 500 and 100), the cut in id byte order, a personal digest past a fully excluded tie, a failed store that does not move the cursor, and a digest without `toId`.
+- Go `digestStoreContract`: the cursor id round-trips, on memory and on PostgreSQL.
+- Go `reportContract`: six cursor cases inside one timestamp, on memory and on PostgreSQL. The `critical` and merged events at that time are never returned.
+- Go `TestPostgresReportQueriesUseTheirIndexes`: the held query with and without a cursor id uses `events_held_idx`.
+- Go `TestDigestCursorOnPostgres`: 503 tied events give digests of 500 and 3 on PostgreSQL.
+- Java `DigestsTest`: the same ties, a cursor that Go stored, ids in byte order at the boundary, and the JSON shape. `PostgresDigestStoresTest`: a non-empty `toId` round-trips.
+
+**Upgrade.** During a rolling upgrade, an old Go replica ignores `toId`. It can skip one tie group one time. The digest lease limits this to one run.
+
+**Known limits (not in this fix).**
+
+- An event with a `created_at` at or before the window end that commits after the read is never in a digest. The cursor does not fix this.
+- The Java generator reads only the newest 1000 events (finding F10). Thus the H5 guarantee in Java applies only inside the newest 1000 events.
+- Events that old digests skipped are not recovered.
 
 ## Phase 43d: what was built
 

@@ -120,7 +120,7 @@ func TestHostedEventsGoToTheInboxOnly(t *testing.T) {
 		t.Fatalf("the deployment's own list = %d events, %v; want none", len(own), err)
 	}
 	// A background event of a workspace stays out of the deployment's digest.
-	if held, err := r.repo.Held(ctx, time.Time{}, time.Now().Add(time.Hour), 50); err != nil || len(held) != 0 {
+	if held, err := r.repo.Held(ctx, event.HeldCursor{}, time.Now().Add(time.Hour), 50); err != nil || len(held) != 0 {
 		t.Fatalf("the deployment's digest holds %d hosted events, %v; want none", len(held), err)
 	}
 	if _, err := r.p.Handle(ctx, hostedEvt("h-1", hostedA, "github", "security_advisory")); !errors.Is(err, ErrDuplicateDelivery) {

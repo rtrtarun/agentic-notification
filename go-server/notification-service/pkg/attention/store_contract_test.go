@@ -97,6 +97,27 @@ func digestStoreContract(t *testing.T, s DigestStore) {
 			t.Fatalf("Get must find a personal digest by id: %+v %v", got, err)
 		}
 	})
+
+	t.Run("the cursor id round-trips", func(t *testing.T) {
+		at := contractNow.Add(30 * time.Hour)
+		for _, d := range []Digest{
+			{ID: "c-without", To: at, Title: "no cursor id", CreatedAt: at},
+			{ID: "c-with", To: at, ToID: "e2", Title: "cursor id", CreatedAt: at.Add(time.Hour)},
+		} {
+			if err := s.Add(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+		}
+		with, err1 := s.Get(ctx, "c-with")
+		without, err2 := s.Get(ctx, "c-without")
+		if err := errors.Join(err1, err2); err != nil || with.ToID != "e2" || without.ToID != "" {
+			t.Fatalf("Get = %q, %q, %v; want \"e2\" and \"\"", with.ToID, without.ToID, err)
+		}
+		list, err := s.List(ctx, 2)
+		if err != nil || len(list) != 2 || list[0].ID != "c-with" || list[0].ToID != "e2" || list[1].ID != "c-without" || list[1].ToID != "" {
+			t.Fatalf("List = %+v, %v", list, err)
+		}
+	})
 }
 
 func TestMemoryDigestStoreContract(t *testing.T) { digestStoreContract(t, NewMemoryDigestStore()) }

@@ -424,13 +424,13 @@ func TestDigestStoreGet(t *testing.T) {
 // brokenStore returns what it was given, without the filters a real store applies.
 type brokenStore []event.Event
 
-func (b brokenStore) Held(context.Context, time.Time, time.Time, int) ([]event.Event, error) {
+func (b brokenStore) Held(context.Context, event.HeldCursor, time.Time, int) ([]event.Event, error) {
 	return b, nil
 }
 
 type failingEvents struct{}
 
-func (failingEvents) Held(context.Context, time.Time, time.Time, int) ([]event.Event, error) {
+func (failingEvents) Held(context.Context, event.HeldCursor, time.Time, int) ([]event.Event, error) {
 	return nil, errors.New("db down")
 }
 

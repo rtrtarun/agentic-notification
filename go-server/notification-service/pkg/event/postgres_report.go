@@ -25,15 +25,18 @@ func traceStepsQuery(inTenant string) string {
 }
 
 // heldQuery has the predicate of the partial index events_held_idx, so the statement can use it.
+// The range on created_at bounds the index scan. The second clause keeps, at the start time, only
+// the ids after the cursor id ($3). An empty cursor id keeps none of the start time.
 func heldQuery(inTenant string) string {
 	return `SELECT ` + eventColumns + ` FROM events
 	WHERE ` + inTenant + `
 	  AND decision_status IN ('digest','delayed','budget_exceeded')
 	  AND merged_into IS NULL
 	  AND attention_class <> 'critical'
-	  AND created_at > $1 AND created_at <= $2
+	  AND created_at >= $1 AND created_at <= $2
+	  AND (created_at > $1 OR ($3::text <> '' AND id COLLATE "C" > $3::text))
 	ORDER BY created_at, id COLLATE "C"
-	LIMIT $3`
+	LIMIT $4`
 }
 
 // sourceTypesQuery counts each event type. The window sum is taken before LIMIT, so it is the
@@ -95,14 +98,14 @@ func (r *PostgresRepository) TraceSteps(ctx context.Context, traceIDs []string) 
 }
 
 // Held implements ReportReader.
-func (r *PostgresRepository) Held(ctx context.Context, from, to time.Time, limit int) ([]Event, error) {
+func (r *PostgresRepository) Held(ctx context.Context, after HeldCursor, to time.Time, limit int) ([]Event, error) {
 	if limit < 1 {
 		return nil, nil
 	}
 	// PostgreSQL rounds a finer time to the nearest microsecond. Truncated bounds select the
 	// same stored times as the exact ones.
 	rows, err := r.queryer.QueryContext(ctx, heldQuery(r.inTenant()),
-		from.Truncate(time.Microsecond), to.Truncate(time.Microsecond), int64(limit))
+		after.At.Truncate(time.Microsecond), to.Truncate(time.Microsecond), after.ID, int64(limit))
 	if err != nil {
 		return nil, fmt.Errorf("read held events: %w", err)
 	}

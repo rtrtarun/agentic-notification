@@ -91,7 +91,7 @@ func workspaceContract[R Repository](t *testing.T, r workspaceRepo[R]) {
 			if err != nil || idsOf(steps) != c.mine {
 				t.Fatalf("TraceSteps = %q, %v", idsOf(steps), err)
 			}
-			held, err := c.view.Held(ctx, at.Add(-time.Hour), at.Add(time.Hour), 10)
+			held, err := c.view.Held(ctx, HeldCursor{At: at.Add(-time.Hour)}, at.Add(time.Hour), 10)
 			if err != nil || idsOf(held) != c.mine {
 				t.Fatalf("Held = %q, %v", idsOf(held), err)
 			}

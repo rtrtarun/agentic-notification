@@ -40,7 +40,7 @@ These methods read events of any age. They read one workspace only: the default 
 |---|---|
 | `RecentTraceIDs(ctx, limit)` | Run ids, the newest step first. Equal times use the byte order of the run id. |
 | `TraceSteps(ctx, ids)` | Each event of the runs, oldest first, by `created_at` and then the bytes of the id. |
-| `Held(ctx, from, to, limit)` | Held events in `(from, to]`, oldest first. It never returns a `critical` event or a merged repeat. |
+| `Held(ctx, after, to, limit)` | Held events after the cursor `after` (a `HeldCursor`) and created at or before `to`. The order is the creation time, then the bytes of the id. An event is after the cursor when its time is later than `At`, or when `ID` is not empty, the time is `At` and the id is larger than `ID`. An empty `ID` covers each event at `At`. It never returns a `critical` event or a merged repeat. |
 | `SourceSummary(ctx, source, topN)` | The number of events, the last event and the most frequent event types. |
 
 - The indexes `events_trace_steps_idx`, `events_held_idx` and `events_source_idx` serve these reads.

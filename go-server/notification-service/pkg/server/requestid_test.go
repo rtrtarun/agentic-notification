@@ -97,7 +97,7 @@ func (f failingRepo) RecentTraceIDs(context.Context, int) ([]string, error) { re
 func (f failingRepo) TraceSteps(context.Context, []string) ([]event.Event, error) {
 	return nil, f.err
 }
-func (f failingRepo) Held(context.Context, time.Time, time.Time, int) ([]event.Event, error) {
+func (f failingRepo) Held(context.Context, event.HeldCursor, time.Time, int) ([]event.Event, error) {
 	return nil, f.err
 }
 func (f failingRepo) SourceSummary(context.Context, string, int) (event.SourceSummary, error) {

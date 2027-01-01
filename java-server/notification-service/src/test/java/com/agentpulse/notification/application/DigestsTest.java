@@ -184,7 +184,79 @@ class DigestsTest {
         Digests.Digest first = g.generate("sam");
         assertEquals(Digests.MAX_EVENTS, first.count());
         assertEquals(T0.plusMillis(Digests.MAX_EVENTS), first.to(), "the window moves up to the last event kept");
+        assertEquals("e499", first.toId(), "the cursor names the last event kept");
         assertEquals(20, g.generate("sam").count());
+    }
+
+    // ---- the (time, id) cursor of decision H5 --------------------------------------------------------------
+
+    /** Generates digests until there is nothing more, and checks that no event is in two of them. */
+    private List<Digests.Digest> runAll(Digests.Generator g) {
+        List<Digests.Digest> out = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Digests.Digest d = g.generate("sam"); d != null; d = g.generate("sam")) {
+            for (Digests.Group grp : d.groups()) {
+                for (String id : grp.eventIds()) {
+                    assertTrue(seen.add(id), "event " + id + " is in two digests");
+                }
+            }
+            out.add(d);
+            assertTrue(out.size() < 10, "the digests do not end");
+        }
+        return out;
+    }
+
+    private void addTied(int n, Instant at) {
+        for (int i = 0; i < n; i++) {
+            events.add(event(String.format("e%04d", i), "push", "standard", Status.DIGEST, at));
+        }
+    }
+
+    @Test
+    void tiedEventsAtTheCapGoInTheNextDigest() {
+        addTied(Digests.MAX_EVENTS + 3, T0.plusSeconds(1));
+        clock.now = T0.plusSeconds(60);
+        List<Digests.Digest> ds = runAll(generator(null));
+        assertEquals(List.of(500, 3), ds.stream().map(Digests.Digest::count).toList());
+        assertEquals("e0499", ds.get(0).toId(), "the 500th id in byte order");
+        assertEquals(T0.plusSeconds(1), ds.get(0).to());
+        assertEquals("", ds.get(1).toId());
+    }
+
+    @Test
+    void aTieLargerThanTheCapIsReadToTheEnd() {
+        addTied(1100, T0.plusSeconds(1));
+        clock.now = T0.plusSeconds(60);
+        assertEquals(List.of(500, 500, 100), runAll(generator(null)).stream().map(Digests.Digest::count).toList());
+    }
+
+    @Test
+    void aStoredCursorFromGoIsHonoured() {
+        Instant at = T0.plusSeconds(1);
+        store.add(new Digests.Digest("go", Digests.BEGINNING, at, "b", 2, "t", "s", List.of(), List.of(), "heuristic-v1", "", "heuristic",
+                "schedule", at));
+        for (String id : List.of("a", "b", "c")) {
+            events.add(event(id, "push", "standard", Status.DIGEST, at));
+        }
+        events.add(event("d", "push", "standard", Status.DIGEST, at.plusSeconds(1)));
+        clock.now = T0.plusSeconds(60);
+        Digests.Digest d = generator(null).generate("sam");
+        assertEquals(List.of("c", "d"), d.groups().get(0).eventIds(), "only the ids after the cursor id, and the later events");
+    }
+
+    @Test
+    void tiedIdsAreOrderedByBytes() {
+        Instant at = T0.plusSeconds(1);
+        for (int i = 0; i < Digests.MAX_EVENTS - 1; i++) {
+            events.add(event(String.format("0%03d", i), "push", "standard", Status.DIGEST, at));
+        }
+        // In UTF-8 bytes U+E000 is before U+10000; in UTF-16 units (String.compareTo) it is after.
+        events.add(event("a\uD800\uDC00", "push", "standard", Status.DIGEST, at));
+        events.add(event("a\uE000", "push", "standard", Status.DIGEST, at));
+        clock.now = T0.plusSeconds(60);
+        List<Digests.Digest> ds = runAll(generator(null));
+        assertEquals("a\uE000", ds.get(0).toId());
+        assertEquals(List.of("a\uD800\uDC00"), ds.get(1).groups().get(0).eventIds());
     }
 
     @Test
@@ -237,7 +309,7 @@ class DigestsTest {
     }
 
     private static Digests.Digest digest(String id, String user, Instant at) {
-        return new Digests.Digest(id, at.minusSeconds(5), at, 1, "t", "s", List.of(new Digests.Group("k", "T", "S", 1, List.of("e"))),
+        return new Digests.Digest(id, at.minusSeconds(5), at, "", 1, "t", "s", List.of(new Digests.Group("k", "T", "S", 1, List.of("e"))),
                 List.of(new Digests.Highlight("e", "title", "why", 60)), "heuristic-v1", user, "heuristic", "sam", at);
     }
 
@@ -246,9 +318,13 @@ class DigestsTest {
         ObjectMapper json = new ObjectMapper();
         Map<String, Object> m = Digests.toMap(digest("a", "", T0));
         assertFalse(m.containsKey("userId"), "a workspace digest has no userId");
+        assertFalse(m.containsKey("toId"), "a digest without a cursor id has no toId, as in Go");
         assertEquals(Digests.fromMap(m), digest("a", "", T0));
+        Digests.Digest cursor = new Digests.Digest("c", T0, T0, "e7", 1, "t", "s", List.of(), List.of(), "heuristic-v1", "", "heuristic", "x", T0);
+        assertEquals("e7", Digests.toMap(cursor).get("toId"));
+        assertEquals(cursor, Digests.fromMap(Digests.toMap(cursor)));
 
-        Digests.Digest empty = new Digests.Digest("z", T0, T0, 0, "t", "s", List.of(), List.of(), "heuristic-v1", "", "heuristic", "x", T0);
+        Digests.Digest empty = new Digests.Digest("z", T0, T0, "", 0, "t", "s", List.of(), List.of(), "heuristic-v1", "", "heuristic", "x", T0);
         Map<String, Object> goShape = Digests.toMap(empty);
         assertNull(goShape.get("highlights"), "Go writes null, not [], for no highlights");
         assertNull(goShape.get("groups"));
@@ -261,6 +337,7 @@ class DigestsTest {
                 + "\"createdBy\":\"api-key\",\"createdAt\":\"2026-11-10T06:02:53.2696195Z\"}";
         Digests.Digest read = Digests.fromMap(json.readValue(go, new TypeReference<Map<String, Object>>() {}));
         assertEquals(3, read.count());
+        assertEquals("", read.toId(), "a body without toId reads as an empty cursor id");
         assertEquals(Digests.BEGINNING, read.from());
         assertEquals(List.of("a", "b"), read.groups().get(0).eventIds());
         assertTrue(read.highlights().isEmpty());

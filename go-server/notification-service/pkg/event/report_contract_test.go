@@ -20,7 +20,7 @@ func reportContract(t *testing.T, r Repository) {
 	t.Run("an empty store has nothing", func(t *testing.T) {
 		ids, err1 := r.RecentTraceIDs(ctx, 10)
 		steps, err2 := r.TraceSteps(ctx, []string{"run"})
-		held, err3 := r.Held(ctx, time.Time{}, base.Add(time.Hour), 10)
+		held, err3 := r.Held(ctx, HeldCursor{}, base.Add(time.Hour), 10)
 		sum, err4 := r.SourceSummary(ctx, "github", 8)
 		if err := errors.Join(err1, err2, err3, err4); err != nil {
 			t.Fatal(err)
@@ -85,7 +85,7 @@ func reportContract(t *testing.T, r Repository) {
 		}
 	})
 	t.Run("held events are never critical or merged", func(t *testing.T) {
-		got, err := r.Held(ctx, time.Time{}, base.Add(2*time.Hour), 100)
+		got, err := r.Held(ctx, HeldCursor{}, base.Add(2*time.Hour), 100)
 		if want := []string{"r-B", "r-b", "h-budget"}; err != nil || !slices.Equal(orderOf(got), want) {
 			t.Fatalf("Held = %v, %v; want %v", orderOf(got), err, want)
 		}
@@ -105,7 +105,7 @@ func reportContract(t *testing.T, r Repository) {
 			"an empty window":      {base, base, 10, nil},
 			"nothing for negative": {time.Time{}, base.Add(time.Hour), -1, nil},
 		} {
-			got, err := r.Held(ctx, c.from, c.to, c.limit)
+			got, err := r.Held(ctx, HeldCursor{At: c.from}, c.to, c.limit)
 			if err != nil || strings.Join(orderOf(got), ",") != strings.Join(c.want, ",") {
 				t.Errorf("%s: %v, %v; want %v", name, orderOf(got), err, c.want)
 			}
@@ -151,12 +151,67 @@ func reportContract(t *testing.T, r Repository) {
 		cancel()
 		_, err1 := r.RecentTraceIDs(cancelled, 1)
 		_, err2 := r.TraceSteps(cancelled, []string{"t-a"})
-		_, err3 := r.Held(cancelled, time.Time{}, base, 1)
+		_, err3 := r.Held(cancelled, HeldCursor{}, base, 1)
 		_, err4 := r.SourceSummary(cancelled, "github", 1)
 		for i, err := range []error{err1, err2, err3, err4} {
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("method %d = %v", i, err)
 			}
+		}
+	})
+	t.Run("the held cursor continues inside one timestamp", func(t *testing.T) {
+		// No other event of this contract is in this time range.
+		b := base.Add(100 * time.Hour)
+		tie := b.Add(5 * time.Second)
+		for _, e := range []Event{
+			make1("h-1", "cursor", "x", "", DecisionDigest, std, "", b),
+			make1("t-B", "cursor", "x", "", DecisionDigest, std, "", tie),
+			make1("t-a", "cursor", "x", "", DecisionDelayed, std, "", tie),
+			make1("t-b", "cursor", "x", "", DecisionBudgetExceeded, std, "", tie),
+			make1("t-crit", "cursor", "x", "", DecisionDigest, crit, "", tie),
+			make1("t-dup", "cursor", "x", "", DecisionDigest, std, "h-1", tie),
+			make1("h-9", "cursor", "x", "", DecisionDigest, std, "", b.Add(9*time.Second)),
+		} {
+			if err := r.Save(ctx, e); err != nil {
+				t.Fatalf("save %s: %v", e.ID, err)
+			}
+		}
+		end := b.Add(time.Hour)
+		for name, c := range map[string]struct {
+			after HeldCursor
+			to    time.Time
+			want  []string
+		}{
+			"an empty id covers the whole time": {HeldCursor{At: tie}, end, []string{"h-9"}},
+			"the ids after the cursor id":       {HeldCursor{At: tie, ID: "t-B"}, end, []string{"t-a", "t-b", "h-9"}},
+			"after the last id of the time":     {HeldCursor{At: tie, ID: "t-b"}, end, []string{"h-9"}},
+			"an unknown id between two ids":     {HeldCursor{At: tie, ID: "t-aa"}, end, []string{"t-b", "h-9"}},
+			"the end is inclusive":              {HeldCursor{At: tie, ID: "t-B"}, tie, []string{"t-a", "t-b"}},
+		} {
+			got, err := r.Held(ctx, c.after, c.to, 10)
+			if err != nil || strings.Join(orderOf(got), ",") != strings.Join(c.want, ",") {
+				t.Errorf("%s: %v, %v; want %v", name, orderOf(got), err, c.want)
+			}
+		}
+		// Read two at a time, each read after the last event of the read before it.
+		var all []string
+		for after := (HeldCursor{At: b.Add(-time.Second)}); ; {
+			got, err := r.Held(ctx, after, end, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) == 0 {
+				break
+			}
+			all = append(all, orderOf(got)...)
+			last := got[len(got)-1]
+			after = HeldCursor{At: last.CreatedAt, ID: last.ID}
+			if len(all) > 10 {
+				t.Fatalf("the reads do not end: %v", all)
+			}
+		}
+		if want := []string{"h-1", "t-B", "t-a", "t-b", "h-9"}; !slices.Equal(all, want) {
+			t.Fatalf("read on = %v; want %v", all, want)
 		}
 	})
 }
