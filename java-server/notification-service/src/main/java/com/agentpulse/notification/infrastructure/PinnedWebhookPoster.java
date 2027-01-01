@@ -29,10 +29,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Posts JSON to a webhook URL and connects to exactly the address that passed the private-address check. The JDK
+ * Posts JSON to a webhook URL and connects only to an address that passed the private-address check. The JDK
  * HTTP client has no dial hook: it resolves the host again to connect, so a DNS answer that changes in between would
- * get past a check made before it. This class resolves the host once, checks every address, and connects to the first
- * one. TLS still checks the certificate against the host name.
+ * get past a check made before it. This class resolves the host once, checks every address, and tries them in order
+ * until one accepts the TCP connection, as the Go dialer does. Nothing is tried after a connection is open, so the
+ * body is never sent twice. TLS still checks the certificate against the host name.
  *
  * <p>It does one thing only: one HTTP/1.1 POST on its own connection, of which it reads the status. It never follows
  * a redirect and uses no proxy. The path of a webhook URL is its credential, so no error quotes the URL or keeps a
@@ -44,7 +45,7 @@ public final class PinnedWebhookPoster {
         InetAddress[] resolve(String host) throws UnknownHostException;
     }
 
-    /** Opens a TCP connection to one address. */
+    /** Opens a TCP connection to one address. An implementation that throws must close the socket that it opened. */
     public interface Connector {
         Socket connect(InetSocketAddress address, int timeoutMillis) throws IOException;
     }
@@ -52,6 +53,8 @@ public final class PinnedWebhookPoster {
     private static final int HTTP_PORT = 80;
     private static final int HTTPS_PORT = 443;
     private static final int MAX_PORT = 65_535;
+    /** The least time one address gets to connect, if that much is left. The Go dialer has the same value. */
+    private static final Duration MIN_CONNECT_SHARE = Duration.ofSeconds(2);
     /** The most this class reads of a reply: the status line, after any interim (1xx) replies. */
     private static final int MAX_REPLY_BYTES = 16 * 1024;
     private static final int SWITCHING_PROTOCOLS = 101;
@@ -82,17 +85,17 @@ public final class PinnedWebhookPoster {
     }
 
     /**
-     * Posts {@code json} to {@code url}. It returns only for a 2xx reply. The timeout covers the connection, the TLS
-     * handshake, the request and the status, however slowly the other side answers.
+     * Posts {@code json} to {@code url}. It returns only for a 2xx reply. The timeout covers every connection try, the
+     * TLS handshake, the request and the status, however slowly the other side answers.
      *
      * @throws PortException if the URL, the address or the exchange is not acceptable
      */
     public void post(String url, String json) {
         Target target = Target.parse(url);
-        InetSocketAddress address = new InetSocketAddress(checkedAddress(target.host()), target.port());
+        InetAddress[] addresses = checkedAddresses(target.host());
         long end = System.nanoTime() + timeout.toNanos();
         int status;
-        try (Socket socket = connector.connect(address, Math.toIntExact(timeout.toMillis()))) {
+        try (Socket socket = connect(addresses, target.port(), end)) {
             status = exchange(socket, target, json.getBytes(StandardCharsets.UTF_8), end);
         } catch (IOException e) {
             throw new PortException("post webhook: " + e.getClass().getSimpleName(), null);
@@ -103,7 +106,7 @@ public final class PinnedWebhookPoster {
     }
 
     /** Resolves the host once. With blocking on, one address that is not public refuses the host. */
-    private InetAddress checkedAddress(String host) {
+    private InetAddress[] checkedAddresses(String host) {
         InetAddress[] addresses;
         try {
             addresses = resolver.resolve(host);
@@ -120,7 +123,32 @@ public final class PinnedWebhookPoster {
                 }
             }
         }
-        return addresses[0];
+        return addresses;
+    }
+
+    /**
+     * The first connection that one of the addresses accepts. Each try gets an equal part of the time that is left, so
+     * a silent address does not use all of it. The error of the first address is the one reported.
+     */
+    private Socket connect(InetAddress[] addresses, int port, long end) throws IOException {
+        IOException first = null;
+        for (int i = 0; i < addresses.length; i++) {
+            long left = end - System.nanoTime();
+            if (left <= 0) {
+                break;
+            }
+            long share = Math.max(left / (addresses.length - i), Math.min(left, MIN_CONNECT_SHARE.toNanos()));
+            try {
+                // Never 0: a socket reads that as no limit.
+                int millis = Math.toIntExact(Math.max(1, TimeUnit.NANOSECONDS.toMillis(share)));
+                return connector.connect(new InetSocketAddress(addresses[i], port), millis);
+            } catch (IOException e) {
+                if (first == null) {
+                    first = e;
+                }
+            }
+        }
+        throw first != null ? first : new SocketTimeoutException("webhook deadline passed");
     }
 
     /** The addresses the Go service refuses, and the old IPv6 site-local range. */

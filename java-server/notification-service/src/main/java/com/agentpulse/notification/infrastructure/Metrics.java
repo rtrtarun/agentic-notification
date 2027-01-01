@@ -118,7 +118,8 @@ public final class Metrics implements Recorder {
         this(GAUGE_TIMEOUT);
     }
 
-    Metrics(Duration gaugeTimeout) {
+    /** Metrics whose scrape waits at most {@code gaugeTimeout} for the queue gauge. */
+    public Metrics(Duration gaugeTimeout) {
         this.gaugeTimeout = gaugeTimeout;
     }
 

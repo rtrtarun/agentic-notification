@@ -376,6 +376,7 @@ The other packages did not change. No test in `pkg/pipeline` or `pkg/delivery` c
 
 ### Known problem
 - `TestPostgresSaveExistsListRoundTrip` in `pkg/event` failed one time in a full local integration run. It read two events, but it expects one. The package passed when it ran alone. The test uses the shared database. This phase does not change it.
+- **Fixed later** (`fix/flaky-tests`, owner decision B2). The cause: the integration tests of all packages run at the same time on one database. An event that a test of a different package wrote came into `List`. Each test in `pkg/event/postgres_integration_test.go` now uses `dbtest.OpenIsolated`, so it has a database of its own. The tests no longer run `TRUNCATE events CASCADE` on the shared database, so they no longer remove the rows of other packages' tests.
 
 ## Phase 46b
 

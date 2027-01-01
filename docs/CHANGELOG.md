@@ -12,6 +12,14 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - A save now stores and applies the rules with the locked rules first, as a reload and the start do. The service does not sort the rules in a different way.
   - `openapi.yaml` now documents the `409` of the rule routes. The locked-rule `409` was not documented before.
   - No schema change, no new setting and no new route.
+- Fix two tests that failed at random (`fix/flaky-tests`; owner decisions B2 and M2; records: [milestones/milestone-46.md](milestones/milestone-46.md#known-problem) and [milestones/milestone-42.md](milestones/milestone-42.md#later-fix-a-scrape-test-that-failed-under-load)).
+  - Go: each test in `pkg/event/postgres_integration_test.go` now uses a database of its own (`dbtest.OpenIsolated`). Before, the tests used the shared database, so rows of other packages came into `List` (`TestPostgresSaveExistsListRoundTrip` read two events). The tests also emptied `events` with `TRUNCATE events CASCADE`, and that removed the rows of other packages' tests.
+  - Java: `SacredInvariantTest.aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent` no longer has a 1-second limit. Latches hold the scrape until the critical webhook has its answer, and the scrape gets a long gauge time-out. A webhook that waits for the scrape still fails the test. The constructor `Metrics(Duration)` is now public for this test.
+  - No change to the behaviour of either service. No schema change.
+- Java tries each checked webhook address in order (`fix/java-webhook-addresses`; record: [milestones/milestone-45.md](milestones/milestone-45.md), decision H11).
+  - When the TCP connection to one address fails, Java tries the next address, as Go does. All tries share the 10 second time limit of the webhook post.
+  - Java tries no other address after a connection opens. So the body is never sent two times.
+  - No change to the API, to the schema or to the address rules.
 - Fix (MS5, Go): with `binary_parameters=yes` in `DATABASE_URL`, the service can now write `JSONB` values (`fix/jsonb-binary-parameters`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
   - Before the fix, rules, preferences, digests and learning failed to save, and a new database did not start.
   - The PostgreSQL stores pass JSON as text. The contracts of these stores also run with the parameter (`dbtest.OpenBinary`).
