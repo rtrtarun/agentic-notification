@@ -69,3 +69,8 @@ func TestPostgresWorkspaceContract(t *testing.T) {
 	conn := dbtest.OpenIsolated(t)
 	workspaceContract[*PostgresRepository](t, NewPostgresRepository(conn))
 }
+
+// TestPostgresTenantContractBinaryParameters stores the JSONB payload with binary_parameters=yes.
+func TestPostgresTenantContractBinaryParameters(t *testing.T) {
+	tenantContract(t, NewPostgresRepository(dbtest.OpenBinary(t)))
+}

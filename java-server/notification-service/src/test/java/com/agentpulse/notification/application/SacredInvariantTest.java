@@ -15,11 +15,18 @@ import com.agentpulse.notification.domain.Status;
 import com.agentpulse.notification.infrastructure.Config;
 import com.agentpulse.notification.infrastructure.MemoryStores;
 import com.agentpulse.notification.infrastructure.Metrics;
+import com.agentpulse.notification.infrastructure.PinnedWebhookPoster;
+import com.agentpulse.notification.infrastructure.Providers;
 import com.agentpulse.notification.interfaces.HttpApi;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
+import javax.net.ssl.SSLSocketFactory;
+import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -30,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -361,6 +369,55 @@ class SacredInvariantTest {
         provider.fail = true;
         assertThrows(Pipeline.PipelineException.class, () -> pipeline.handle(Fakes.event("c2", "security_advisory")));
         assertTrue(repository.saved.stream().noneMatch(e -> e.getId().equals("c2")));
+    }
+
+    /** Milestone 45f, H11: the move to the next address is part of the one inline delivery. */
+    @Test
+    void aCriticalEventPassesToTheNextWebhookAddressInlineAndIsPostedOneTime() throws Exception {
+        AtomicInteger posts = new AtomicInteger();
+        HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        receiver.createContext("/", exchange -> {
+            posts.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        receiver.start();
+        try {
+            List<String> tried = new ArrayList<>();
+            PinnedWebhookPoster.Connector firstRefuses = (address, timeout) -> {
+                tried.add(address.getAddress().getHostAddress());
+                if (tried.size() == 1) {
+                    throw new ConnectException("refused");
+                }
+                Socket socket = new Socket();
+                socket.connect(new InetSocketAddress("127.0.0.1", receiver.getAddress().getPort()), timeout);
+                return socket;
+            };
+            PinnedWebhookPoster poster = new PinnedWebhookPoster(true, Duration.ofSeconds(5),
+                    host -> new InetAddress[] {InetAddress.getByName("203.0.113.10"),
+                            InetAddress.getByName("203.0.113.11")},
+                    firstRefuses, (SSLSocketFactory) SSLSocketFactory.getDefault());
+            Targets targets = new Targets(null, List.of("http://hooks.test/x"), null);
+            var jobs = new MemoryStores.Deliveries();
+            preferences.answer = new Adjustment("background", Status.DELAYED, "quiet hours");
+            budget.allow = false;
+            Pipeline pipeline = new Pipeline(Fakes.engine(), Providers.webhook(poster), repository)
+                    .withClassifier(classifier)
+                    .withPreferences(preferences)
+                    .withBudget(budget)
+                    .withOutbox(new QueueOutbox(jobs, targets, Map.of("standard", List.of("slack")), Clock.systemUTC()))
+                    .withCriticalTargets(targets);
+
+            Event result = pipeline.handle(Fakes.event("h1", "security_advisory"));
+
+            assertEquals(1, posts.get(), "posted one time, before handle returns");
+            assertEquals(List.of("203.0.113.10", "203.0.113.11"), tried);
+            assertEquals(Status.SENT, result.getDecisionState().getStatus());
+            assertEquals(1, jobs.list(10).size());
+            assertTrue(jobs.list(10).stream().allMatch(Delivery.Job::direct), "only the log of the inline delivery");
+        } finally {
+            receiver.stop(0);
+        }
     }
 
     @Test
