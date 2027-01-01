@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: a replica that waits for the migration lock no longer blocks the index build that holds it (`fix/flaky-ci`; owner question R6; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
+  - Before, `MigrateLocked` and `BuildIndexes` polled the advisory lock in one open transaction. `CREATE INDEX CONCURRENTLY` waited for that transaction to end, and the transaction waited for the lock that the build held. Both waited until the context ended. This made `TestPostgresStoreContract` (several packages) and `TestMigrateAllIsSafeUnderConcurrentStartup` fail in CI with `canceling statement due to user request` and `acquire migration lock: context deadline exceeded`.
+  - Now each poll runs in its own transaction, and a poll that fails ends its transaction (`acquireLock`). Only the holder of the lock keeps a transaction open. The schema, the lock key and the messages do not change.
+  - New test `TestAReplicaThatWaitsForTheLockKeepsNoTransactionOpen`. The limits of the tests are not changed.
 - Fix: a slow Novu no longer stops the SMTP fallback of a critical email (`fix/novu-smtp-budget`; questions CG1 and CG4; record: [milestones/milestone-49.md](milestones/milestone-49.md#fix-after-49c-the-smtp-reserve-fixnovu-smtp-budget-questions-cg1-and-cg4)).
   - `FallbackProvider` keeps 15 seconds of the request deadline for SMTP. All Novu recipients share the rest. Before, 6 or more recipients and a hanging Novu used all 60 seconds.
   - The comments in Go (`FallbackProvider`, `server.go`) and Java (`Providers.java`) said that a recipient never gets two emails. This was false. After a partial Novu failure, SMTP sends to all recipients, and a recipient that Novu accepted gets a second email. No alert is lost. The comments are corrected.
