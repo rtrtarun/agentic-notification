@@ -10,6 +10,7 @@ import com.agentpulse.notification.application.PolicyEngine;
 import com.agentpulse.notification.application.Ports.EventRepository;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
+import com.agentpulse.notification.application.Ports.RuleStore;
 import com.agentpulse.notification.application.RulesService;
 import com.agentpulse.notification.domain.Rule;
 import com.agentpulse.notification.infrastructure.Config;
@@ -53,6 +54,23 @@ class LearningApiTest {
     private HttpServer server;
     private String base;
     private Accounts.Service accounts;
+    private final LyingRules ruleStore = new LyingRules();
+
+    /** Serves the stored rules until told to drop the locked rule, as a direct write to policy_rules does. */
+    private static final class LyingRules implements RuleStore {
+        final MemoryStores.Rules inner = new MemoryStores.Rules();
+        volatile boolean lying;
+
+        @Override
+        public List<Rule> list() {
+            return lying ? inner.list().stream().filter(r -> !r.locked()).toList() : inner.list();
+        }
+
+        @Override
+        public void replace(List<Rule> rules) {
+            inner.replace(rules);
+        }
+    }
 
     @AfterEach
     void stop() {
@@ -65,7 +83,7 @@ class LearningApiTest {
         Config config = Config.load(Map.of("API_KEY", "k", "ALLOW_UNSIGNED_WEBHOOKS", "true"));
         EventRepository repo = new InMemoryEventRepository(Clock.systemUTC());
         PolicyEngine engine = new PolicyEngine(List.of());
-        RulesService rules = new RulesService(new MemoryStores.Rules(), engine, SEED);
+        RulesService rules = new RulesService(ruleStore, engine, SEED);
         accounts = new Accounts.Service(new MemoryAccountStore(), Duration.ofHours(1), Clock.systemUTC());
         accounts.bootstrap("admin@corp.com", PASSWORD);
         accounts.createUser("test", "member@corp.com", "Member", "member", PASSWORD);
@@ -196,5 +214,40 @@ class LearningApiTest {
     void withoutLearningTheEndpointIsNotThere() throws Exception {
         start(false);
         assertEquals(404, call("GET", "/api/learning/suggestions", null, KEY).statusCode());
+    }
+
+    private static final String SUSPECT = "the stored rules drop or weaken a locked rule that is in force; repair the stored rules";
+
+    @Test
+    void aSuspectSaveAnswers409OnEveryRuleRoute() throws Exception {
+        start(false);
+        HttpResponse<String> created = call("POST", "/api/rules",
+                "{\"name\":\"quiet-stars\",\"when\":{\"source\":\"gitlab\"},\"then\":{\"attentionClass\":\"background\"}}", KEY);
+        assertEquals(201, created.statusCode(), created.body());
+        String id = json(created).get("id").asText();
+        ruleStore.lying = true;
+        StringBuilder ids = new StringBuilder();
+        for (Rule r : ruleStore.list()) {
+            ids.append(ids.length() == 0 ? "" : ",").append('"').append(r.id()).append('"');
+        }
+        String broad = "{\"name\":\"broad\",\"when\":{\"source\":\"github\"},\"then\":{\"attentionClass\":\"background\"}}";
+        for (String[] req : new String[][] {{"POST", "/api/rules", broad}, {"PUT", "/api/rules/" + id, broad},
+                {"DELETE", "/api/rules/" + id, null}, {"POST", "/api/rules/reorder", "{\"ids\":[" + ids + "]}"}}) {
+            HttpResponse<String> r = call(req[0], req[1], req[2], KEY);
+            assertEquals(409, r.statusCode(), req[0] + " " + req[1] + " " + r.body());
+            assertEquals(SUSPECT, json(r).get("error").asText());
+        }
+    }
+
+    @Test
+    void applyingASuggestionOverASuspectStoreAnswers409AndStaysPending() throws Exception {
+        start(true);
+        fiveDismissals();
+        String id = firstSuggestionId();
+        ruleStore.lying = true;
+        HttpResponse<String> r = call("POST", "/api/learning/suggestions/" + id + "/apply", "", KEY);
+        assertEquals(409, r.statusCode(), r.body());
+        assertEquals(SUSPECT, json(r).get("error").asText());
+        assertEquals("pending", json(call("GET", "/api/learning/suggestions", null, KEY)).get("suggestions").get(0).get("status").asText());
     }
 }

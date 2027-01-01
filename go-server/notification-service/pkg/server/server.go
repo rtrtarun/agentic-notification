@@ -227,7 +227,9 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	}
 
 	s.eventRepo = eventRepo
-	s.rules = ruleService
+	// The logger is set here too, so a refused save warns through it when the refresh interval is 0.
+	s.rules = ruleService.WithLogger(logger)
+	s.metrics.SetRulesRefused(ruleService.Refused)
 	s.smsGateway = smsGateway
 	if err := s.initAuth(ctx); err != nil {
 		s.releaseOnStartupFailure()

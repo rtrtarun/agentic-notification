@@ -87,10 +87,10 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 - **Tool calls are refused in `claude -p`:** allow them with `--allowedTools mcp__<name>__publish_event,...` (the server name you gave `claude mcp add`).
 
 ### Logs show `bind message has N result formats but query has M columns` or `prepared statement "" requires N`
-The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host, then redeploy. Do not add `binary_parameters=yes`: with it, `JSONB` writes fail (next section).
+The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host, then redeploy. The pooled host is not supported until the fix for finding MS5 is merged and tested with `LIVE_POOLED=1`.
 
 ### Saving rules or preferences fails with `unsupported jsonb version number` (finding MS5)
-`DATABASE_URL` has `binary_parameters=yes`. Remove the parameter and redeploy. Use the direct host.
+`DATABASE_URL` has `binary_parameters=yes`, and the service is a version without the MS5 fix. Update the service, or remove the parameter and redeploy. Use the direct host.
 
 ### Callbacks are not arriving (tenant apps, milestone 40b-2)
 - **Nothing is sent:** `ACTIONS_CALLBACK_SECRET` is unset (no sender is registered) or this process has `DISPATCHER_ENABLED=false` (the start-up log warns). Callbacks run only on the Go dispatcher.
@@ -217,12 +217,15 @@ Rules are stored in the `policy_rules` table and edited in the console (Rules an
 A change on one replica reaches the other replicas at their next reload (`CONFIG_REFRESH_INTERVAL`, default 10 seconds). If a change does not arrive, look for these log messages:
 
 - `reloading the rules failed; keeping the rules in force` (Java: `reloading failed; keeping the last good set`). The `error` field gives the cause. Make sure that the database answers.
-- `error` = `the stored rules lack a locked rule that is in force`. A person or a script changed `policy_rules` directly, or the replicas have different rules files. The replica that writes this warning still uses the protected rules. Do these steps:
-    1. Do not restart a replica. Do not edit rules in the console.
+- `the stored rules are refused; keeping the rules in force`, with the key `rule` (the name of the locked rule that fails). A person or a script changed `policy_rules` directly, or the replicas have different rules files. The replica that writes this warning still uses the protected rules. The gauge `rules_stored_list_refused` is `1` on that replica. The service writes the warning one time for each different stored list, so one line is enough to act. Do these steps:
+    1. Do not restart a replica.
     2. Compare `policy_rules` with the rules file.
     3. Repair `policy_rules`. Make each locked rule locked, enabled and equal to the rule in the file.
-    4. Make sure that the warning stops.
+    4. Make sure that each replica writes `the stored rules are accepted again` and that the gauge is `0`.
     5. Restart a replica only after the repair, if a restart is still necessary.
+- While the stored rules are refused, each rule edit in the console answers `409` with `the stored rules drop or weaken a locked rule that is in force; repair the stored rules`. This includes create, update, delete, reorder and "apply suggestion". Nothing is saved. Repair `policy_rules` first, then do the edit again.
+- The "start over" step (`DELETE FROM policy_rules;`) also removes the locked rules. Thus each rule edit answers `409` until all replicas restart and seed the table again.
+- Alert on `max(rules_stored_list_refused) == 1` across all replicas. The gauge shows the state of one replica only.
 - A restart does not repair the table. At start, the service adds only a locked rule whose name is missing. It accepts a rule that is unlocked, disabled or changed.
 
 ### Live updates show "Reconnecting"

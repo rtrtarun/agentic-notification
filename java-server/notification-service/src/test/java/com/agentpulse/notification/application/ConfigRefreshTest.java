@@ -9,7 +9,11 @@ import com.agentpulse.notification.domain.Rule;
 import com.agentpulse.notification.domain.Status;
 import com.agentpulse.notification.infrastructure.FeedbackStores;
 import com.agentpulse.notification.infrastructure.MemoryStores;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -39,6 +43,7 @@ class ConfigRefreshTest {
         final MemoryStores.Rules inner = new MemoryStores.Rules();
         RuntimeException failure;
         List<Rule> lie;
+        int writes;
 
         @Override
         public List<Rule> list() {
@@ -50,6 +55,7 @@ class ConfigRefreshTest {
 
         @Override
         public void replace(List<Rule> rules) {
+            writes++;
             inner.replace(rules);
         }
     }
@@ -256,5 +262,121 @@ class ConfigRefreshTest {
     private static Rule locked(Object value) {
         return new Rule("9", "big", "", new Rule.Condition("github", "", "", List.of(new Predicate("amount", "gt", value))),
                 new Rule.Outcome("critical", "big", false), false, true);
+    }
+
+    // Milestone 48c-2: a local save runs the same guard as a reload.
+
+    private static final Rule EXTRA = new Rule("x1", "extra", "", new Rule.Condition("ci", "", ""),
+            new Rule.Outcome("standard", "extra", false), false, false);
+
+    /** Stored lists that drop or weaken the locked rule in force, each with an unlocked rule that an edit can touch. */
+    private static List<List<Rule>> suspectLists() {
+        Rule unlocked = new Rule("a1", "advisory", "", ADVISORY.when(), ADVISORY.then(), false, false);
+        Rule disabled = new Rule("a1", "advisory", "", ADVISORY.when(), ADVISORY.then(), true, true);
+        Rule weakened = new Rule("a1", "advisory", "", ADVISORY.when(),
+                new Rule.Outcome("background", "security vulnerability detected", false), false, true);
+        Rule narrowed = new Rule("a1", "advisory", "", new Rule.Condition("github", "security_advisory", "none/at-all"),
+                ADVISORY.then(), false, true);
+        return List.of(List.of(EXTRA), List.of(unlocked, EXTRA), List.of(disabled, EXTRA), List.of(weakened, EXTRA),
+                List.of(narrowed, EXTRA));
+    }
+
+    private static List<String> lockedFirstIds(List<Rule> list) {
+        List<String> ids = new ArrayList<>();
+        list.stream().filter(Rule::locked).forEach(r -> ids.add(r.id()));
+        list.stream().filter(r -> !r.locked()).forEach(r -> ids.add(r.id()));
+        return ids;
+    }
+
+    private static final Rule QUIET_GITHUB = new Rule("", "quiet github", "", new Rule.Condition("github", "", ""),
+            new Rule.Outcome("background", "", false), false, false);
+
+    private static List<Runnable> edits(RulesService service, List<Rule> bad) {
+        return List.of(() -> service.create(QUIET_GITHUB),
+                () -> service.update("x1", new Rule("", "extra", "", new Rule.Condition("github", "", ""),
+                        new Rule.Outcome("background", "", false), false, false)),
+                () -> service.delete("x1"),
+                () -> service.reorder(lockedFirstIds(bad)));
+    }
+
+    @Test
+    void aSaveOverASuspectStoreIsRefused() {
+        for (List<Rule> bad : suspectLists()) {
+            for (int edit = 0; edit < 4; edit++) {
+                SharedRules rules = new SharedRules();
+                PolicyEngine engine = new PolicyEngine(List.of());
+                RulesService service = new RulesService(rules, engine, List.of(ADVISORY));
+                int writes = rules.writes;
+                rules.lie = bad;
+                assertThrows(RulesService.SuspectRulesException.class, edits(service, bad).get(edit)::run, bad + " edit " + edit);
+                assertEquals(writes, rules.writes, "a refused save writes nothing");
+                assertTrue(service.refused());
+                assertEquals("critical", classOf(engine, "security_advisory"));
+            }
+        }
+    }
+
+    @Test
+    void saveWritesAndAppliesLockedFirst() {
+        SharedRules rules = new SharedRules();
+        PolicyEngine engine = new PolicyEngine(List.of());
+        RulesService service = new RulesService(rules, engine, List.of(ADVISORY));
+        List<Rule> stored = new ArrayList<>(rules.inner.list());
+        stored.add(0, new Rule("b1", "broad", "", new Rule.Condition("github", "", ""), new Rule.Outcome("background", "", false), false, false));
+        rules.inner.replace(stored);
+        service.create(DEPLOYS);
+        assertTrue(rules.inner.list().get(0).locked(), "the store holds the locked rule first");
+        assertEquals("critical", classOf(engine, "security_advisory"), "the engine holds the locked rule first at once");
+    }
+
+    @Test
+    void aRefusedListIsReportedOneTime() {
+        Logger log = (Logger) LoggerFactory.getLogger(RulesService.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        log.addAppender(logs);
+        try {
+            SharedRules rules = new SharedRules();
+            RulesService service = new RulesService(rules, new PolicyEngine(List.of()), List.of(ADVISORY));
+            java.util.function.Function<String, Long> count = text -> logs.list.stream()
+                    .filter(e -> e.getFormattedMessage().startsWith(text)).count();
+            rules.lie = suspectLists().get(0);
+            for (int i = 0; i < 3; i++) {
+                assertThrows(RulesService.SuspectRulesException.class, service::refresh);
+            }
+            assertThrows(RulesService.SuspectRulesException.class, () -> service.create(DEPLOYS));
+            assertEquals(1, count.apply("the stored rules are refused"));
+            assertTrue(logs.list.get(0).getFormattedMessage().contains("rule=advisory"), logs.list.get(0).getFormattedMessage());
+            assertTrue(service.refused());
+            rules.lie = suspectLists().get(3);
+            assertThrows(RulesService.SuspectRulesException.class, service::refresh);
+            assertEquals(2, count.apply("the stored rules are refused"), "a different list warns again");
+            rules.lie = null;
+            service.refresh();
+            service.refresh();
+            assertEquals(1, count.apply("the stored rules are accepted again"));
+            assertFalse(service.refused());
+            rules.lie = suspectLists().get(0);
+            assertThrows(RulesService.SuspectRulesException.class, service::refresh);
+            assertEquals(3, count.apply("the stored rules are refused"), "the same list after a repair warns again");
+        } finally {
+            log.detachAppender(logs);
+        }
+    }
+
+    @Test
+    void aRefusedSaveKeepsCriticalEventsCriticalAndDeliveredInline() {
+        SharedRules rules = new SharedRules();
+        PolicyEngine engine = new PolicyEngine(List.of());
+        RulesService service = new RulesService(rules, engine, List.of(ADVISORY));
+        rules.lie = List.of(EXTRA);
+        assertThrows(RulesService.SuspectRulesException.class, () -> service.create(QUIET_GITHUB));
+
+        List<String> order = new ArrayList<>();
+        Event decided = new Pipeline(engine, new RecordingProvider(order), new RecordingRepository(order))
+                .handle(Fakes.event("c1", "security_advisory"));
+        assertEquals("critical", decided.getAttentionClass());
+        assertEquals(Status.SENT, decided.getDecisionState().getStatus());
+        assertEquals(List.of("deliver", "save"), order);
     }
 }

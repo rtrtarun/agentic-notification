@@ -29,7 +29,7 @@ func (p *PostgresRepository) Save(ctx context.Context, s Suggestion) error {
 	_, err = p.db.ExecContext(ctx, `
 		INSERT INTO learning_suggestions (id, status, body, created_at, updated_at) VALUES ($1,$2,$3,$4,$5)
 		ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, body = EXCLUDED.body, updated_at = EXCLUDED.updated_at`,
-		s.ID, s.Status, body, s.CreatedAt, s.UpdatedAt)
+		s.ID, s.Status, string(body), s.CreatedAt, s.UpdatedAt)
 	return err
 }
 

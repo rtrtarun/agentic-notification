@@ -67,6 +67,9 @@ final class RulesApi {
             api.error(x, 409, e.getMessage());
         } catch (RulesService.InvalidException e) {
             api.error(x, 400, e.getMessage());
+        } catch (RulesService.SuspectRulesException e) {
+            // The rules service already logged the refused list.
+            api.error(x, 409, e.getMessage());
         } catch (RuntimeException e) {
             LOG.error("rules request failed path={} error={}", x.getRequestURI().getPath(), e.getMessage());
             api.error(x, 500, "internal error");

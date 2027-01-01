@@ -135,6 +135,14 @@ The `critical-invariant-guard` review passed with notes. The notes that stay ope
 - All requests share one pool of 16 threads. Stalled clients can use threads that a critical webhook needs.
 - `depth()` can wait 5 seconds for a database connection. The 2-second query timeout does not include this wait. The scrape answers after 2 seconds, but the read continues.
 
+### Later fix: a scrape test that failed under load
+`SacredInvariantTest.aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent` failed three times on a busy computer (owner decision M2, `fix/flaky-tests`). The causes:
+
+- The critical webhook had a 1-second HTTP time-out. On a busy computer, the first request can take longer.
+- The scrape used the 2-second gauge time-out. After 2 seconds the scrape ended, so the check "the scrape still waits" could fail.
+
+The test now uses latches, not a speed limit. The queue read waits until the test opens a latch. The scrape gets a gauge time-out of 120 seconds through the now public constructor `Metrics(Duration)`, so it cannot end before the latch opens. The waits of the test are 30 seconds. They only stop a broken build from hanging. The test still proves the same fact: a webhook that waits for the scrape reaches its time-out, and the test fails.
+
 ### Review checklist
 - [ ] Compare the Java `/metrics` text with the Go text on a running stack.
 - [ ] Scrape both services with `deploy/prometheus/prometheus.yml`.
@@ -182,5 +190,5 @@ None. No migration. Java reads `notification_state` and `event_trail` and writes
 
 ### Review checklist
 - [ ] Compare `/api/analytics` and `/api/activity` of both services on one database with inbox actions.
-- [ ] Accept the number 31 for the contract file.
+- [x] Accept the number 31 for the contract file. Owner decision, 2026-12-28: accepted.
 - [ ] Accept that a memory run of Java has no inbox state.

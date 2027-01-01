@@ -38,3 +38,8 @@ func TestDigestCursorOnPostgres(t *testing.T) {
 		t.Fatalf("covered %d events; want %d", len(seen), len(events))
 	}
 }
+
+// TestPostgresDigestStoreBinaryParameters runs the contract with binary_parameters=yes.
+func TestPostgresDigestStoreBinaryParameters(t *testing.T) {
+	digestStoreContract(t, NewPostgresDigestStore(dbtest.OpenBinary(t)))
+}

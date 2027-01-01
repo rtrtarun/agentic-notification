@@ -3,6 +3,7 @@ package com.agentpulse.notification.interfaces;
 import com.agentpulse.notification.application.Accounts;
 import com.agentpulse.notification.application.Learning;
 import com.agentpulse.notification.application.Overrides;
+import com.agentpulse.notification.application.RulesService;
 import com.sun.net.httpserver.HttpExchange;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -93,6 +94,9 @@ final class LearningApi {
         if (e instanceof Learning.NotFoundException) {
             api.error(x, 404, e.getMessage());
         } else if (e instanceof Learning.NotPendingException || e instanceof Learning.RuleGoneException) {
+            api.error(x, 409, e.getMessage());
+        } else if (e instanceof RulesService.SuspectRulesException) {
+            // Nothing was saved, so the suggestion stays pending.
             api.error(x, 409, e.getMessage());
         } else if (e instanceof Learning.GuardrailException) {
             api.error(x, 403, e.getMessage());

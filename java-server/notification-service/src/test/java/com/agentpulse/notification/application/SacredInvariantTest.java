@@ -15,11 +15,18 @@ import com.agentpulse.notification.domain.Status;
 import com.agentpulse.notification.infrastructure.Config;
 import com.agentpulse.notification.infrastructure.MemoryStores;
 import com.agentpulse.notification.infrastructure.Metrics;
+import com.agentpulse.notification.infrastructure.PinnedWebhookPoster;
+import com.agentpulse.notification.infrastructure.Providers;
 import com.agentpulse.notification.interfaces.HttpApi;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
+import javax.net.ssl.SSLSocketFactory;
+import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -30,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -44,6 +52,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * decided by its rule alone and delivered inline.
  */
 class SacredInvariantTest {
+    /** Stops a broken build from hanging. Long enough that machine load never reaches it. */
+    private static final Duration HANG_GUARD = Duration.ofSeconds(30);
+    /** Longer than every {@link #HANG_GUARD} wait, so a stuck scrape ends only when the test lets it. */
+    private static final Duration STUCK_GAUGE_TIMEOUT = HANG_GUARD.multipliedBy(4);
     private final List<String> order = new ArrayList<>();
     private final RecordingProvider provider = new RecordingProvider(order);
     private final RecordingRepository repository = new RecordingRepository(order);
@@ -169,14 +181,20 @@ class SacredInvariantTest {
         assertEquals(1, messages.stream().distinct().count(), messages.toString());
     }
 
+    /**
+     * A scrape that waits on the queue read must not hold up a critical webhook. The test holds the read with a latch
+     * and gives the scrape a gauge time-out that is longer than every wait below, so the scrape cannot end before the
+     * latch opens. A webhook that waited for the scrape would then reach its own time-out and fail. The generous
+     * time-outs only stop a broken build from hanging; they do not measure speed, so machine load cannot fail the test.
+     */
     @Test
     void aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent() throws Exception {
         CountDownLatch reading = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        Metrics metrics = new Metrics().withQueueDepth(() -> {
+        Metrics metrics = new Metrics(STUCK_GAUGE_TIMEOUT).withQueueDepth(() -> {
             reading.countDown();
             try {
-                release.await(10, TimeUnit.SECONDS);
+                release.await();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -193,18 +211,18 @@ class SacredInvariantTest {
             String base = "http://localhost:" + server.getAddress().getPort();
             var scrape = client.sendAsync(HttpRequest.newBuilder(URI.create(base + "/metrics")).header("X-API-Key", "k")
                     .build(), HttpResponse.BodyHandlers.ofString());
-            assertTrue(reading.await(5, TimeUnit.SECONDS), "the scrape must be inside the queue read");
+            assertTrue(reading.await(HANG_GUARD.toSeconds(), TimeUnit.SECONDS), "the scrape must be inside the queue read");
 
             HttpRequest webhook = HttpRequest.newBuilder(URI.create(base + "/webhooks/github"))
                     .header("X-GitHub-Event", "security_advisory").header("X-GitHub-Delivery", "slow-scrape-1")
-                    .timeout(Duration.ofSeconds(1))
+                    .timeout(HANG_GUARD)
                     .POST(HttpRequest.BodyPublishers.ofString("{}")).build();
             assertEquals(202, client.send(webhook, HttpResponse.BodyHandlers.ofString()).statusCode());
             assertFalse(scrape.isDone(), "the critical event was answered while the scrape still waited");
             assertEquals(1, provider.sent.size());
 
             release.countDown();
-            assertEquals(200, scrape.get(5, TimeUnit.SECONDS).statusCode());
+            assertEquals(200, scrape.get(HANG_GUARD.toSeconds(), TimeUnit.SECONDS).statusCode());
         } finally {
             release.countDown();
             server.stop(0);
@@ -351,6 +369,55 @@ class SacredInvariantTest {
         provider.fail = true;
         assertThrows(Pipeline.PipelineException.class, () -> pipeline.handle(Fakes.event("c2", "security_advisory")));
         assertTrue(repository.saved.stream().noneMatch(e -> e.getId().equals("c2")));
+    }
+
+    /** Milestone 45f, H11: the move to the next address is part of the one inline delivery. */
+    @Test
+    void aCriticalEventPassesToTheNextWebhookAddressInlineAndIsPostedOneTime() throws Exception {
+        AtomicInteger posts = new AtomicInteger();
+        HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        receiver.createContext("/", exchange -> {
+            posts.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        receiver.start();
+        try {
+            List<String> tried = new ArrayList<>();
+            PinnedWebhookPoster.Connector firstRefuses = (address, timeout) -> {
+                tried.add(address.getAddress().getHostAddress());
+                if (tried.size() == 1) {
+                    throw new ConnectException("refused");
+                }
+                Socket socket = new Socket();
+                socket.connect(new InetSocketAddress("127.0.0.1", receiver.getAddress().getPort()), timeout);
+                return socket;
+            };
+            PinnedWebhookPoster poster = new PinnedWebhookPoster(true, Duration.ofSeconds(5),
+                    host -> new InetAddress[] {InetAddress.getByName("203.0.113.10"),
+                            InetAddress.getByName("203.0.113.11")},
+                    firstRefuses, (SSLSocketFactory) SSLSocketFactory.getDefault());
+            Targets targets = new Targets(null, List.of("http://hooks.test/x"), null);
+            var jobs = new MemoryStores.Deliveries();
+            preferences.answer = new Adjustment("background", Status.DELAYED, "quiet hours");
+            budget.allow = false;
+            Pipeline pipeline = new Pipeline(Fakes.engine(), Providers.webhook(poster), repository)
+                    .withClassifier(classifier)
+                    .withPreferences(preferences)
+                    .withBudget(budget)
+                    .withOutbox(new QueueOutbox(jobs, targets, Map.of("standard", List.of("slack")), Clock.systemUTC()))
+                    .withCriticalTargets(targets);
+
+            Event result = pipeline.handle(Fakes.event("h1", "security_advisory"));
+
+            assertEquals(1, posts.get(), "posted one time, before handle returns");
+            assertEquals(List.of("203.0.113.10", "203.0.113.11"), tried);
+            assertEquals(Status.SENT, result.getDecisionState().getStatus());
+            assertEquals(1, jobs.list(10).size());
+            assertTrue(jobs.list(10).stream().allMatch(Delivery.Job::direct), "only the log of the inline delivery");
+        } finally {
+            receiver.stop(0);
+        }
     }
 
     @Test

@@ -6,45 +6,20 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/agentpulse/notification-service/pkg/db"
+	"github.com/agentpulse/notification-service/pkg/db/dbtest"
 	"github.com/agentpulse/notification-service/pkg/event"
 )
 
-// These tests run against a real PostgreSQL. Start one and point TEST_DATABASE_URL at it:
-//
-//	docker run --rm -d -p 5433:5432 -e POSTGRES_PASSWORD=test postgres:16-alpine
-//	TEST_DATABASE_URL=postgres://postgres:test@localhost:5433/postgres?sslmode=disable \
-//	  go test -tags integration ./pkg/event/...
-
-func connect(t *testing.T) *sql.DB {
-	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	conn, err := db.Connect(ctx, url, db.PoolConfig{MaxOpenConns: 10})
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(func() { conn.Close() })
-	if err := db.MigrateLocked(ctx, conn); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx, `TRUNCATE events CASCADE`); err != nil {
-		t.Fatalf("truncate: %v", err)
-	}
-	return conn
-}
+// Each test opens a database of its own: the tests below must know every row of events, and
+// the integration tests of other packages write to the shared database at the same time.
 
 func TestPostgresSaveExistsListRoundTrip(t *testing.T) {
-	conn := connect(t)
+	conn := dbtest.OpenIsolated(t)
 	repo := event.NewPostgresRepository(conn)
 	ctx := context.Background()
 
@@ -82,7 +57,7 @@ func TestPostgresSaveExistsListRoundTrip(t *testing.T) {
 }
 
 func TestPostgresListReturnsNewestOldestFirst(t *testing.T) {
-	conn := connect(t)
+	conn := dbtest.OpenIsolated(t)
 	repo := event.NewPostgresRepository(conn)
 	ctx := context.Background()
 
@@ -107,7 +82,7 @@ func TestPostgresListReturnsNewestOldestFirst(t *testing.T) {
 }
 
 func TestPostgresDeleteOlderThanEnforcesRetention(t *testing.T) {
-	conn := connect(t)
+	conn := dbtest.OpenIsolated(t)
 	repo := event.NewPostgresRepository(conn)
 	ctx := context.Background()
 
@@ -131,7 +106,7 @@ func TestPostgresDeleteOlderThanEnforcesRetention(t *testing.T) {
 }
 
 func TestMigrateLockedIsSafeUnderConcurrentStartup(t *testing.T) {
-	conn := connect(t)
+	conn := dbtest.OpenIsolated(t)
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
@@ -152,7 +127,7 @@ func TestMigrateLockedIsSafeUnderConcurrentStartup(t *testing.T) {
 }
 
 func TestMigrateLockedRollsBackOnFailure(t *testing.T) {
-	conn := connect(t)
+	conn := dbtest.OpenIsolated(t)
 	ctx := context.Background()
 
 	// A poisoned statement inside the same transaction must not leave partial state.
@@ -179,7 +154,7 @@ func TestMigrateLockedRollsBackOnFailure(t *testing.T) {
 // from them break ties the same way every time and in both services. It also pins that
 // an event outside a run stores NULL in the chain columns, never an empty string.
 func TestPostgresListBreaksTimeTiesByID(t *testing.T) {
-	conn := connect(t)
+	conn := dbtest.OpenIsolated(t)
 	repo := event.NewPostgresRepository(conn)
 	ctx := context.Background()
 	for _, id := range []string{"tie-b", "tie-a", "tie-c"} {

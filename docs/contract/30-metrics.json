@@ -151,6 +151,8 @@
           "# TYPE delivery_inline_total counter",
           "# TYPE delivery_jobs_total counter",
           "# TYPE delivery_capped_total counter",
+          "# TYPE rules_stored_list_refused gauge",
+          "rules_stored_list_refused 0",
           "# TYPE span_export_spans_total counter",
           "# TYPE delivery_queue_jobs gauge",
           "notifications_accepted_total 0",

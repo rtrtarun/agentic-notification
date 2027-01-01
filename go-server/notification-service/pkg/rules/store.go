@@ -88,7 +88,7 @@ func (p *PostgresStore) Replace(ctx context.Context, rules []policy.Rule) error 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO policy_rules (position, id, body) VALUES ($1, $2, $3)`, i, r.ID, body); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO policy_rules (position, id, body) VALUES ($1, $2, $3)`, i, r.ID, string(body)); err != nil {
 			return err
 		}
 	}

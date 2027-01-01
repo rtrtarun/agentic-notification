@@ -114,7 +114,7 @@ func (p *PostgresTenantStore) Insert(ctx context.Context, rule policy.TenantRule
 	}
 	res, err := p.db.ExecContext(ctx, `
 		INSERT INTO tenant_rules (tenant_id, id, name, body) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (tenant_id, name) DO NOTHING`, rule.TenantID, rule.ID, rule.Name, body)
+		ON CONFLICT (tenant_id, name) DO NOTHING`, rule.TenantID, rule.ID, rule.Name, string(body))
 	if err != nil {
 		return false, err
 	}

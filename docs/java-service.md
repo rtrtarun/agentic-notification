@@ -155,8 +155,8 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
   - `complete` and `release` have a statement limit of 2 seconds and a network limit of 10 seconds.
 - **No overall limit for a critical send (milestone 45b).** Go stops a send after 60 seconds. Java has only the time limit of each channel. If a send took more than 2 minutes, a repeat could send the event again. The alert would not be lost.
 - **App tenants (milestone 40a-3).** The Go service can store data for an app integration's tenants in the shared tables. This service reads, claims, retries and deletes only the console workspace's rows (`tenant_id = 'default'`); the tenant API itself is Go only and its contract files are skipped here. It needs a schema with `events.tenant_id`, so upgrade the Go service first.
-- **Webhook posts (milestone 45f).** The service finds the host address one time. It refuses the host if one address is not public. It connects to the first address. TLS checks the certificate against the host name. The service follows no redirect and uses no proxy.
-  - The service tries only the first address. The Go service tries the next address if one fails.
+- **Webhook posts (milestone 45f).** The service finds the host address one time. It refuses the host if one address is not public. It tries the addresses in order until one accepts the connection. All tries share the 10 second time limit. TLS checks the certificate against the host name. The service follows no redirect and uses no proxy.
+  - Only a failed connection moves to the next address. For a host with IPv4 and IPv6 addresses, the Go service can start the other family after 300 ms.
   - The service sends no credentials from the URL. The Go service sends them.
   - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks. The JDK client used them before.
   - The service now refuses a host that has a record in `fc00::/7`.
@@ -164,6 +164,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
   - When the service uses the address of the connection, an IPv6 address has the long Java form. Go writes the short form. An address from the header has the short form in both services.
 - Rule patterns support `*` and `?` as `path.Match` does; character classes and escapes are rejected at load.
 - Both services edit `policy_rules` and `overrides`. The service that makes a change applies it immediately. Each other replica, of both services, applies it at its next reload (`CONFIG_REFRESH_INTERVAL`, milestone 48c).
+- Both services refuse a local rule save that drops or weakens a locked rule in force, with the same `409`, the same log lines and the same gauge `rules_stored_list_refused` (phase 48c-2).
 - Traces, digests, MCP reads and explanations look at the newest 1000 events (finding F10, milestone 43). The Go service reads events of any age for them (milestones 43b and 43c). Thus the digest cursor of owner decision H5 (no skipped event at the 500-event boundary) applies in Java only inside the newest 1000 events.
 - Java refuses invalid UTF-8 in a request body as invalid JSON, where Go accepts it and replaces the bad bytes.
 - The SMTP, Novu and SNS providers have live checks (`mvn -Plive test`, milestone 49c). The owner has not run them yet. Slack is tested against a local fake.

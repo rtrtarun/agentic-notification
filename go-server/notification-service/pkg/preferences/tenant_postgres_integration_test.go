@@ -14,3 +14,8 @@ func TestPostgresTenantPreferencesContract(t *testing.T) {
 	dbtest.Clear(t, conn, "tenant_preferences")
 	tenantStoreContract(t, NewPostgresTenantStore(conn))
 }
+
+// TestPostgresTenantPreferencesBinaryParameters runs the contract with binary_parameters=yes.
+func TestPostgresTenantPreferencesBinaryParameters(t *testing.T) {
+	tenantStoreContract(t, NewPostgresTenantStore(dbtest.OpenBinary(t)))
+}

@@ -40,6 +40,7 @@ func fixedRegistry() *Registry {
 	r.DeliveryAttempted("callback", "dead")
 	r.DeliveryCapped("sms")
 	r.SetSpanStats(func() (int64, int64, int64) { return 7, 2, 1 })
+	r.SetRulesRefused(func() bool { return true })
 	r.SetQueueDepth(func(context.Context) (map[string]int, error) {
 		return map[string]int{"pending": 3, "dead": 1, "sent": 9}, nil
 	})
@@ -278,4 +279,15 @@ func TestRateLimitedCountsByRouteAndShowsNothingBeforeTheFirst(t *testing.T) {
 	}
 	var none *Registry
 	none.RateLimited("/notify")
+}
+
+func TestTheRefusedRulesGauge(t *testing.T) {
+	r := NewRegistry()
+	if out := render(r); !strings.Contains(out, "# TYPE rules_stored_list_refused gauge\nrules_stored_list_refused 0\n") {
+		t.Fatalf("without a setter the gauge is 0:\n%s", out)
+	}
+	r.SetRulesRefused(func() bool { return true })
+	if out := render(r); !strings.Contains(out, "\nrules_stored_list_refused 1\n") {
+		t.Fatalf("with a refused list the gauge is 1:\n%s", out)
+	}
 }
