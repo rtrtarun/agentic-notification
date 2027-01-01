@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -526,4 +527,117 @@ func TestAnUnverifiedEmailNeitherLinksNorCreatesAnAccount(t *testing.T) {
 	if _, _, u, err := svc.LoginFederated(ctx, "iss", "sub-root", "root@corp.com", false, "", nil, "ip"); err != nil || u.ID != owner.ID {
 		t.Fatalf("a linked identity must still sign in: %v", err)
 	}
+}
+
+// orderStore records the calls that change an account, in the order they happen.
+type orderStore struct {
+	Store
+	calls []string
+}
+
+func (o *orderStore) SetPassword(ctx context.Context, userID, hash string) error {
+	o.calls = append(o.calls, "SetPassword:"+hash)
+	return o.Store.SetPassword(ctx, userID, hash)
+}
+
+func (o *orderStore) DeleteUserSessions(ctx context.Context, userID string) error {
+	o.calls = append(o.calls, "DeleteUserSessions")
+	return o.Store.DeleteUserSessions(ctx, userID)
+}
+
+func (o *orderStore) LinkIdentity(ctx context.Context, userID, issuer, subject string) error {
+	o.calls = append(o.calls, "LinkIdentity")
+	return o.Store.LinkIdentity(ctx, userID, issuer, subject)
+}
+
+func TestTheFirstLinkToAnAccountWithAPasswordRemovesThePasswordAndTheSessions(t *testing.T) {
+	store := NewMemoryStore()
+	rec := &orderStore{Store: store}
+	svc := NewService(rec, time.Hour)
+	victim, err := svc.CreateUser(ctx, "system", "ann@corp.com", "Ann", RoleMember, goodPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldToken, _, _, err := svc.Login(ctx, "ann@corp.com", goodPassword, "ip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.calls = nil
+
+	_, _, u, err := svc.LoginFederated(ctx, "iss", "sub-ann", "ann@corp.com", true, "", nil, "ip")
+	if err != nil || u.ID != victim.ID {
+		t.Fatalf("link = %+v, %v", u, err)
+	}
+	if want := []string{"SetPassword:", "DeleteUserSessions", "LinkIdentity"}; !reflect.DeepEqual(rec.calls, want) {
+		t.Fatalf("order = %v, want %v", rec.calls, want)
+	}
+	if _, _, err := svc.Authenticate(ctx, oldToken); err == nil {
+		t.Fatal("a session from before the link must end")
+	}
+	if _, _, _, err := svc.Login(ctx, "ann@corp.com", goodPassword, "ip"); err == nil {
+		t.Fatal("the password must not sign in after the link")
+	}
+	stored, _ := store.UserByID(ctx, victim.ID)
+	if stored.PasswordHash != "" {
+		t.Fatal("the stored password hash must be empty")
+	}
+	entries, _ := svc.Audit(ctx, 20)
+	linked := 0
+	for _, e := range entries {
+		if e.Action == "sso.linked" && e.Target == victim.ID {
+			linked++
+		}
+	}
+	if linked != 1 {
+		t.Fatalf("sso.linked lines = %d, audit = %+v", linked, entries)
+	}
+	// The next sign-in is not a first link: the new session stays.
+	tok, _, _, err := svc.LoginFederated(ctx, "iss", "sub-ann", "ann@corp.com", true, "", nil, "ip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.calls = nil
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-ann", "ann@corp.com", true, "", nil, "ip"); err != nil || len(rec.calls) != 0 {
+		t.Fatalf("a linked identity changes no account data: %v %v", err, rec.calls)
+	}
+	if _, _, err := svc.Authenticate(ctx, tok); err != nil {
+		t.Fatalf("a later sign-in must not end earlier SSO sessions: %v", err)
+	}
+}
+
+func TestTheFirstLinkToAnAccountWithoutAPasswordEndsNoSession(t *testing.T) {
+	store := NewMemoryStore()
+	rec := &orderStore{Store: store}
+	svc := NewService(rec, time.Hour)
+	if _, err := svc.CreateUser(ctx, "system", "bob@corp.com", "Bob", RoleMember, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-bob", "bob@corp.com", true, "", nil, "ip"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rec.calls {
+		if c != "LinkIdentity" {
+			t.Fatalf("calls = %v, only the link is expected", rec.calls)
+		}
+	}
+}
+
+func TestAFailedPasswordRemovalStopsTheLink(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(&failingSetPassword{Store: store}, time.Hour)
+	if _, err := svc.CreateUser(ctx, "system", "cy@corp.com", "Cy", RoleMember, goodPassword); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-cy", "cy@corp.com", true, "", nil, "ip"); err == nil {
+		t.Fatal("the link must fail when the password cannot be removed")
+	}
+	if _, err := store.UserByIdentity(ctx, "iss", "sub-cy"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no identity may be linked: %v", err)
+	}
+}
+
+type failingSetPassword struct{ Store }
+
+func (failingSetPassword) SetPassword(context.Context, string, string) error {
+	return errors.New("store down")
 }

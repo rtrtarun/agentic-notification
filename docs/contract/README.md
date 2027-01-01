@@ -36,7 +36,9 @@ Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 
 
 `36-sso-email-verified.json` (security fix S1) runs on both services (Java since milestone 47c). It checks that a link to an account and a new account need the boolean `email_verified`. It uses the fake identity provider of the runner (see [Fake identity provider](#fake-identity-provider)).
 
-A new contract file takes the next number, 40.
+`40-sso-link-removes-password.json` (security fix S2) runs on both services. It signs up and approves an account with a password, links a verified single sign-on identity by email, and checks that the password no longer signs in. The last step checks that the audit trail has `sso.linked`. It is Go only, because Java has no `GET /api/audit`. Java proves the audit line in `FederatedLoginTest`.
+
+A new contract file takes the next number, 41.
 
 ## Environment both services run with
 

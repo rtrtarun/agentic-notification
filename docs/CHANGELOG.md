@@ -3,6 +3,14 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: the first single sign-on link to an account with a password removes the password and ends its sessions (`fix/sso-link-rules`; owner decisions S2 and S3; record: [milestones/milestone-49.md](milestones/milestone-49.md#fix-after-49h-single-sign-on-link-rules-fixsso-link-rules-questions-s2-and-s3)).
+  - Before, a person could sign up with the address of another person and choose a password. After an admin approved the account, a later single sign-on with that address linked to it. Both persons then used one account.
+  - Now the first link by email to an account that has a password does these steps in this order: remove the password, end all sessions of the account, link the identity. The service writes the audit line `sso.linked`. If a step fails, the service does not link. This applies in Go and in Java.
+  - A link marks the account as verified, because it has no password after the link.
+  - Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset restores it. `AUTH_EMAIL_VERIFICATION` is `off` by default, so the rule covers every account with a password.
+  - `email_verified == true` from S1 is not changed. Contract file `40-sso-link-removes-password.json` runs on both services. Its audit step is Go only, because Java has no `GET /api/audit`.
+  - `/api/auth/oidc/start` takes a waiting place only when it must fetch the discovery document. Before, four slow requests stopped every new sign-in. The callback keeps the limit of four and the `503` answer.
+  - No schema change, no new setting and no pipeline change. Critical events do not use these routes.
 - Fix: a slow Novu no longer stops the SMTP fallback of a critical email (`fix/novu-smtp-budget`; questions CG1 and CG4; record: [milestones/milestone-49.md](milestones/milestone-49.md#fix-after-49c-the-smtp-reserve-fixnovu-smtp-budget-questions-cg1-and-cg4)).
   - `FallbackProvider` keeps 15 seconds of the request deadline for SMTP. All Novu recipients share the rest. Before, 6 or more recipients and a hanging Novu used all 60 seconds.
   - The comments in Go (`FallbackProvider`, `server.go`) and Java (`Providers.java`) said that a recipient never gets two emails. This was false. After a partial Novu failure, SMTP sends to all recipients, and a recipient that Novu accepted gets a second email. No alert is lost. The comments are corrected.

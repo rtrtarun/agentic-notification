@@ -115,6 +115,9 @@ public final class Accounts {
         /** Marks the address of an account as verified. */
         void setEmailVerified(String userId);
 
+        /** Sets the password hash of an account to empty and changes nothing else; throws NOT_FOUND for an unknown id. */
+        void clearPassword(String userId);
+
         /** Replaces name, role, password hash, disabled and status; throws NOT_FOUND for an unknown id. */
         void updateUser(User user);
 
@@ -367,10 +370,20 @@ public final class Accounts {
                 store.createUser(user);
                 audit(email, "user.provisioned", user.id(), ip, "from identity provider");
             }
+            // A password on the account can belong to a different person who used this address.
+            // The order is fixed: remove the password, end the sessions, then link.
+            boolean hadPassword = !user.passwordHash().isEmpty();
+            if (hadPassword) {
+                store.clearPassword(user.id());
+                store.deleteUserSessions(user.id());
+                user = new User(user.id(), user.email(), user.name(), user.role(), "", user.disabled(), user.status(),
+                        user.createdAt(), user.emailVerified());
+            }
             store.linkIdentity(user.id(), issuer, subject);
-            // The provider verified the address. An unverified account that has a password stays unverified:
-            // another person can have set that password with this address.
-            if (!user.emailVerified() && user.passwordHash().isEmpty()) {
+            audit(user.email(), "sso.linked", user.id(), ip, hadPassword
+                    ? "identity provider linked; password removed and sessions ended" : "identity provider linked");
+            // The provider verified the address. The account has no password after a link, so it is verified.
+            if (!user.emailVerified()) {
                 store.setEmailVerified(user.id());
                 user = new User(user.id(), user.email(), user.name(), user.role(), user.passwordHash(),
                         user.disabled(), user.status(), user.createdAt(), true);

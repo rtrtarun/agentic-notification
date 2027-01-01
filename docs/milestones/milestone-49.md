@@ -427,3 +427,34 @@ Finding F9 stays open for these providers until the table is complete.
 
 ### Database changes
 None.
+
+## Fix after 49h: single sign-on link rules (`fix/sso-link-rules`, questions S2 and S3)
+
+### Why
+- S2: a person can sign up with the address of a different person and choose a password. An admin approves the account. A later single sign-on with the same verified address linked to that account. Both persons then had access to one account. `AUTH_EMAIL_VERIFICATION` is `off` by default, so this applies to every account that has a password.
+- S3: the limit of four waiting sign-ins also applied to `/api/auth/oidc/start`. While four requests were slow, no other person could start a sign-in.
+
+### What was built
+- The first link of an identity by email to an account that has a password now does these steps in this order, in Go and in Java:
+  1. Remove the password (`SetPassword` with an empty hash in Go, `clearPassword` in Java).
+  2. End all sessions of the account.
+  3. Link the identity.
+  4. Write the audit line `sso.linked`.
+- If step 1 or step 2 fails, the service does not link and the sign-in fails. The password is never left next to a new link.
+- The service writes `sso.linked` for each first link, also for an account without a password. The detail says whether the password was removed.
+- After the link, the account is marked as verified, because the account has no password.
+- A later sign-in with a linked identity changes nothing and ends no session.
+- Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset restores it.
+- `email_verified == true` from S1 is not changed.
+- S3: `Begin` (Go) and `begin()` (Java) take a waiting place only when they must fetch the discovery document. After that, the service keeps the document and a start needs no place. The callback always takes a place, because it calls the token address of the provider. Go reads the document with an atomic pointer, and Java with a `volatile` field, so a start never waits for a key fetch.
+
+### Tests
+- Go `pkg/auth`: `TestTheFirstLinkToAnAccountWithAPasswordRemovesThePasswordAndTheSessions` (order of the three store calls, the old session, the old password, the audit line, no change at the next sign-in), `TestTheFirstLinkToAnAccountWithoutAPasswordEndsNoSession`, `TestAFailedPasswordRemovalStopsTheLink`, `TestAStartWithoutADiscoveryDocumentTakesAPlace`. `TestOnlyFourSignInsWaitForTheProvider` and `TestAnSSOLinkVerifiesTheAccountAndRemovesAnyPassword` changed.
+- Go `pkg/server`: `TestTheFifthWaitingCallbackGets503AtOnce` (was `TestTheFifthWaitingSignInGets503AtOnce`): the callback answers `503`, the start answers `302`.
+- Java: `FederatedLoginTest` (the first link, the failed removal, the verified mark) and `OidcTest.aStartWithACachedDiscoveryDocumentTakesNoPlaceButACallbackDoes`.
+- Contract file `40-sso-link-removes-password.json` runs on both services. Its audit step is Go only, because Java has no `GET /api/audit`.
+- These tests failed before the change: the three link tests in each service and the start test in each service.
+- Critical events: no pipeline code changed. Critical events do not use these routes.
+
+### Database changes
+None.

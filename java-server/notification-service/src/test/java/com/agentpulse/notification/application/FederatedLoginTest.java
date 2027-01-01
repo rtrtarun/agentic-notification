@@ -9,7 +9,6 @@ import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -39,7 +38,7 @@ class FederatedLoginTest {
 
         // The account is found by the identity, even when the provider now reports another email.
         assertEquals(first.user().id(), login("s1", "changed@elsewhere.com", List.of()).user().id());
-        assertEquals(List.of("login", "login", "user.provisioned"),
+        assertEquals(List.of("login", "login", "sso.linked", "user.provisioned"),
                 accounts.audit(10).stream().map(Accounts.AuditEntry::action).toList());
     }
 
@@ -79,7 +78,7 @@ class FederatedLoginTest {
     }
 
     @Test
-    void aLinkVerifiesOnlyAnAccountWithoutAPassword() {
+    void aLinkVerifiesTheAccountAndRemovesAnyPassword() {
         store.createUser(new Accounts.User("a", "a@corp.com", "", Accounts.ROLE_MEMBER, "", false, "active",
                 java.time.Instant.now(), false));
         store.createUser(new Accounts.User("b", "b@corp.com", "", Accounts.ROLE_MEMBER, "hash", false, "active",
@@ -88,12 +87,56 @@ class FederatedLoginTest {
         assertTrue(login("sa", "a@corp.com", CORP).user().emailVerified());
         assertTrue(store.userById("a").orElseThrow().emailVerified());
         login("sb", "b@corp.com", CORP);
-        assertFalse(store.userById("b").orElseThrow().emailVerified());
+        assertTrue(store.userById("b").orElseThrow().emailVerified());
+        assertEquals("", store.userById("b").orElseThrow().passwordHash());
         assertTrue(login("sc", "c@corp.com", CORP).user().emailVerified());
 
         // An admin edit does not change the mark.
         accounts.updateUser("system", "b", Accounts.Patch.none().withName("B"));
-        assertFalse(store.userById("b").orElseThrow().emailVerified());
+        assertTrue(store.userById("b").orElseThrow().emailVerified());
+    }
+
+    @Test
+    void theFirstLinkToAnAccountWithAPasswordRemovesThePasswordAndTheSessions() {
+        Accounts.User ann = accounts.createUser("system", "ann@corp.com", "Ann", Accounts.ROLE_MEMBER, "a long test password");
+        Accounts.Login before = accounts.login("ann@corp.com", "a long test password", "1.2.3.4");
+        assertTrue(accounts.authenticate(before.token()).isPresent());
+
+        assertEquals(ann.id(), login("sann", "ann@corp.com", CORP).user().id());
+
+        assertTrue(accounts.authenticate(before.token()).isEmpty(), "a session from before the link must end");
+        assertEquals("", store.userById(ann.id()).orElseThrow().passwordHash());
+        assertThrows(AccountException.class, () -> accounts.login("ann@corp.com", "a long test password", "1.2.3.4"));
+        assertEquals(1, accounts.audit(20).stream()
+                .filter(e -> "sso.linked".equals(e.action()) && ann.id().equals(e.target())).count());
+
+        // The next sign-in is not a first link: the session of the earlier sign-in stays.
+        Accounts.Login second = login("sann", "ann@corp.com", CORP);
+        login("sann", "ann@corp.com", CORP);
+        assertTrue(accounts.authenticate(second.token()).isPresent());
+    }
+
+    @Test
+    void aFailedPasswordRemovalStopsTheLink() {
+        MemoryAccountStore failingStore = new MemoryAccountStore();
+        Accounts.Store failingClear = (Accounts.Store) java.lang.reflect.Proxy.newProxyInstance(
+                Accounts.Store.class.getClassLoader(), new Class<?>[] {Accounts.Store.class}, (proxy, method, args) -> {
+                    if ("clearPassword".equals(method.getName())) {
+                        throw new IllegalStateException("store down");
+                    }
+                    try {
+                        return method.invoke(failingStore, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        Accounts.Service failing = new Accounts.Service(failingClear, Duration.ofHours(1), Clock.systemUTC());
+        failing.createUser("system", "cy@corp.com", "Cy", Accounts.ROLE_MEMBER, "a long test password");
+        Accounts.Login before = failing.login("cy@corp.com", "a long test password", "1.2.3.4");
+        assertThrows(IllegalStateException.class,
+                () -> failing.loginFederated("https://idp", "scy", "cy@corp.com", true, "", CORP, "1.2.3.4"));
+        assertTrue(failingStore.userByIdentity("https://idp", "scy").isEmpty());
+        assertTrue(failing.authenticate(before.token()).isPresent(), "no session ends before the password is removed");
     }
 
     @Test

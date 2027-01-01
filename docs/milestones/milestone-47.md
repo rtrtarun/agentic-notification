@@ -194,11 +194,11 @@ None. Java writes to the table `user_identities` and the column `users.email_ver
 ### Owner decisions for Java (2026-12-28)
 | # | Decision | Java |
 |---|---|---|
-| S1 | A link to an account, or a new account, needs the boolean `email_verified == true` in the ID token. | Built. A missing claim, the text `"true"` and `false` are refused. An address from `preferred_username` is not verified. A new account is verified. A link marks an account as verified only when the account has no password. |
-| L1 | When four sign-ins already wait for the provider, the next one gets `503` with `Retry-After` at once. | Built, as in Go. |
+| S1 | A link to an account, or a new account, needs the boolean `email_verified == true` in the ID token. | Built. A missing claim, the text `"true"` and `false` are refused. An address from `preferred_username` is not verified. A new account is verified. A link marks the account as verified, because the link removes the password (S2). |
+| L1 | When four callbacks already wait for the provider, the next one gets `503` with `Retry-After` at once. A start takes a place only when it must fetch the discovery document (S3). | Built, as in Go. |
 | L2 | The token address and the key address of the provider must use `https`. | Built, as in Go. |
-
-S2 and S3 are not decided. Java keeps the Go behaviour.
+| S3 | The limit of four waiting sign-ins applies to the callback. A start takes a place only when it must fetch the discovery document. | Built, as in Go (see L1). |
+| S2 | The first link by email to an account that has a password removes the password, ends all sessions of the account, then links. The audit line is `sso.linked`. | Built, as in Go (`fix/sso-link-rules`). The contract file is `40-sso-link-removes-password.json`. Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset restores it. |
 
 ### Tests
 - `OidcTest`: the refusals of the Go tests (`alg: none`, HS256 with the public key, issuer, audience, expiry, nonce, state, unknown key id).
