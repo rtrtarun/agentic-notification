@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/agentpulse/notification-service/pkg/delivery"
 	"github.com/agentpulse/notification-service/pkg/event"
@@ -135,5 +136,42 @@ func TestCriticalEmailIsSentInlineWhenNovuDoesNotProcessTheTrigger(t *testing.T)
 	}
 	if log := jobs(t, store); len(log) != 1 || !log[0].Direct || log[0].Status != delivery.StatusDead {
 		t.Fatalf("delivery log = %+v", log)
+	}
+}
+
+// A Novu that hangs must not use the whole time of a critical delivery. With many recipients the
+// Novu loop could use all of it, and then SMTP was never called.
+func TestCriticalEmailReachesSMTPWhenNovuHangsForManyRecipients(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	novu, err := delivery.NewNovuProvider(srv.URL, "k", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	smtp := &emailStub{name: "smtp"}
+	repo := event.NewInMemoryRepository()
+	p := New(
+		policy.NewEngine([]policy.Rule{criticalPRRule}),
+		delivery.NewService(delivery.NewFallbackProviderWithReserve(novu, smtp, 500*time.Millisecond)),
+		repo,
+		Config{DefaultEmailRecipients: []string{"a@example.com", "b@example.com", "c@example.com", "d@example.com", "e@example.com", "f@example.com"}},
+	).WithOutbox(delivery.NewOutbox(delivery.NewMemoryStore(), delivery.Targets{}, nil)).
+		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.criticalTimeout = 2 * time.Second
+
+	result, err := p.Handle(context.Background(), prEvt("evt-many"))
+
+	if err != nil || result.DecisionState.Status != event.DecisionSent {
+		t.Fatalf("err = %v, result = %+v", err, result.DecisionState)
+	}
+	if len(smtp.sent) != 1 || len(smtp.sent[0].EmailRecipients) != 6 {
+		t.Fatalf("smtp sends = %d, want one send to six recipients", len(smtp.sent))
 	}
 }

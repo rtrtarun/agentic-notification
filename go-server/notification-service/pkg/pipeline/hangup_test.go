@@ -114,18 +114,14 @@ func (blockingProvider) Send(ctx context.Context, _ notification.NotificationReq
 func (blockingProvider) Name() string { return "blocking" }
 
 func TestCriticalDeliveryDeadlineBoundsAHangingProvider(t *testing.T) {
-	fallback := &recordingProvider{}
 	repo := event.NewInMemoryRepository()
 	store := delivery.NewMemoryStore()
-	p := newPipelineWith(repo, delivery.NewFallbackProvider(blockingProvider{}, fallback), []policy.Rule{criticalPRRule}).
+	p := newPipelineWith(repo, blockingProvider{}, []policy.Rule{criticalPRRule}).
 		WithOutbox(liveOutbox{delivery.NewOutbox(store, delivery.Targets{}, nil)})
 	p.criticalTimeout = 20 * time.Millisecond
 
 	if _, err := p.Handle(context.Background(), prEvent("c1")); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want the delivery deadline", err)
-	}
-	if len(fallback.sent) != 0 {
-		t.Fatalf("fallback ran after the deadline: %d sends", len(fallback.sent))
 	}
 	wantState(t, repo, "c1", event.ReservationAbsent)
 	if list := jobs(t, store); len(list) != 1 {

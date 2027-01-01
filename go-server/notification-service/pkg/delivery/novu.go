@@ -76,6 +76,9 @@ func (p *NovuProvider) Send(ctx context.Context, req notification.NotificationRe
 	for _, to := range req.EmailRecipients {
 		if err := p.trigger(ctx, to, req); err != nil {
 			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break // the time is over: the other recipients would fail at once
+			}
 		}
 	}
 	return joinFailures(errs...)
@@ -139,24 +142,42 @@ func checkNovuReply(reply []byte) error {
 	return fmt.Errorf("novu did not process the trigger (status %s)", status)
 }
 
+// SMTPReserve is the time that FallbackProvider keeps for the fallback when the request has a
+// deadline. The primary provider can use the rest, and all its recipients share that time.
+const SMTPReserve = 15 * time.Second
+
 // FallbackProvider tries a primary provider and, only if it fails, a fallback. It is how
-// email goes through Novu with SMTP behind it: the same recipients are never sent twice.
+// email goes through Novu with SMTP behind it.
+//
+// When the primary fails for some recipients only, the fallback still sends to all recipients.
+// A recipient that the primary accepted can then get a second email. No alert is lost, and a
+// duplicate is better than a missing critical email.
 type FallbackProvider struct {
 	primary, fallback Provider
+	reserve           time.Duration
 }
 
-// NewFallbackProvider returns a provider that uses fallback when primary fails.
+// NewFallbackProvider returns a provider that uses fallback when primary fails. It keeps
+// SMTPReserve of the request deadline for the fallback.
 func NewFallbackProvider(primary, fallback Provider) *FallbackProvider {
-	return &FallbackProvider{primary: primary, fallback: fallback}
+	return NewFallbackProviderWithReserve(primary, fallback, SMTPReserve)
+}
+
+// NewFallbackProviderWithReserve is NewFallbackProvider with a set reserve for the fallback.
+func NewFallbackProviderWithReserve(primary, fallback Provider, reserve time.Duration) *FallbackProvider {
+	return &FallbackProvider{primary: primary, fallback: fallback, reserve: reserve}
 }
 
 // Name lists both providers.
 func (f *FallbackProvider) Name() string { return f.primary.Name() + ">" + f.fallback.Name() }
 
 // Send uses the primary and, if it fails, the fallback. It returns an error only when both fail,
-// and that error is permanent only when both failures are.
+// and that error is permanent only when both failures are. The primary stops before the reserve
+// starts, so a primary that hangs cannot use the time of the fallback.
 func (f *FallbackProvider) Send(ctx context.Context, req notification.NotificationRequest) error {
-	primaryErr := f.primary.Send(ctx, req)
+	pctx, cancel := f.primaryContext(ctx)
+	primaryErr := f.primary.Send(pctx, req)
+	cancel()
 	if primaryErr == nil {
 		return nil
 	}
@@ -167,6 +188,20 @@ func (f *FallbackProvider) Send(ctx context.Context, req notification.Notificati
 		return joinFailures(primaryErr, fallbackErr)
 	}
 	return nil
+}
+
+// primaryContext limits the primary to the request deadline minus the reserve. The reserve is
+// never more than half of the time that is left. A request with no deadline is not limited.
+func (f *FallbackProvider) primaryContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return ctx, func() {}
+	}
+	reserve := f.reserve
+	if half := time.Until(deadline) / 2; reserve > half {
+		reserve = half
+	}
+	return context.WithDeadline(ctx, deadline.Add(-reserve))
 }
 
 // joinFailures joins delivery failures. One email job carries every recipient and both

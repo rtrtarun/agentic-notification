@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentpulse/notification-service/pkg/notification"
 )
@@ -209,4 +210,29 @@ func TestFallbackDoesNotRetryAfterTheCallerGaveUp(t *testing.T) {
 	if err := NewFallbackProvider(primary, backup).Send(ctx, emailRequest("a@corp.com")); err == nil || backup.calls != 0 {
 		t.Fatalf("a cancelled request must stop: %v %d", err, backup.calls)
 	}
+}
+
+func TestFallbackKeepsAReserveForTheFallback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	hang := &hangingProvider{}
+	backup := &fallbackStub{name: "smtp"}
+	f := NewFallbackProviderWithReserve(hang, backup, 200*time.Millisecond)
+	if err := f.Send(ctx, emailRequest("a@corp.com")); err != nil || backup.calls != 1 {
+		t.Fatalf("the fallback should have delivered in the reserve: %v %d", err, backup.calls)
+	}
+	if !hang.stopped {
+		t.Fatal("the primary should have been stopped by its own limit")
+	}
+}
+
+// hangingProvider waits until its context ends.
+type hangingProvider struct{ stopped bool }
+
+func (h *hangingProvider) Name() string { return "novu" }
+
+func (h *hangingProvider) Send(ctx context.Context, _ notification.NotificationRequest) error {
+	<-ctx.Done()
+	h.stopped = true
+	return ctx.Err()
 }
