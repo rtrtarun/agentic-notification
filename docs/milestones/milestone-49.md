@@ -363,6 +363,13 @@ The plan says that Go counts a critical event as sent when one channel succeeds.
 
 **Risk:** if Novu runs a workflow but its reply does not arrive, the send counts as failed. The fallback or a new try can then send the email a second time.
 
+**Accepted choices for N1 (decision N5, 2027-01-01).** The owner accepted these choices and the risk above. The code on `master` matches each one:
+- A reply that is not `processed` is a temporary failure. The dispatcher retries it, and SMTP is the fallback (`pkg/delivery/novu.go`, `FallbackProvider`).
+- A reply that cannot be read, or that is over 64 KiB, fails with `status unknown`.
+- An error shows the Novu status only if the status matches `[a-z_]{1,64}`.
+- The 10 second limit includes the reply. The HTTP client timeout covers the body read.
+- Java uses the same rules (`Providers.java`: the 64 KiB limit, the status pattern and the 10 second timeout).
+
 ### Database changes
 None.
 
