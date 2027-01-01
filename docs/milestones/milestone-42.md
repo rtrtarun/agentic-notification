@@ -182,5 +182,5 @@ None. No migration. Java reads `notification_state` and `event_trail` and writes
 
 ### Review checklist
 - [ ] Compare `/api/analytics` and `/api/activity` of both services on one database with inbox actions.
-- [ ] Accept the number 31 for the contract file.
+- [x] Accept the number 31 for the contract file. Owner decision, 2026-12-28: accepted.
 - [ ] Accept that a memory run of Java has no inbox state.
