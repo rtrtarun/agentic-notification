@@ -22,6 +22,19 @@ type SourceSummary struct {
 	Top []TypeCount
 }
 
+// HeldCursor is the position after which Held reads, in the order (creation time, id bytes).
+// An empty ID means that each event created at At is before the position. At with a non-empty
+// ID is always a stored creation time, so it is a whole microsecond.
+type HeldCursor struct {
+	At time.Time
+	ID string
+}
+
+// before reports whether the cursor is before an event created at at with this id.
+func (c HeldCursor) before(at time.Time, id string) bool {
+	return at.After(c.At) || (c.ID != "" && at.Equal(c.At) && id > c.ID)
+}
+
 // TypeCount is an event type with the number of its events.
 type TypeCount struct {
 	EventType string
@@ -37,10 +50,10 @@ type ReportReader interface {
 	// TraceSteps returns every event of the given runs, oldest first, ordered by creation time
 	// and then by the bytes of the id. An unknown or empty run id matches nothing.
 	TraceSteps(ctx context.Context, traceIDs []string) ([]Event, error)
-	// Held returns at most limit events that were held back and created in (from, to], oldest
-	// first: status digest, delayed or budget_exceeded. It never returns a critical event or a
-	// merged repeat. Below 1 it returns none.
-	Held(ctx context.Context, from, to time.Time, limit int) ([]Event, error)
+	// Held returns at most limit events that were held back, after the cursor and created at or
+	// before to, ordered by creation time and then by the bytes of the id: status digest, delayed
+	// or budget_exceeded. It never returns a critical event or a merged repeat. Below 1 it returns none.
+	Held(ctx context.Context, after HeldCursor, to time.Time, limit int) ([]Event, error)
 	// SourceSummary summarises the events of one source, with at most topN event types.
 	SourceSummary(ctx context.Context, source string, topN int) (SourceSummary, error)
 }
@@ -89,16 +102,16 @@ func (r *InMemoryRepository) TraceSteps(ctx context.Context, traceIDs []string) 
 }
 
 // Held implements ReportReader.
-func (r *InMemoryRepository) Held(ctx context.Context, from, to time.Time, limit int) ([]Event, error) {
+func (r *InMemoryRepository) Held(ctx context.Context, after HeldCursor, to time.Time, limit int) ([]Event, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if limit < 1 {
 		return nil, nil
 	}
-	from, to = from.Truncate(time.Microsecond), to.Truncate(time.Microsecond)
+	after.At, to = after.At.Truncate(time.Microsecond), to.Truncate(time.Microsecond)
 	out := r.consoleOldestFirst(func(e Event) bool {
-		return isHeld(e) && e.CreatedAt.After(from) && !e.CreatedAt.After(to)
+		return isHeld(e) && after.before(e.CreatedAt, e.ID) && !e.CreatedAt.After(to)
 	})
 	return out[:min(limit, len(out))], nil
 }

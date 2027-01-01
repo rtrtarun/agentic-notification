@@ -46,7 +46,11 @@ class PostgresDigestStoresTest {
     }
 
     private Digests.Digest digest(String suffix, String user, Instant at) {
-        return new Digests.Digest("java-test-" + run + "-" + suffix, at.minusSeconds(5), at, 2, "2 notifications held back", "summary",
+        return digest(suffix, user, at, "");
+    }
+
+    private Digests.Digest digest(String suffix, String user, Instant at, String toId) {
+        return new Digests.Digest("java-test-" + run + "-" + suffix, at.minusSeconds(5), at, toId, 2, "2 notifications held back", "summary",
                 List.of(new Digests.Group("github/acme/api", "acme/api (github)", "2 notifications: 2 star", 2, List.of("a", "b"))),
                 List.of(new Digests.Highlight("a", "github star in acme/api", "scored 60: x", 60)), "heuristic-v1", user, "heuristic", "sam", at);
     }
@@ -56,13 +60,13 @@ class PostgresDigestStoresTest {
         DigestStores.Postgres store = new DigestStores.Postgres(source);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         Digests.Digest older = digest("older", "", now.plusSeconds(1000));
-        Digests.Digest newer = digest("newer", "", now.plusSeconds(2000));
+        Digests.Digest newer = digest("newer", "", now.plusSeconds(2000), "e-last");
         Digests.Digest personal = digest("personal", "sam", now.plusSeconds(3000));
         store.add(older);
         store.add(newer);
         store.add(personal);
 
-        assertEquals(newer, store.get(newer.id()));
+        assertEquals(newer, store.get(newer.id()), "the cursor id round-trips");
         assertEquals(personal, store.get(personal.id()), "a personal digest can be read by id");
         List<String> ids = store.list(100).stream().map(Digests.Digest::id).toList();
         assertTrue(ids.indexOf(newer.id()) < ids.indexOf(older.id()), "newest first");

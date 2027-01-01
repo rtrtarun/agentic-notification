@@ -47,7 +47,8 @@ func TestPostgresReportQueriesUseTheirIndexes(t *testing.T) {
 		args               []any
 	}{
 		{"steps", "events_trace", traceStepsQuery(NewPostgresRepository(nil).inTenant()), []any{pq.Array([]string{"run000100"})}},
-		{"held", "events_held_idx", heldQuery(NewPostgresRepository(nil).inTenant()), []any{time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), 501}},
+		{"held", "events_held_idx", heldQuery(NewPostgresRepository(nil).inTenant()), []any{time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), "", 501}},
+		{"held after a cursor id", "events_held_idx", heldQuery(NewPostgresRepository(nil).inTenant()), []any{time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), "e0018000", 501}},
 		{"last of a source", "events_", sourceLastQuery(NewPostgresRepository(nil).inTenant()), []any{"github"}},
 	} {
 		rows, err := conn.QueryContext(ctx, `EXPLAIN `+c.query, c.args...)
@@ -93,7 +94,7 @@ func BenchmarkReports(b *testing.B) {
 				return err
 			},
 			"held": func() error {
-				_, err := repo.Held(ctx, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), 501)
+				_, err := repo.Held(ctx, HeldCursor{At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), 501)
 				return err
 			},
 			"source": func() error {

@@ -17,6 +17,14 @@ Promises, enforced in code:
 - `DigestRecorder` (set with `Generator.WithRecorder`) is told about each stored digest. It feeds `/metrics`.
 - `DigestStore` — `MemoryDigestStore` and `PostgresDigestStore` (table `digests`).
 
+## The digest window (owner decision H5)
+A digest window ends at a cursor: a creation time (`To`) and an event id (`ToID`, JSON `toId`). The order is the creation time, then the bytes of the id. The generator keeps these rules:
+
+1. A full read (more than 500 events) ends at the cursor of the last event read, also when a person's choices removed that event. The next digest starts after that event, also inside one creation time.
+2. A read that is not full ends at the current time truncated to microseconds, with an empty `ToID`. An empty `ToID` means that each event at `To` is covered. Old rows and Java rows that are not full have no `toId`.
+3. The next digest starts at `(To, ToID)` of the latest digest of the same scope: the workspace, or one person.
+4. If the read, the summary or the store fails, no digest is stored. The cursor does not move, and the next run reads the same events.
+
 A model is provided by `pkg/attention/llm` (Ollama or Claude, milestone 26): it implements these interfaces, is wrapped by `Guarded`, and falls back to `Heuristic` on any failure. `SourcedExplainer` and `SourceOf` let an API say whether the heuristic or a model wrote something.
 
 Tests cover classification, determinism, the guard, summaries, explanations, digest selection and windows, bounds and the scheduler.

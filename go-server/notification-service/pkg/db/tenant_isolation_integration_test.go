@@ -141,7 +141,7 @@ func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
 		// Traces, digests and integrations (milestone 43c) read the console's events only.
 		only(t, "RecentTraceIDs", must[[]string](t)(repo.RecentTraceIDs(ctx, 10)), "shared-run")
 		only(t, "TraceSteps", ids(must[[]event.Event](t)(repo.TraceSteps(ctx, []string{"shared-run"})), id), "mine-pending")
-		only(t, "Held", ids(must[[]event.Event](t)(repo.Held(ctx, time.Time{}, now.Add(time.Hour), 10)), id), "mine-delayed")
+		only(t, "Held", ids(must[[]event.Event](t)(repo.Held(ctx, event.HeldCursor{}, now.Add(time.Hour), 10)), id), "mine-delayed")
 		if got := must[event.SourceSummary](t)(repo.SourceSummary(ctx, "taskify", 8)); got.Total != 0 || got.LastAt != nil {
 			t.Errorf("SourceSummary of a tenant's source = %+v", got)
 		}

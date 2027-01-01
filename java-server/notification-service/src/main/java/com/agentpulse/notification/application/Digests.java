@@ -49,8 +49,12 @@ public final class Digests {
     /** An event worth looking at first. */
     public record Highlight(String eventId, String title, String reason, int score) {}
 
-    /** A summary of what was held back. {@code userId} is empty for the workspace digest. */
-    public record Digest(String id, Instant from, Instant to, int count, String title, String summary, List<Group> groups,
+    /**
+     * A summary of what was held back. {@code userId} is empty for the workspace digest. {@code toId} is the id of the
+     * last event that a full digest read: the next digest starts after ({@code to}, {@code toId}). It is empty when the
+     * digest covers each event up to {@code to}.
+     */
+    public record Digest(String id, Instant from, Instant to, String toId, int count, String title, String summary, List<Group> groups,
                          List<Highlight> highlights, String model, String userId, String source, String createdBy,
                          Instant createdAt) {}
 
@@ -70,6 +74,18 @@ public final class Digests {
 
         /** @throws NotFoundException when there is no such digest */
         Digest get(String id);
+    }
+
+    /**
+     * Whether an event at {@code at} with {@code id} comes after the cursor ({@code from}, {@code fromId}), as Go's
+     * {@code event.HeldCursor}. An empty {@code fromId} means that each event at {@code from} is before the cursor.
+     */
+    static boolean after(Instant at, String id, Instant from, String fromId) {
+        int c = at.compareTo(from);
+        if (c != 0) {
+            return c > 0;
+        }
+        return !fromId.isEmpty() && InboxItems.byteOrder(id, fromId) > 0;
     }
 
     /** A digest runs in this process. */
@@ -145,7 +161,9 @@ public final class Digests {
             long started = System.nanoTime();
             List<Digest> latest = store.list(1);
             Instant from = latest.isEmpty() ? BEGINNING : latest.get(0).to();
+            String fromId = latest.isEmpty() ? "" : latest.get(0).toId();
             Instant to = clock.instant();
+            String toId = "";
             List<Event> held = new ArrayList<>();
             for (Event e : events.get()) {
                 if (Attention.CRITICAL.equals(e.getAttentionClass()) || !e.getMergedInto().isEmpty() || e.getDecisionState() == null
@@ -153,7 +171,7 @@ public final class Digests {
                     continue;
                 }
                 Instant at = e.getCreatedAt();
-                if (at == null || !at.isAfter(from) || at.isAfter(to)) {
+                if (at == null || !after(at, e.getId(), from, fromId) || at.isAfter(to)) {
                     continue;
                 }
                 held.add(e);
@@ -161,18 +179,21 @@ public final class Digests {
             if (held.isEmpty()) {
                 return null;
             }
-            held.sort(Comparator.comparing(Event::getCreatedAt));
+            held.sort(Comparator.comparing(Event::getCreatedAt).thenComparing(Event::getId, InboxItems::byteOrder));
             if (held.size() > MAX_EVENTS) {
-                // Keep the oldest and move the window up to the last one kept, so the rest go in the next digest.
+                // Keep the oldest and move the window up to the last one kept, also inside one time, so the rest go
+                // in the next digest.
                 held = new ArrayList<>(held.subList(0, MAX_EVENTS));
-                to = held.get(held.size() - 1).getCreatedAt();
+                Event last = held.get(held.size() - 1);
+                to = last.getCreatedAt();
+                toId = last.getId();
             }
             Heuristic.Summary sum = summarizer.summarize(held);
             List<Group> groups = new ArrayList<>();
             for (Heuristic.Group g : sum.groups()) {
                 groups.add(new Group(g.key(), g.title(), g.summary(), g.count(), g.eventIds()));
             }
-            Digest d = new Digest(newId(), from, to, held.size(), sum.title(), sum.text(), groups, highlights(held),
+            Digest d = new Digest(newId(), from, to, toId, held.size(), sum.title(), sum.text(), groups, highlights(held),
                     Heuristic.MODEL, "", "heuristic", actor, clock.instant());
             // A late run stores nothing. Thus a slow run does not write a time window after a different run.
             if (System.nanoTime() - started > runLimit.toNanos()) {
@@ -259,14 +280,17 @@ public final class Digests {
     // ---- JSON shape ----------------------------------------------------------------------------------------
 
     /**
-     * The digest as the Go service writes it: an empty list of highlights is {@code null}, and a workspace digest
-     * has no {@code userId}. Used for the API and for the stored body, so either service can read the other's rows.
+     * The digest as the Go service writes it: an empty list of highlights is {@code null}, a workspace digest has no
+     * {@code userId}, and a digest without a cursor id has no {@code toId}. Used for the API and for the stored body, so either service can read the other's rows.
      */
     public static Map<String, Object> toMap(Digest d) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", d.id());
         m.put("from", d.from().toString());
         m.put("to", d.to().toString());
+        if (!d.toId().isEmpty()) {
+            m.put("toId", d.toId());
+        }
         m.put("count", d.count());
         m.put("title", d.title());
         m.put("summary", d.summary());
@@ -316,7 +340,7 @@ public final class Digests {
             Map<String, Object> h = (Map<String, Object>) o;
             highlights.add(new Highlight(text(h, "eventId"), text(h, "title"), text(h, "reason"), number(h, "score")));
         }
-        return new Digest(text(m, "id"), Instant.parse(text(m, "from")), Instant.parse(text(m, "to")), number(m, "count"),
+        return new Digest(text(m, "id"), Instant.parse(text(m, "from")), Instant.parse(text(m, "to")), text(m, "toId"), number(m, "count"),
                 text(m, "title"), text(m, "summary"), groups, highlights, text(m, "model"), text(m, "userId"),
                 text(m, "source"), text(m, "createdBy"), Instant.parse(text(m, "createdAt")));
     }

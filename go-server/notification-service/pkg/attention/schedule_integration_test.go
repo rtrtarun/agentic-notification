@@ -16,7 +16,7 @@ import (
 // alwaysHeld returns one held event at the end of each time window. Thus each digest run has data.
 type alwaysHeld struct{}
 
-func (alwaysHeld) Held(_ context.Context, _, to time.Time, _ int) ([]event.Event, error) {
+func (alwaysHeld) Held(_ context.Context, _ event.HeldCursor, to time.Time, _ int) ([]event.Event, error) {
 	return []event.Event{held("a", "star", to, event.DecisionDigest, nil)}, nil
 }
 

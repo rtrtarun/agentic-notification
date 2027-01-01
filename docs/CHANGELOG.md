@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: a digest no longer skips held events at the 500-event boundary, Go and Java (`fix/digest-cursor`; owner decision H5; record: [milestones/milestone-43.md](milestones/milestone-43.md#fix-after-43c-the-digest-cursor-owner-decision-h5)).
+  - Before, a full digest ended at the creation time of event 500. The next digest started after that time. Thus held events with the same time and a later id were never in a digest.
+  - Now a digest window ends at a cursor: the creation time and the id of the last event read. The order is the creation time, then the UTF-8 bytes of the id. No event at the boundary is skipped or reported two times.
+  - The digest body and the digest API have a new optional key `toId`. A full digest writes it. A digest without `toId` (an old row, or a digest that is not full) covers each event up to `to`, as before.
+  - `event.ReportReader.Held` now takes an `event.HeldCursor` in place of a start time.
+  - If the read, the summary or the store of a digest fails, the cursor does not move. The next run reads the same events.
+  - Java reads and writes `toId` as Go does. It compares ids in byte order (`InboxItems.byteOrder`).
+  - Database changes: none. No migration and no new index.
+  - Events that old digests skipped are not recovered. They stay visible in `/events`.
 - Phase 48c-2: a local rule save cannot drop or weaken a locked rule, Go and Java (`fix/rules-save-guard`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
   - Each local rule save runs the locked-rule guard of the reload before it writes. This applies to create, update, delete, reorder and "apply suggestion".
   - When the stored rules drop or weaken a locked rule in force, the save answers `409` and writes nothing. The rules in force stay. The message is `the stored rules drop or weaken a locked rule that is in force; repair the stored rules`.

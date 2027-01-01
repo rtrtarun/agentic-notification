@@ -34,9 +34,12 @@ const (
 
 // Digest is a summary of what was held back, with the events it covers.
 type Digest struct {
-	ID         string        `json:"id"`
-	From       time.Time     `json:"from"`
-	To         time.Time     `json:"to"`
+	ID   string    `json:"id"`
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+	// ToID is the id of the last event that a full digest read. The next digest starts after
+	// (To, ToID). It is empty when the digest covers each event up to To.
+	ToID       string        `json:"toId,omitempty"`
 	Count      int           `json:"count"`
 	Title      string        `json:"title"`
 	Summary    string        `json:"summary"`
@@ -81,8 +84,9 @@ type DigestStore interface {
 
 // Events is the part of the event store a digest reads. event.Repository satisfies it.
 type Events interface {
-	// Held returns the console workspace's held events created in (from, to], oldest first.
-	Held(ctx context.Context, from, to time.Time, limit int) ([]event.Event, error)
+	// Held returns the console workspace's held events after the cursor and created at or before
+	// to, in the order (creation time, id bytes).
+	Held(ctx context.Context, after event.HeldCursor, to time.Time, limit int) ([]event.Event, error)
 }
 
 // Notifier hands a finished digest to delivery. It may be nil.
@@ -199,14 +203,14 @@ func (g *Generator) generate(ctx context.Context, actor, userID string, exclude 
 	if err != nil {
 		return Digest{}, false, fmt.Errorf("read previous digest: %w", err)
 	}
-	var from time.Time
+	after := event.HeldCursor{}
 	if len(latest) > 0 {
-		from = latest[0].To
+		after = event.HeldCursor{At: latest[0].To, ID: latest[0].ToID}
 	}
 	// Stored times have microseconds, so the end of the window does too.
 	to := g.now().UTC().Truncate(time.Microsecond)
 
-	held, to, err := g.held(ctx, from, to, exclude)
+	held, end, err := g.held(ctx, after, to, exclude)
 	if err != nil {
 		return Digest{}, false, fmt.Errorf("read events: %w", err)
 	}
@@ -223,7 +227,7 @@ func (g *Generator) generate(ctx context.Context, actor, userID string, exclude 
 		model = ModelHeuristic
 	}
 	d := Digest{
-		ID: newID(), From: from, To: to, Count: len(held), Title: sum.Title, Summary: sum.Text,
+		ID: newID(), From: after.At, To: end.At, ToID: end.ID, Count: len(held), Title: sum.Title, Summary: sum.Text,
 		Highlights: g.highlights(ctx, held), Model: model, Source: SourceOf(model), UserID: userID, CreatedBy: actor, CreatedAt: g.now().UTC(),
 	}
 	for _, grp := range sum.Groups {
@@ -243,14 +247,15 @@ func (g *Generator) generate(ctx context.Context, actor, userID string, exclude 
 	return d, true, nil
 }
 
-// held returns the events of the next digest and the end of the window they cover. It reads at
-// most maxDigestEvents at a time. When exclude removes all of a full read, it reads on, so a
-// person's choices cannot stop their digests at the same events each time.
-func (g *Generator) held(ctx context.Context, from, to time.Time, exclude func(event.Event) bool) ([]event.Event, time.Time, error) {
+// held returns the events of the next digest and the cursor at the end of the window they cover. It
+// reads at most maxDigestEvents at a time. A full read ends at the last event read, also inside one
+// creation time, so the next digest starts with the event after it. When exclude removes all of a
+// full read, it reads on, so a person's choices cannot stop their digests at the same events each time.
+func (g *Generator) held(ctx context.Context, after event.HeldCursor, to time.Time, exclude func(event.Event) bool) ([]event.Event, event.HeldCursor, error) {
 	for {
-		batch, err := g.events.Held(ctx, from, to, maxDigestEvents+1)
+		batch, err := g.events.Held(ctx, after, to, maxDigestEvents+1)
 		if err != nil {
-			return nil, to, err
+			return nil, event.HeldCursor{}, err
 		}
 		more := len(batch) > maxDigestEvents
 		if more {
@@ -265,14 +270,15 @@ func (g *Generator) held(ctx context.Context, from, to time.Time, exclude func(e
 			held = append(held, e)
 		}
 		if !more {
-			return held, to, nil
+			return held, event.HeldCursor{At: to}, nil
 		}
 		// Keep the oldest and move the window up to the last one read, so the rest go in the next digest.
-		last := batch[len(batch)-1].CreatedAt
+		last := batch[len(batch)-1]
+		next := event.HeldCursor{At: last.CreatedAt, ID: last.ID}
 		if len(held) > 0 {
-			return held, last, nil
+			return held, next, nil
 		}
-		from = last
+		after = next
 	}
 }
 
