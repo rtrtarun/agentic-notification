@@ -12,6 +12,8 @@ Do not give a parameter to a query in the transaction that holds the lock. The d
 
 See also `dbtest` (`pkg/db/dbtest`): opens a migrated database for integration tests.
 
+`dbtest.OpenBinary` is an isolated database with `binary_parameters=yes` on the connection. Each store that writes `JSONB` runs its contract on it also (finding MS5).
+
 `dbtest.OpenIsolated` creates and drops a database for a test that must know every row (the role needs `CREATEDB`).
 
 **Tenancy rule:** `tenant_id = 'default'` is the console workspace. Every console query on a table with `tenant_id` filters on it; `tenant_isolation_integration_test.go` inserts tenant rows with plain SQL and checks that no store shows, claims or changes them. Add a new store method to that test.

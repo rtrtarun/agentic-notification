@@ -93,3 +93,16 @@ func TestPostgresConcurrentDecisionsOnOneSuggestionHaveOneWinner(t *testing.T) {
 		}
 	}
 }
+
+// The contracts of the JSONB stores also run with binary_parameters=yes.
+func TestPostgresRepositoryBinaryParameters(t *testing.T) {
+	repositoryContract(t, NewPostgresRepository(dbtest.OpenBinary(t)))
+}
+
+func TestPostgresAdjustmentsBinaryParameters(t *testing.T) {
+	adjustmentContract(t, NewPostgresAdjustments(dbtest.OpenBinary(t)))
+}
+
+func TestPostgresTenantAdjustmentsBinaryParameters(t *testing.T) {
+	tenantAdjustmentContract(t, NewPostgresAdjustments(dbtest.OpenBinary(t)))
+}

@@ -134,6 +134,6 @@ func (p *PostgresPersonalStore) SaveFor(ctx context.Context, userID string, pref
 	}
 	_, err = p.db.ExecContext(ctx, `
 		INSERT INTO user_preferences (user_id, body, updated_at) VALUES ($1, $2, NOW())
-		ON CONFLICT (user_id) DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()`, userID, body)
+		ON CONFLICT (user_id) DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()`, userID, string(body))
 	return err
 }

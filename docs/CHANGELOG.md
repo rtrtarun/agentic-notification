@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix (MS5, Go): with `binary_parameters=yes` in `DATABASE_URL`, the service can now write `JSONB` values (`fix/jsonb-binary-parameters`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
+  - Before the fix, rules, preferences, digests and learning failed to save, and a new database did not start.
+  - The PostgreSQL stores pass JSON as text. The contracts of these stores also run with the parameter (`dbtest.OpenBinary`).
+  - The pooled Neon host is not supported until this fix is merged and tested with `LIVE_POOLED=1`. Use the direct host.
+  - `agents.md` section 5: a new index on a large table goes into `pkg/db/indexes.go`.
+  - No schema change.
 - Owner decisions for milestones 42c and 44b (`docs/h2-h3-records`; records: [milestones/milestone-42.md](milestones/milestone-42.md), [milestones/milestone-44.md](milestones/milestone-44.md)). Records only, no code.
   - The owner accepted contract file `31-analytics.json` for the Java analytics of milestone 42c.
   - The owner accepted the TypeScript SDK choices of milestone 44b: `@types/node` as a development dependency, Vitest 4, and the working package name `@agentpulse/sdk`. The package is not published.

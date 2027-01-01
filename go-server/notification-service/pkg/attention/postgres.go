@@ -26,7 +26,7 @@ func (p *PostgresDigestStore) Add(ctx context.Context, d Digest) error {
 	if err != nil {
 		return err
 	}
-	_, err = p.db.ExecContext(ctx, `INSERT INTO digests (id, window_end, body, created_at) VALUES ($1,$2,$3,$4)`, d.ID, d.To, body, d.CreatedAt)
+	_, err = p.db.ExecContext(ctx, `INSERT INTO digests (id, window_end, body, created_at) VALUES ($1,$2,$3,$4)`, d.ID, d.To, string(body), d.CreatedAt)
 	return err
 }
 
