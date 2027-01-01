@@ -45,7 +45,7 @@ public final class PinnedWebhookPoster {
         InetAddress[] resolve(String host) throws UnknownHostException;
     }
 
-    /** Opens a TCP connection to one address. */
+    /** Opens a TCP connection to one address. An implementation that throws must close the socket that it opened. */
     public interface Connector {
         Socket connect(InetSocketAddress address, int timeoutMillis) throws IOException;
     }

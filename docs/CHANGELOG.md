@@ -4,7 +4,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
 
 ## Unreleased
 - Java tries each checked webhook address in order (`fix/java-webhook-addresses`; record: [milestones/milestone-45.md](milestones/milestone-45.md), decision H11).
-  - When the TCP connection to one address fails, Java tries the next address, as Go does. All tries share the 10 second limit of the webhook post.
+  - When the TCP connection to one address fails, Java tries the next address, as Go does. All tries share the 10 second time limit of the webhook post.
   - Java tries no other address after a connection opens. So the body is never sent two times.
   - No change to the API, to the schema or to the address rules.
 - Alerts and inbox actions for hosted workspaces, Go and console (`feature/m50f-hosted-inbox`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 4 of the MVP path for hosted sign-up.

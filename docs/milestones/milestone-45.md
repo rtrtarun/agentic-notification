@@ -375,17 +375,26 @@ Results for this phase:
 ### Decisions made while building
 - **IPv6 unique local addresses (`fc00::/7`) are refused.** The old Java check did not include them. The Go check does.
 - **Interim replies (1xx) are passed over.** The JDK client and the Go client do the same. A `101` reply is a failure.
-- **H11 (owner): try the checked addresses in order, with one time budget for all tries.** The first version of 45f tried only the first address.
+- **H11 (owner): try the checked addresses in order, with one time limit for all tries.** The first version of 45f tried only the first address.
   - Only a failed TCP connection moves to the next address. A TLS error, a write error, a bad reply or a non-2xx status ends the post.
   - Each try gets an equal part of the time that is left, but not less than 2 seconds if that much is left. The Go dialer uses the same rule.
-  - When the budget ends, Java tries no more addresses. It reports the error of the first address.
+  - When the time limit ends, Java tries no more addresses. It reports the error of the first address.
 
 ### Differences from the Go service
 - The Java service refuses the host if one address is not public. Go refuses only that address and tries the next one.
 - The Java service tries the addresses one after the other. For a host with IPv4 and IPv6 addresses, Go can start the other family after 300 ms.
 - The order of the addresses comes from the resolver of each platform. It can differ between Java and Go.
+- The Java time limit starts after the DNS lookup. The Go time limit includes the DNS lookup.
 - The Java service sends no credentials from the URL. The JDK client did not send them before.
 - The `User-Agent` value is `Java-http-client/<version>`, as the JDK client sent. Go sends `Go-http-client/1.1`.
+
+### Known limits of the address order
+- A retry can repeat a post when the reply is late. The receiver can have the body before Java reports the failure.
+- The first address no longer gets the full 10 seconds when the host has more addresses.
+- With six or more silent addresses, the 2 second minimum uses all of the time limit. Java does not try the remaining addresses.
+
+### Open points
+- Java refuses the whole host if one address is private. Go skips only that address. Java keeps the stricter rule. The owner can change this later.
 
 ### Changes of behaviour for Java operators
 - JVM proxy properties, such as `https.proxyHost`, no longer apply to webhooks.
@@ -398,8 +407,10 @@ None. No contract file changed.
 - `PinnedWebhookPosterTest` uses local fake servers and an injected resolver.
   - `aDnsAnswerThatChangesAfterTheCheckIsNeverUsed`: one lookup, and the connection goes to the checked address.
   - `anAddressThatRefusesTheConnectionPassesToTheNextOne`: the second address gets the body one time.
-  - `noAddressIsTriedAfterTheSharedTimeEnds` and `theShareOfOneAddressIsNotLessThanTwoSeconds`: the time budget.
-  - `afterAConnectionNoOtherAddressIsTried`: a bad reply, a `500` status and a failed TLS handshake.
+  - `noAddressIsTriedAfterTheTimeLimitEnds`, `theShareOfOneAddressIsNotLessThanTwoSeconds` and `silentAddressesTogetherStayInsideTheTimeout`: the time limit.
+  - `aSlowConnectLeavesOnlyTheRestOfTheBudgetForTheExchange`: the connect and the exchange share one time limit.
+  - `afterAConnectionNoOtherAddressIsTried`: a bad reply and a `500` status. `afterAFailedTlsHandshakeNoOtherAddressIsTried`: a failed TLS handshake.
+  - `SacredInvariantTest.aCriticalEventPassesToTheNextWebhookAddressInlineAndIsPostedOneTime`: a critical event is posted one time, inline.
   - `anAddressThatIsNotPublicIsRefusedBeforeAnyConnection`: no connection is attempted.
   - `tlsChecksTheCertificateAgainstTheHostNameNotTheAddress`: a wrong name and an unknown certificate are refused.
   - Other tests check the request, the status codes, bad replies, the time limit and bad URLs.
