@@ -44,6 +44,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * decided by its rule alone and delivered inline.
  */
 class SacredInvariantTest {
+    /** Stops a broken build from hanging. Long enough that machine load never reaches it. */
+    private static final Duration HANG_GUARD = Duration.ofSeconds(30);
+    /** Longer than every {@link #HANG_GUARD} wait, so a stuck scrape ends only when the test lets it. */
+    private static final Duration STUCK_GAUGE_TIMEOUT = HANG_GUARD.multipliedBy(4);
     private final List<String> order = new ArrayList<>();
     private final RecordingProvider provider = new RecordingProvider(order);
     private final RecordingRepository repository = new RecordingRepository(order);
@@ -169,14 +173,20 @@ class SacredInvariantTest {
         assertEquals(1, messages.stream().distinct().count(), messages.toString());
     }
 
+    /**
+     * A scrape that waits on the queue read must not hold up a critical webhook. The test holds the read with a latch
+     * and gives the scrape a gauge time-out that is longer than every wait below, so the scrape cannot end before the
+     * latch opens. A webhook that waited for the scrape would then reach its own time-out and fail. The generous
+     * time-outs only stop a broken build from hanging; they do not measure speed, so machine load cannot fail the test.
+     */
     @Test
     void aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent() throws Exception {
         CountDownLatch reading = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        Metrics metrics = new Metrics().withQueueDepth(() -> {
+        Metrics metrics = new Metrics(STUCK_GAUGE_TIMEOUT).withQueueDepth(() -> {
             reading.countDown();
             try {
-                release.await(10, TimeUnit.SECONDS);
+                release.await();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -193,18 +203,18 @@ class SacredInvariantTest {
             String base = "http://localhost:" + server.getAddress().getPort();
             var scrape = client.sendAsync(HttpRequest.newBuilder(URI.create(base + "/metrics")).header("X-API-Key", "k")
                     .build(), HttpResponse.BodyHandlers.ofString());
-            assertTrue(reading.await(5, TimeUnit.SECONDS), "the scrape must be inside the queue read");
+            assertTrue(reading.await(HANG_GUARD.toSeconds(), TimeUnit.SECONDS), "the scrape must be inside the queue read");
 
             HttpRequest webhook = HttpRequest.newBuilder(URI.create(base + "/webhooks/github"))
                     .header("X-GitHub-Event", "security_advisory").header("X-GitHub-Delivery", "slow-scrape-1")
-                    .timeout(Duration.ofSeconds(1))
+                    .timeout(HANG_GUARD)
                     .POST(HttpRequest.BodyPublishers.ofString("{}")).build();
             assertEquals(202, client.send(webhook, HttpResponse.BodyHandlers.ofString()).statusCode());
             assertFalse(scrape.isDone(), "the critical event was answered while the scrape still waited");
             assertEquals(1, provider.sent.size());
 
             release.countDown();
-            assertEquals(200, scrape.get(5, TimeUnit.SECONDS).statusCode());
+            assertEquals(200, scrape.get(HANG_GUARD.toSeconds(), TimeUnit.SECONDS).statusCode());
         } finally {
             release.countDown();
             server.stop(0);

@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix two tests that failed at random (`fix/flaky-tests`; owner decisions B2 and M2; records: [milestones/milestone-46.md](milestones/milestone-46.md#known-problem) and [milestones/milestone-42.md](milestones/milestone-42.md#later-fix-a-scrape-test-that-failed-under-load)).
+  - Go: each test in `pkg/event/postgres_integration_test.go` now uses a database of its own (`dbtest.OpenIsolated`). Before, the tests used the shared database, so rows of other packages came into `List` (`TestPostgresSaveExistsListRoundTrip` read two events). The tests also emptied `events` with `TRUNCATE events CASCADE`, and that removed the rows of other packages' tests.
+  - Java: `SacredInvariantTest.aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent` no longer has a 1-second limit. Latches hold the scrape until the critical webhook has its answer, and the scrape gets a long gauge time-out. A webhook that waits for the scrape still fails the test. The constructor `Metrics(Duration)` is now public for this test.
+  - No change to the behaviour of either service. No schema change.
 - Alerts and inbox actions for hosted workspaces, Go and console (`feature/m50f-hosted-inbox`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 4 of the MVP path for hosted sign-up.
   - An event that a workspace key sends goes to the tenant of the workspace. Its id is made from the tenant and the agent's id, so two workspaces can use the same id.
   - The pipeline puts each event of a workspace in the in-app inbox of the workspace only. It uses the deployment's rules (locked critical rules first) without their channels, and the heuristic only. No channel, outbox, budget or model.
