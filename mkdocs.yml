@@ -139,6 +139,7 @@ nav:
           - 0011 No vendor SDKs: adr/0011-standard-library-and-no-vendor-sdks.md
           - 0012 Learning needs approval: adr/0012-learning-needs-admin-approval.md
           - 0013 Embedded API reference: adr/0013-api-reference-embedded-and-off-by-default.md
+          - 0014 Refuse weakening rule saves: adr/0014-refuse-rule-saves-that-weaken-locked-rules.md
       - Threat model: THREAT_MODEL.md
       - Security review (49h):
           - Findings and scanners: security/review.md

@@ -15,14 +15,17 @@ import (
 	"github.com/agentpulse/notification-service/pkg/policy"
 )
 
-// ErrSuspectRules means a reload found a list without a locked rule that is in force, so it was ignored.
-var ErrSuspectRules = errors.New("the stored rules lack a locked rule that is in force")
+// ErrSuspectRules means a stored rule list drops or weakens a locked rule in force, so the service
+// refused it: a reload keeps the rules in force, and a save writes nothing.
+var ErrSuspectRules = errors.New("the stored rules drop or weaken a locked rule that is in force; repair the stored rules")
 
 // reloadTimeout bounds one read of the store, so a hung read cannot hold up rule edits.
 const reloadTimeout = 5 * time.Second
 
-// WithLogger sets the logger KeepFresh reports to.
+// WithLogger sets the logger that KeepFresh and the guard report to.
 func (s *Service) WithLogger(l *slog.Logger) *Service {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.logger = l
 	return s
 }
@@ -41,8 +44,8 @@ func (s *Service) Refresh(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("reload rules: %w", err)
 	}
 	next := lockedFirst(stored)
-	if !keepsLocked(s.applied, next) {
-		return false, ErrSuspectRules
+	if err := s.guard(stored, next); err != nil {
+		return false, err
 	}
 	if contentHash(next) == contentHash(s.applied) {
 		return false, nil
@@ -65,6 +68,8 @@ func (s *Service) KeepFresh(ctx context.Context, every time.Duration) {
 		case <-tick.C:
 			changed, err := s.Refresh(ctx)
 			switch {
+			case errors.Is(err, ErrSuspectRules):
+				// The guard already warned, one time for each different stored list.
 			case err != nil && ctx.Err() == nil:
 				s.logger.Warn("reloading the rules failed; keeping the rules in force", "error", err)
 			case changed:
@@ -80,16 +85,45 @@ func (s *Service) apply(list []policy.Rule) {
 	s.applier.SetRules(list)
 }
 
+// guard checks next against the locked rules in force. stored is the list as the store returned it.
+// On a refusal it sets the refused state and warns one time for each different stored list.
+// On a pass it clears the state and logs one information line if the state was set. The caller holds mu.
+func (s *Service) guard(stored, next []policy.Rule) error {
+	if missing := firstMissingLocked(s.applied, next); missing != "" {
+		s.refused.Store(true)
+		if hash := contentHash(stored); hash != s.refusedList {
+			s.refusedList = hash
+			s.logger.Warn("the stored rules are refused; keeping the rules in force", "rule", missing)
+		}
+		return ErrSuspectRules
+	}
+	if s.refused.Swap(false) {
+		s.logger.Info("the stored rules are accepted again")
+	}
+	s.refusedList = [sha256.Size]byte{}
+	return nil
+}
+
+// Refused reports whether the last guard check refused the stored rules. It reads an atomic only,
+// so a metrics scrape never waits for a store read that holds mu.
+func (s *Service) Refused() bool { return s.refused.Load() }
+
 // keepsLocked reports whether every locked rule in force is still in next, locked and unchanged in effect.
 func keepsLocked(inForce, next []policy.Rule) bool {
+	return firstMissingLocked(inForce, next) == ""
+}
+
+// firstMissingLocked names the first locked rule in force that next drops, unlocks or changes in
+// effect, or returns "".
+func firstMissingLocked(inForce, next []policy.Rule) string {
 	for _, old := range inForce {
 		if old.Locked && !slices.ContainsFunc(next, func(r policy.Rule) bool {
 			return r.Locked && strings.EqualFold(r.Name, old.Name) && sameEffect(old, r)
 		}) {
-			return false
+			return old.Name
 		}
 	}
-	return true
+	return ""
 }
 
 // sameEffect compares what two rules match and decide. JSON is compared because a number from the

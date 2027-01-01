@@ -24,6 +24,7 @@ Counters are kept in memory for each process. They start at zero. Every series o
 | `delivery_inline_total` | counter | `result` | Finished inline deliveries of critical events | pipeline |
 | `delivery_jobs_total` | counter | `channel`, `result` | Finished dispatcher attempts | dispatcher |
 | `delivery_capped_total` | counter | `channel` | Jobs dead-lettered by the daily cap | dispatcher |
+| `rules_stored_list_refused` | gauge | none | 1 while the last check refused the stored rules, else 0. See [the runbook](runbook.md) | rules service, read at scrape time |
 | `span_export_spans_total` | counter | `result` | Spans of the OTLP exporter. All values are zero when export is off | exporter, read at scrape time |
 | `delivery_queue_jobs` | gauge | `status` | Jobs in the queue that are not sent | delivery store, read at scrape time |
 

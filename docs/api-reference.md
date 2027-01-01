@@ -98,7 +98,7 @@ What the web console reads and changes.
 | `GET /events`, `GET /api/events` | key | Recent events, newest first; `?limit=`, `?cursor=`, `?traceId=` (`/api/events`) |
 | `GET /api/notifications` and `/api/notifications/{id}` and actions | key | The inbox: filters, sort, `?cursor=` or `page`, state changes, bulk actions |
 | `GET /api/analytics`, `GET /api/activity` | key | Overview, analytics and activity data |
-| `/api/rules` (list, create, update, delete, `reorder`, `test`), `GET /api/policies` | key to read, admin to change | Rules, with payload predicates and per-rule channels; dry runs accept a sample payload |
+| `/api/rules` (list, create, update, delete, `reorder`, `test`), `GET /api/policies` | key to read, admin to change | Rules, with payload predicates and per-rule channels; dry runs accept a sample payload. Create, update, delete and `reorder` answer `409` for a locked rule, and also when the stored rules drop or weaken a locked rule that is in force (phase 48c-2). Then nothing is saved: repair `policy_rules` first |
 | `GET /api/channels`, `POST /api/channels/{id}/test`, `GET /api/integrations` | key, admin to test | Channel and integration status; rate-limited test sends |
 | `GET /api/deliveries`, `POST /api/deliveries/{id}/retry` | key, admin to retry | The delivery queue and dead letters |
 | `GET`/`PUT /api/preferences` | key to read, admin to change | Workspace quiet hours and mutes |
@@ -109,7 +109,7 @@ What the web console reads and changes.
 | `GET /api/digests`, `GET /api/digests/{id}`, `POST /api/digests/generate` | key; admin to generate | Workspace digests (generate answers 409 while a digest is being made); `?scope=me` for the signed-in person's own (any person may make theirs) |
 | `GET /api/explain/{eventId}` | key | Plain-language reason for a decision, labelled heuristic or model |
 | `GET /api/attention/status` | admin | Which engine is active, breaker state, fallbacks |
-| `GET /api/learning/suggestions`, `POST .../{id}/apply`, `POST .../{id}/dismiss` | key to read, admin to resolve | Suggestions from feedback |
+| `GET /api/learning/suggestions`, `POST .../{id}/apply`, `POST .../{id}/dismiss` | key to read, admin to resolve | Suggestions from feedback. `apply` answers `409` when the stored rules drop or weaken a locked rule that is in force; the suggestion stays pending |
 | `GET /api/learning/adjustments?status=`, `POST .../{id}/approve`, `.../reject`, `.../retire` | key to read, admin to decide | Learned score adjustments (milestone 38b) |
 | `GET /api/learning/runs`, `POST /api/learning/runs` (`?wait=true` waits) | key to read, admin to start | Learning runs (milestone 38b) |
 | `GET /api/stream` | key | Server-sent events for live updates |

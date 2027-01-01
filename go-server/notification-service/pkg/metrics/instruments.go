@@ -110,6 +110,8 @@ type instruments struct {
 	// the registry serves anything, and are never changed afterwards.
 	queueDepth func(ctx context.Context) (map[string]int, error)
 	spanStats  func() (sent, dropped, failed int64)
+	// rulesRefused reports whether the rules service refused the stored rules; set while wiring.
+	rulesRefused func() bool
 	// readingDepth is held while one scrape reads the queue, so scrapes never stack reads (and
 	// pooled database connections) that the pipeline needs.
 	readingDepth atomic.Bool
@@ -221,6 +223,12 @@ func (r *Registry) SetQueueDepth(fn func(ctx context.Context) (map[string]int, e
 	r.in.queueDepth = fn
 }
 
+// SetRulesRefused makes rules_stored_list_refused read fn at every scrape. Without it the gauge is 0.
+// Call it while wiring, before the registry is served.
+func (r *Registry) SetRulesRefused(fn func() bool) {
+	r.in.rulesRefused = fn
+}
+
 // SetSpanStats makes span_export_spans_total read the span exporter's counts at every scrape.
 // Without it the three lines are zero. Call it while wiring, before the registry is served.
 func (r *Registry) SetSpanStats(fn func() (sent, dropped, failed int64)) {
@@ -254,6 +262,13 @@ func (r *Registry) writeInstruments(ctx context.Context, w io.Writer) error {
 	in.inline.write(w, "delivery_inline_total", "Inline deliveries of critical events, by result.")
 	in.jobs.write(w, "delivery_jobs_total", "Finished dispatcher attempts, by channel and result.")
 	in.capped.write(w, "delivery_capped_total", "Jobs dead-lettered by the daily cap, by channel.")
+
+	refused := 0
+	if in.rulesRefused != nil && in.rulesRefused() {
+		refused = 1
+	}
+	writeHeader(w, "rules_stored_list_refused", "1 while the last check refused the stored rules, else 0.", "gauge")
+	fmt.Fprintf(w, "rules_stored_list_refused %d\n", refused)
 
 	var sent, dropped, failed int64
 	if in.spanStats != nil {

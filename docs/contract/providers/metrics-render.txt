@@ -102,6 +102,9 @@ delivery_capped_total{channel="other"} 0
 delivery_capped_total{channel="slack"} 0
 delivery_capped_total{channel="sms"} 1
 delivery_capped_total{channel="teams"} 0
+# HELP rules_stored_list_refused 1 while the last check refused the stored rules, else 0.
+# TYPE rules_stored_list_refused gauge
+rules_stored_list_refused 1
 # HELP span_export_spans_total Spans of the span exporter, by result.
 # TYPE span_export_spans_total counter
 span_export_spans_total{result="dropped"} 2

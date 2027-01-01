@@ -11,6 +11,7 @@ package rules
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/agentpulse/notification-service/pkg/event"
@@ -60,6 +62,10 @@ type Service struct {
 	mu      sync.Mutex    // serialises read-modify-write cycles and reloads
 	applied []policy.Rule // the list the applier holds; guarded by mu
 	logger  *slog.Logger
+	// refused is true while the last guard check refused the stored rules.
+	refused atomic.Bool
+	// refusedList is the hash of the last refused stored list; guarded by mu.
+	refusedList [sha256.Size]byte
 }
 
 // NewService loads the stored rules, seeds them from seed when the store is
@@ -173,7 +179,7 @@ func (s *Service) Create(ctx context.Context, in policy.Rule) (policy.Rule, erro
 		return policy.Rule{}, err
 	}
 	rule.ID = s.newID()
-	if err := s.save(ctx, append(list, rule)); err != nil {
+	if err := s.save(ctx, list, append(slices.Clone(list), rule)); err != nil {
 		return policy.Rule{}, err
 	}
 	return rule, nil
@@ -199,8 +205,9 @@ func (s *Service) Update(ctx context.Context, id string, in policy.Rule) (policy
 		return policy.Rule{}, err
 	}
 	rule.ID = id
-	list[idx] = rule
-	if err := s.save(ctx, list); err != nil {
+	next := slices.Clone(list)
+	next[idx] = rule
+	if err := s.save(ctx, list, next); err != nil {
 		return policy.Rule{}, err
 	}
 	return rule, nil
@@ -221,7 +228,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if list[idx].Locked {
 		return ErrLocked
 	}
-	return s.save(ctx, append(list[:idx], list[idx+1:]...))
+	return s.save(ctx, list, slices.Delete(slices.Clone(list), idx, idx+1))
 }
 
 // Reorder sets the evaluation order. ids must name every rule exactly once and
@@ -254,14 +261,20 @@ func (s *Service) Reorder(ctx context.Context, ids []string) error {
 		seenUnlocked = seenUnlocked || !r.Locked
 		out = append(out, r)
 	}
-	return s.save(ctx, out)
+	return s.save(ctx, list, out)
 }
 
-func (s *Service) save(ctx context.Context, list []policy.Rule) error {
-	if err := s.store.Replace(ctx, list); err != nil {
+// save checks next against the locked rules in force, then stores and applies lockedFirst(next).
+// stored is the list read at the start of the change. A refusal writes nothing. The caller holds mu.
+func (s *Service) save(ctx context.Context, stored, next []policy.Rule) error {
+	if err := s.guard(stored, next); err != nil {
 		return err
 	}
-	s.apply(list)
+	next = lockedFirst(next)
+	if err := s.store.Replace(ctx, next); err != nil {
+		return err
+	}
+	s.apply(next)
 	return nil
 }
 

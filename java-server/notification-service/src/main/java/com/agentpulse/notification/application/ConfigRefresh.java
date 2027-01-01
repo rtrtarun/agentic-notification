@@ -57,6 +57,8 @@ public final class ConfigRefresh {
             if (reload.getAsBoolean()) {
                 LOG.info("configuration reloaded cache={}", name);
             }
+        } catch (RulesService.SuspectRulesException e) {
+            // The rules service already warned, one time for each different stored list.
         } catch (RuntimeException e) {
             // An exception must not leave this method: the executor would stop the schedule.
             LOG.warn("reloading failed; keeping the last good set cache={} error={}", name, e.getMessage());

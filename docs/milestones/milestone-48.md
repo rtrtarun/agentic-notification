@@ -5,6 +5,7 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 | Phase | Scope | Status |
 |---|---|---|
 | 48c | Configuration refresh across replicas (Go and Java) | merged (PR #93) |
+| 48c-2 | A local rule save cannot drop or weaken a locked rule (Go and Java) | built, in review |
 | 48d | One schedule per cluster (Go and Java) | built, in review |
 | 48f | Live updates across replicas (Go) | merged |
 
@@ -62,7 +63,7 @@ New tests from the review:
 **Follow-ups for the owner (not built).**
 
 1. The guard does not check the order of the rules or new locked rules. It accepts a stored list that adds a broad locked rule that is not critical above a locked critical rule. Only a direct database write can make such a list.
-2. This problem is older than this phase. A local create, update, delete or reorder writes back the stored list without a locked-rule check. Thus the replica that edits drops a locked rule that was deleted or weakened in the database. A possible fix: run the same guard before the save, answer 409, and add a metric or health signal for the refused state.
+2. Closed by phase 48c-2. This problem is older than this phase. A local create, update, delete or reorder writes back the stored list without a locked-rule check. Thus the replica that edits drops a locked rule that was deleted or weakened in the database.
 
 **Not verified.**
 
@@ -76,6 +77,63 @@ New tests from the review:
 - [ ] A failed reload keeps the last good set.
 - [ ] A local change still applies immediately.
 - [ ] The integration tests pass in CI.
+
+## Phase 48c-2: what was built
+
+This phase closes follow-up 2 of phase 48c.
+
+**Owner decisions.**
+
+- H6: refuse a local save of rules that would drop or weaken a locked rule in force. This applies to create, update, delete, reorder and "apply suggestion". The save answers `409`. A health signal shows the refused state (gauge `rules_stored_list_refused`).
+- H7: keep the file order. The only move is the stable partition "locked rules first". The service does not sort rules in a different way.
+- H8: one warning for each different refused stored list, not one at each interval.
+
+**Design.** Two designs went to an arena: one from the `engineering-architect` role and one from the `low-level-designer` role. The judge gave each design 49 points. The judge broke the tie on the sacred invariant: the guard is in `save`, the one function that writes. Thus no write path can skip it. The owner accepted the judge's build brief (owner's waiver of the rule that sends a tie back to the owner). The brief took these parts from the second design: one gauge and no counter, one shared `409` response in `openapi.yaml`, and the message that tells the reader to repair the stored rules.
+
+**Behaviour.**
+
+- Each local save runs the 48c guard on the new list before it writes. The guard compares the new list with the locked rules in force.
+- A refused save answers `409` and writes nothing. The engine keeps the rules in force. A retry fails until a person repairs `policy_rules`.
+- The check order is: `401` and `403`, then `404`, then the locked-rule `409`, then `400`, then the guard `409`. Thus a request that is not correct gets the `400` that the client can repair.
+- "Apply suggestion" answers `409` for this cause. The suggestion stays pending.
+- A save stores and applies the rules with the locked rules first, as a reload and the start do. Before this phase, a save gave the engine the stored order.
+- The gauge `rules_stored_list_refused` is `1` while the last check (a reload or a save) refused the stored rules. It reads an atomic value, so a scrape never waits for a rule read.
+- The service writes the warning `the stored rules are refused; keeping the rules in force` with the key `rule` (the name of the first locked rule that fails). It writes the warning one time for each different stored list. The reload and the save share this rule. When a check accepts the stored rules again, the service writes `the stored rules are accepted again` one time.
+- A failed read of the store still writes its warning at each interval. That is not a refused list.
+
+**Code.** Go: `guard`, `Refused` and `firstMissingLocked` in `pkg/rules/refresh.go`; a new `save(ctx, stored, next)` in `pkg/rules/service.go`. `Update` and `Delete` now change a copy of the list that they read. `rulesFailed` and `learningFailure` in `pkg/server` map `ErrSuspectRules` to `409`. `SetRulesRefused` in `pkg/metrics`. Java: `RulesService.guard`, `RulesService.save`, `RulesService.refused`, `ConfigRefresh`, `RulesApi`, `LearningApi`, `Metrics.withRulesRefused` and `Main`.
+
+**Database changes.** None. **New setting.** None. **New route.** None.
+
+**API changes.** `POST /api/rules`, `PUT /api/rules/{id}`, `DELETE /api/rules/{id}`, `POST /api/rules/reorder` and `POST /api/learning/suggestions/{id}/apply` can answer `409` with `{"error":"the stored rules drop or weaken a locked rule that is in force; repair the stored rules"}`. `openapi.yaml` has the new shared response `RulesConflict`. It also documents the locked-rule `409`, which was not documented before.
+
+**Contract.** `30-metrics.json` checks the new gauge lines on both services. The shared render fixture `providers/metrics-render.txt` has the new lines. No contract step sends a request that the guard refuses: only a direct database write can make a suspect list, and the contract sends HTTP only.
+
+**Tests.**
+
+- Go, `pkg/rules`: each of create, update, delete and reorder over a stored list that drops, unlocks, disables, weakens or narrows the locked rule is refused, with no write and no new rules in the engine. A refused create keeps `security_advisory` critical. A save writes and applies the locked rules first. One warning for each different refused list, and one information line on recovery. `Update` and `Delete` do not change the list that they read.
+- Go, pipeline: after a refused rule save, a `critical` event is still sent inline.
+- Go, server: the four rule routes answer `409` with the exact body; then a `security_advisory` webhook is `critical` and `sent`, and `/metrics` shows `rules_stored_list_refused 1`. "Apply suggestion" answers `409` and the suggestion stays pending.
+- Go, metrics: the gauge is `0` without a setter and `1` with a refused state. The fixture test and the `docs/metrics.md` test pass.
+- Go, integration: a locked rule deleted in `policy_rules` makes `POST /api/rules` answer `409`. The table does not change, the gauge is `1`, and a `critical` event is sent inline.
+- Java: the same service tests in `ConfigRefreshTest`, the rule routes and "apply suggestion" in `LearningApiTest`, and the gauge and fixture in `MetricsTest`.
+
+**Open points for the owner (not built).**
+
+1. Follow-up 1 of phase 48c stays open: the order of the locked rules. Two designs are ready. The judge recommends the "locked prefix" design as its own PR. With it, `POST /api/rules/reorder` can no longer swap two locked rules (`200` becomes `400`).
+2. A restart accepts a weakened locked rule. `NewService` does not run the guard. Should the rules file win for locked rules at start?
+3. An example alert rule in `deploy/` for `max(rules_stored_list_refused) == 1`, or only the runbook text?
+
+**Not verified.**
+
+- The race detector did not run on the owner's machine (no cgo). CI runs it.
+
+## Review checklist (48c-2)
+
+- [ ] No local save can drop or weaken a locked rule in force.
+- [ ] A refused save writes nothing and keeps `critical` events inline.
+- [ ] The warning comes one time for each different refused list.
+- [ ] Go and Java render the same `/metrics` bytes.
 
 ## Phase 48f: what was built
 
