@@ -23,6 +23,13 @@ func tied(n int, at time.Time, name func(int) string) []event.Event {
 	return out
 }
 
+// tickingClock gives each digest its own creation time, as a real clock does. The order of digests
+// with one creation time is by id, so a test that needs the newest digest must not make ties.
+func tickingClock(g *Generator) {
+	now := t0.Add(10 * time.Hour)
+	g.WithClock(func() time.Time { now = now.Add(time.Second); return now })
+}
+
 func covered(d Digest) []string {
 	var ids []string
 	for _, g := range d.Groups {
@@ -167,5 +174,66 @@ func TestDigestWithoutToIDStartsAfterItsTime(t *testing.T) {
 	d, made, err := g.Generate(ctx, "x")
 	if err != nil || !made || len(covered(d)) != 1 || covered(d)[0] != "after-end" {
 		t.Fatalf("digest = %v, %v, %v; want only after-end", covered(d), made, err)
+	}
+}
+
+// rawHeld is an event reader that leaves the filter of critical and merged events to the
+// generator, so a test can prove that the generator refuses them on its own.
+type rawHeld []event.Event
+
+func (r rawHeld) Held(_ context.Context, after event.HeldCursor, to time.Time, limit int) ([]event.Event, error) {
+	var out []event.Event
+	for _, e := range r {
+		if after.At.IsZero() || e.CreatedAt.After(after.At) || (e.CreatedAt.Equal(after.At) && after.ID != "" && e.ID > after.ID) {
+			if !e.CreatedAt.After(to) {
+				out = append(out, e)
+			}
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if !out[a].CreatedAt.Equal(out[b].CreatedAt) {
+			return out[a].CreatedAt.Before(out[b].CreatedAt)
+		}
+		return out[a].ID < out[b].ID
+	})
+	return out[:min(limit, len(out))], nil
+}
+
+// A critical event in the middle of a tie above the cap is never in a digest, also when the store
+// does not filter it. The events of the tie that are not critical or merged are all covered.
+func TestCriticalEventInsideACappedTieIsNeverDigested(t *testing.T) {
+	at := t0.Add(time.Hour)
+	plain := maxDigestEvents + 2
+	events := tied(plain, at, func(i int) string { return fmt.Sprintf("e%04d", i) })
+	// The ids sort inside the first maxDigestEvents events of the tie, so the cut is after them.
+	crit := held("e0100-critical", "security_advisory", at, event.DecisionDigest, nil)
+	crit.AttentionClass = event.AttentionCritical
+	merged := held("e0200-merged", "push", at, event.DecisionDigest, nil)
+	merged.MergedInto = "e0000"
+	all := append(events, crit, merged)
+
+	// A store that filters gives full digests. A raw read has the two in its first 500, so the
+	// generator drops them and the first digest is smaller.
+	readers := []struct {
+		name   string
+		reader Events
+		counts []int
+	}{
+		{"the store filters", listEvents(all), []int{maxDigestEvents, 2}},
+		{"the generator filters", rawHeld(all), []int{maxDigestEvents - 2, 4}},
+	}
+	for _, tc := range readers {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHeuristic()
+			g := NewGenerator(tc.reader, NewMemoryDigestStore(), h, h, nil, nil)
+			tickingClock(g)
+			_, seen := runDigests(t, g, tc.counts...)
+			if seen[crit.ID] || seen[merged.ID] {
+				t.Fatal("a critical or merged event must never be in a digest")
+			}
+			if len(seen) != plain {
+				t.Fatalf("covered %d events; want the %d that are not critical or merged", len(seen), plain)
+			}
+		})
 	}
 }

@@ -231,6 +231,34 @@ class DigestsTest {
     }
 
     @Test
+    void aCriticalEventInsideACappedTieIsNeverDigested() {
+        Instant at = T0.plusSeconds(1);
+        int plain = Digests.MAX_EVENTS + 2;
+        for (int i = 0; i < plain; i++) {
+            events.add(event(String.format("e%04d", i), "push", "standard", Status.DIGEST, at));
+        }
+        // The ids of these two are in the middle of the tie, inside the first 500 events in byte order.
+        events.add(event("e0100-critical", "security_advisory", "critical", Status.DIGEST, at));
+        Event merged = event("e0200-merged", "push", "standard", Status.DIGEST, at);
+        merged.setMergedInto("e0000");
+        events.add(merged);
+        clock.now = T0.plusSeconds(60);
+
+        List<Digests.Digest> ds = runAll(generator(null));
+
+        List<String> covered = new ArrayList<>();
+        for (Digests.Digest d : ds) {
+            for (Digests.Group grp : d.groups()) {
+                covered.addAll(grp.eventIds());
+            }
+        }
+        assertFalse(covered.contains("e0100-critical"), "a critical event is never in a digest");
+        assertFalse(covered.contains("e0200-merged"), "a merged event is never in a digest");
+        assertEquals(plain, covered.size(), "every other event of the tie is in a digest");
+        assertEquals(List.of(500, 2), ds.stream().map(Digests.Digest::count).toList());
+    }
+
+    @Test
     void aStoredCursorFromGoIsHonoured() {
         Instant at = T0.plusSeconds(1);
         store.add(new Digests.Digest("go", Digests.BEGINNING, at, "b", 2, "t", "s", List.of(), List.of(), "heuristic-v1", "", "heuristic",

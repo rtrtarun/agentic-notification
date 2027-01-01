@@ -198,6 +198,8 @@ The migration builds them in its transaction. On a test machine, the three build
 - Go `TestPostgresReportQueriesUseTheirIndexes`: the held query with and without a cursor id uses `events_held_idx`.
 - Go `TestDigestCursorOnPostgres`: 503 tied events give digests of 500 and 3 on PostgreSQL.
 - Java `DigestsTest`: the same ties, a cursor that Go stored, ids in byte order at the boundary, and the JSON shape. `PostgresDigestStoresTest`: a non-empty `toId` round-trips.
+- Go `TestCriticalEventInsideACappedTieIsNeverDigested` (test PR `test/digest-critical-tie`, owner question R5): a tie of 502 events with a `critical` event and a merged event inside the first 500 in id order. It runs on a store that filters and on a store that does not. It also runs on PostgreSQL (`...OnPostgres`). No digest holds the two events, and the digests cover the other 502.
+- Java `DigestsTest.aCriticalEventInsideACappedTieIsNeverDigested`: the same with `Digests.MAX_EVENTS + 2` events at one instant.
 
 **Upgrade.** During a rolling upgrade, an old Go replica ignores `toId`. It can skip one tie group one time. The digest lease limits this to one run.
 

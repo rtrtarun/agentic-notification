@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Test: a critical event inside a capped tie of the digest is never digested, Go and Java (`test/digest-critical-tie`; owner question R5; record: [milestones/milestone-43.md](milestones/milestone-43.md#fix-after-43c-the-digest-cursor-owner-decision-h5)).
+  - Go `TestCriticalEventInsideACappedTieIsNeverDigested`: 502 held events at one time, and a `critical` event and a merged event in the middle of the tie. The test runs twice: once with a store that leaves them out, once with a store that does not. The digests cover 502 events and never the two.
+  - Go `TestCriticalEventInsideACappedTieIsNeverDigestedOnPostgres`: the same on PostgreSQL (integration build).
+  - Java `DigestsTest.aCriticalEventInsideACappedTieIsNeverDigested`: the same with `Digests.MAX_EVENTS + 2` events at one instant.
+  - Each test fails when the `critical` filter is removed. No production code changed.
 - Fix: a slow Novu no longer stops the SMTP fallback of a critical email (`fix/novu-smtp-budget`; questions CG1 and CG4; record: [milestones/milestone-49.md](milestones/milestone-49.md#fix-after-49c-the-smtp-reserve-fixnovu-smtp-budget-questions-cg1-and-cg4)).
   - `FallbackProvider` keeps 15 seconds of the request deadline for SMTP. All Novu recipients share the rest. Before, 6 or more recipients and a hanging Novu used all 60 seconds.
   - The comments in Go (`FallbackProvider`, `server.go`) and Java (`Providers.java`) said that a recipient never gets two emails. This was false. After a partial Novu failure, SMTP sends to all recipients, and a recipient that Novu accepted gets a second email. No alert is lost. The comments are corrected.
