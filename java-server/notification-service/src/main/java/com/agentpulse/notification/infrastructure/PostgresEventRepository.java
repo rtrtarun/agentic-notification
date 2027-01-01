@@ -17,6 +17,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Duration;
@@ -75,6 +76,8 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
     private static final int STORE_TIMEOUT_SECONDS = 5;
     /** Releases the connection of an abandoned call. The caller does not wait for this limit. */
     private static final int STORE_NETWORK_TIMEOUT_MILLIS = 10_000;
+    /** The idle_in_transaction_session_timeout of the reservation transaction; the same 5 seconds as Go. */
+    private static final int IDLE_IN_TRANSACTION_MILLIS = 5_000;
     /** Runs the calls with a time limit, so the caller can stop its wait. A socket write has no other limit. */
     private static final ExecutorService BOUNDED = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "event-store");
@@ -140,16 +143,23 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
     @Override
     public ReserveResult reserve(Event event, Duration lease) {
         String payload = payload(event);
-        Event copy = event.copy(); // the send changes the event while an abandoned write may still read it
-        return bounded("reserve event", () -> write(copy, lease, payload));
+        Event copy = event.deepCopy(); // the send changes the event while an abandoned write may still read it
+        ReserveCommitGuard guard = new ReserveCommitGuard();
+        return bounded("reserve event", () -> write(copy, lease, payload, guard), guard::tryAbandon);
     }
 
     /** Runs a store call. Waits for it a maximum of {@link #STORE_TIMEOUT_SECONDS} seconds. */
     private static <T> T bounded(String what, Callable<T> call) {
+        return bounded(what, call, () -> { });
+    }
+
+    /** As above. {@code onTimeout} runs when the caller stops its wait, before the call is cancelled. */
+    private static <T> T bounded(String what, Callable<T> call, Runnable onTimeout) {
         Future<T> answer = BOUNDED.submit(call);
         try {
             return answer.get(STORE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
+            onTimeout.run();
             answer.cancel(true);
             throw new PortException(what + ": no answer in " + STORE_TIMEOUT_SECONDS + " seconds", e);
         } catch (InterruptedException e) {
@@ -172,22 +182,60 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
         return c;
     }
 
-    private ReserveResult write(Event event, Duration lease, String payload) throws SQLException {
+    /**
+     * Writes the reservation in a transaction that has an idle limit. It commits only while the caller waits (see
+     * {@link ReserveCommitGuard}). Otherwise it rolls back and leaves no row. A commit without an answer can still
+     * succeed: the pipeline then runs save and complete, as for any failed reservation.
+     */
+    private ReserveResult write(Event event, Duration lease, String payload, ReserveCommitGuard guard)
+            throws SQLException {
         String sql = "INSERT INTO events (" + INSERT_COLUMNS + ", reserved_until) VALUES (" + INSERT_VALUES
                 + ", NOW() + ? * INTERVAL '1 microsecond')" + TAKE_OVER_STALE + " RETURNING id";
         try (Connection c = boundedConnection()) {
-            try (PreparedStatement ps = c.prepareStatement(sql)) {
-                ps.setQueryTimeout(STORE_TIMEOUT_SECONDS);
-                bind(ps, event, Status.SENDING, payload);
-                ps.setLong(18, lease.dividedBy(ChronoUnit.MICROS.getDuration()));
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        return ReserveResult.RESERVED;
+            c.setAutoCommit(false);
+            try {
+                try (Statement idle = c.createStatement()) {
+                    idle.execute("SET LOCAL idle_in_transaction_session_timeout = " + IDLE_IN_TRANSACTION_MILLIS);
+                }
+                boolean reserved;
+                try (PreparedStatement ps = c.prepareStatement(sql)) {
+                    ps.setQueryTimeout(STORE_TIMEOUT_SECONDS);
+                    bind(ps, event, Status.SENDING, payload);
+                    ps.setLong(18, lease.dividedBy(ChronoUnit.MICROS.getDuration()));
+                    try (ResultSet rs = ps.executeQuery()) {
+                        reserved = rs.next();
                     }
                 }
+                if (reserved) {
+                    if (!guard.tryCommit()) {
+                        throw new SQLException("reserve event: the caller stopped before the commit");
+                    }
+                    c.commit();
+                    return ReserveResult.RESERVED;
+                }
+                // Held, or changed between the two statements: either way the sender retries.
+                ReserveResult result = lookup(c, event.getId()) == ReservationState.DONE
+                        ? ReserveResult.DONE : ReserveResult.HELD;
+                c.rollback();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                rollbackQuietly(c);
+                throw e;
+            } finally {
+                try {
+                    c.setAutoCommit(true);
+                } catch (SQLException ignored) {
+                    // the connection is broken; the pool drops it
+                }
             }
-            // Held, or changed between the two statements: either way the sender retries.
-            return lookup(c, event.getId()) == ReservationState.DONE ? ReserveResult.DONE : ReserveResult.HELD;
+        }
+    }
+
+    private static void rollbackQuietly(Connection c) {
+        try {
+            c.rollback();
+        } catch (SQLException ignored) {
+            // the connection is broken; the server ends the transaction
         }
     }
 

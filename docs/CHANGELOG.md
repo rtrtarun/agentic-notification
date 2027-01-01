@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: an abandoned critical reservation leaves no row, Go and Java (`fix/critical-reserve-commit-guard`; owner decisions A5, A6 and CG5; record: [milestones/milestone-45.md](milestones/milestone-45.md#fix-abandoned-reservation-owner-decisions-a5-a6-cg5)).
+  - Before, the service stopped its wait for `Reserve` after 5 seconds and sent the alert. The abandoned write could still commit later. It then left a `sending` row that no request owned.
+  - Now `Reserve` runs in a transaction that commits only while the caller waits. If the caller stopped, the transaction rolls back. Go checks the context before `Commit`. Java uses one atomic guard with the states `PENDING`, `COMMITTING` and `ABANDONED`.
+  - The transaction sets `idle_in_transaction_session_timeout` to 5 seconds, so a stopped caller never holds a lock on the row.
+  - The abandoned call reads a deep copy of the event (`Event.Clone` in Go, `Event.deepCopy` in Java), not the event that the send changes.
+  - Go: the new `boundedCall` in `pkg/pipeline` gives a hard limit of 5 seconds to the duplicate read and to `Reserve`, also for a driver that ignores its context. Go and Java now stop at the same time.
+  - New test `TestCriticalFailedLookupAndFailedReserveStillSends`: the read and the reservation both fail, and the critical event is sent once, inline.
+  - A `COMMIT` that gets no answer can still succeed. The pipeline then sends the alert and finishes the row, as before.
+  - A critical event still bypasses AI and suppression and is still delivered inline. No schema change, no new setting and no route change. The shared contract does not change.
 - Fix: a digest no longer skips held events at the 500-event boundary, Go and Java (`fix/digest-cursor`; owner decision H5; record: [milestones/milestone-43.md](milestones/milestone-43.md#fix-after-43c-the-digest-cursor-owner-decision-h5)).
   - Before, a full digest ended at the creation time of event 500. The next digest started after that time. Thus held events with the same time and a later id were never in a digest.
   - Now a digest window ends at a cursor: the creation time and the id of the last event read. The order is the creation time, then the UTF-8 bytes of the id. No event at the boundary is skipped or reported two times.

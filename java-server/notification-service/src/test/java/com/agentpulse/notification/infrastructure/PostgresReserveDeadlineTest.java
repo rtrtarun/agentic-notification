@@ -43,7 +43,11 @@ class PostgresReserveDeadlineTest {
     /** Reads find nothing and writes succeed, but the INSERT ... RETURNING of the reservation hangs. */
     private DataSource hangingOnReserve() {
         ResultSet empty = stub(ResultSet.class, (p, m, a) -> m.getName().equals("next") ? Boolean.FALSE : null);
+        java.sql.Statement plain = stub(java.sql.Statement.class, (q, m, a) -> m.getName().equals("execute") ? Boolean.FALSE : null);
         Connection connection = stub(Connection.class, (p, m, a) -> {
+            if (m.getName().equals("createStatement")) {
+                return plain; // the SET LOCAL of the reservation transaction
+            }
             if (!m.getName().equals("prepareStatement")) {
                 return null;
             }
@@ -266,5 +270,77 @@ class PostgresReserveDeadlineTest {
         } finally {
             released.countDown();
         }
+    }
+
+    /** The calls that the reservation made on its connection. */
+    private static final class Calls {
+        final List<String> log = new CopyOnWriteArrayList<>();
+        final List<String> statements = new CopyOnWriteArrayList<>();
+    }
+
+    /** The INSERT of the reservation answers only after the release, as a slow database. */
+    private DataSource slowInsert(Calls calls) {
+        ResultSet row = stub(ResultSet.class, (p, m, a) -> m.getName().equals("next") ? Boolean.TRUE : null);
+        PreparedStatement statement = stub(PreparedStatement.class, (q, m, a) -> switch (m.getName()) {
+            case "executeQuery" -> {
+                released.await();
+                yield row;
+            }
+            default -> null;
+        });
+        java.sql.Statement plain = stub(java.sql.Statement.class, (q, m, a) -> {
+            if (m.getName().equals("execute")) {
+                calls.statements.add((String) a[0]);
+                return Boolean.FALSE;
+            }
+            return null;
+        });
+        Connection connection = stub(Connection.class, (p, m, a) -> {
+            calls.log.add(m.getName() + (m.getName().equals("setAutoCommit") ? "=" + a[0] : ""));
+            return switch (m.getName()) {
+                case "prepareStatement" -> statement;
+                case "createStatement" -> plain;
+                default -> null;
+            };
+        });
+        return stub(DataSource.class, (p, m, a) -> m.getName().equals("getConnection") ? connection : null);
+    }
+
+    /**
+     * Decision A5: the reservation commits only while the caller waits. The caller stops at the limit. The write ends
+     * later and rolls back. It never commits.
+     */
+    @Test
+    @Timeout(30)
+    void anAbandonedReservationRollsBackAndNeverCommits() throws Exception {
+        Calls calls = new Calls();
+        PostgresEventRepository repository = new PostgresEventRepository(slowInsert(calls));
+
+        assertThrows(PortException.class, () -> repository.reserve(advisory("abandoned"), Duration.ofMinutes(2)));
+        released.countDown();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!calls.log.contains("rollback") && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+
+        assertTrue(calls.log.contains("setAutoCommit=false"), "runs in a transaction: " + calls.log);
+        assertTrue(calls.statements.stream().anyMatch(s -> s.contains("idle_in_transaction_session_timeout")
+                && s.contains("5000")), "sets the idle limit: " + calls.statements);
+        assertTrue(calls.log.contains("rollback"), "rolls back: " + calls.log);
+        assertTrue(!calls.log.contains("commit"), "never commits: " + calls.log);
+    }
+
+    /** With a caller that still waits, the reservation commits. */
+    @Test
+    @Timeout(30)
+    void aReservationThatTheCallerWaitsForCommits() {
+        Calls calls = new Calls();
+        released.countDown();
+        PostgresEventRepository repository = new PostgresEventRepository(slowInsert(calls));
+
+        assertEquals(com.agentpulse.notification.application.Ports.ReserveResult.RESERVED,
+                repository.reserve(advisory("waited"), Duration.ofMinutes(2)));
+        assertTrue(calls.log.contains("commit"), calls.log.toString());
+        assertTrue(!calls.log.contains("rollback"), calls.log.toString());
     }
 }
