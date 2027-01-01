@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix (MS5, Go): with `binary_parameters=yes` in `DATABASE_URL`, the service can now write `JSONB` values (`fix/jsonb-binary-parameters`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
+  - Before the fix, rules, preferences, digests and learning failed to save, and a new database did not start.
+  - The PostgreSQL stores pass JSON as text. The contracts of these stores also run with the parameter (`dbtest.OpenBinary`).
+  - The pooled Neon host is not supported until this fix is merged and tested with `LIVE_POOLED=1`. Use the direct host.
+  - `agents.md` section 5: a new index on a large table goes into `pkg/db/indexes.go`.
+  - No schema change.
 - Alerts and inbox actions for hosted workspaces, Go and console (`feature/m50f-hosted-inbox`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 4 of the MVP path for hosted sign-up.
   - An event that a workspace key sends goes to the tenant of the workspace. Its id is made from the tenant and the agent's id, so two workspaces can use the same id.
   - The pipeline puts each event of a workspace in the in-app inbox of the workspace only. It uses the deployment's rules (locked critical rules first) without their channels, and the heuristic only. No channel, outbox, budget or model.
