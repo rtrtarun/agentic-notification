@@ -14,7 +14,8 @@ Only one request at a time sends a critical event. This applies to console event
 3. Send, inline. The send keeps the values of the request context, for example the request id and the trace span. It does not keep its cancellation or deadline.
    - A disconnect or `REQUEST_TIMEOUT` cannot stop an alert.
    - `criticalDeliveryTimeout` (60 seconds) limits the send and the SMTP fallback. It is shorter than `criticalLease`.
-   - Known limit: with about 6 or more recipients, a hanging Novu can use the whole 60 seconds. Then SMTP is not tried.
+   - Novu and all its recipients share the time before the last 15 seconds (`delivery.SMTPReserve`). A hanging Novu cannot stop SMTP.
+   - If Novu fails for some recipients only, SMTP sends to all recipients. A recipient that Novu accepted can get a second email. No alert is lost.
    - The delivery log row has its own 2-second context.
    - The steps before the send (`Lookup`, tenant rules, dedup) still use the request context. A disconnect during the tenant rules read stops the request. A disconnect during `Lookup` does not stop a critical console event.
 4. `Complete` on success, `Release` on failure or panic, both on a fresh bounded context. A failed `Release` leaves the row until the lease passes.

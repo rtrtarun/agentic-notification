@@ -114,18 +114,14 @@ func (blockingProvider) Send(ctx context.Context, _ notification.NotificationReq
 func (blockingProvider) Name() string { return "blocking" }
 
 func TestCriticalDeliveryDeadlineBoundsAHangingProvider(t *testing.T) {
-	fallback := &recordingProvider{}
 	repo := event.NewInMemoryRepository()
 	store := delivery.NewMemoryStore()
-	p := newPipelineWith(repo, delivery.NewFallbackProvider(blockingProvider{}, fallback), []policy.Rule{criticalPRRule}).
+	p := newPipelineWith(repo, blockingProvider{}, []policy.Rule{criticalPRRule}).
 		WithOutbox(liveOutbox{delivery.NewOutbox(store, delivery.Targets{}, nil)})
 	p.criticalTimeout = 20 * time.Millisecond
 
 	if _, err := p.Handle(context.Background(), prEvent("c1")); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want the delivery deadline", err)
-	}
-	if len(fallback.sent) != 0 {
-		t.Fatalf("fallback ran after the deadline: %d sends", len(fallback.sent))
 	}
 	wantState(t, repo, "c1", event.ReservationAbsent)
 	if list := jobs(t, store); len(list) != 1 {
@@ -184,5 +180,23 @@ func TestCriticalSendKeepsRequestValuesNotItsDeadline(t *testing.T) {
 	// The slack covers a slow test machine between making the deadline and reading it.
 	if !provider.deadline || provider.left > criticalDeliveryTimeout || provider.left < criticalDeliveryTimeout-testWait {
 		t.Fatalf("deadline %v, %s ahead; want about %s", provider.deadline, provider.left, criticalDeliveryTimeout)
+	}
+}
+
+// A hanging SMTP, behind a Novu that failed, is still bounded by the critical deadline.
+func TestCriticalFallbackBoundsAHangingSMTP(t *testing.T) {
+	repo := event.NewInMemoryRepository()
+	store := delivery.NewMemoryStore()
+	novu := &emailStub{name: "novu", err: errors.New("novu down")}
+	p := newPipelineWith(repo, delivery.NewFallbackProvider(novu, blockingProvider{}), []policy.Rule{criticalPRRule}).
+		WithOutbox(liveOutbox{delivery.NewOutbox(store, delivery.Targets{}, nil)})
+	p.criticalTimeout = 40 * time.Millisecond
+
+	if _, err := p.Handle(context.Background(), prEvent("c2")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the delivery deadline", err)
+	}
+	wantState(t, repo, "c2", event.ReservationAbsent)
+	if list := jobs(t, store); len(list) != 1 {
+		t.Fatalf("a timed out send must still be logged: %+v", list)
 	}
 }
