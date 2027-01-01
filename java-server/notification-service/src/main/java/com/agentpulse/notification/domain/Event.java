@@ -51,6 +51,12 @@ public final class Event {
         return out;
     }
 
+    /**
+     * Copies the shapes a payload holds: {@code Map} and {@code List}. A payload comes from Jackson (webhook and API
+     * bodies) or from the service itself ({@code LinkedHashMap} metadata), so it holds only maps, lists and scalars.
+     * A raw array or a typed collection cannot reach it, and a scalar is immutable. Thus no reflection is needed, as
+     * it is in Go, where a payload can hold typed slices.
+     */
     @SuppressWarnings("unchecked")
     private static Object deepCopyValue(Object v) {
         if (v instanceof Map<?, ?> m) {

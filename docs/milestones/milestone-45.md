@@ -324,6 +324,12 @@ The fix changes only the guard before the send. A `critical` event still skips A
 ### Tests
 - Go: `TestBoundedCall*`, `TestCriticalReserveThatIgnoresItsContextStillSendsTheAlert`, `TestCriticalLookupThatIgnoresItsContextStillSendsTheAlert`, `TestAbandonedReserveGetsACopyOfTheEvent`, `TestCriticalFailedLookupAndFailedReserveStillSends`, `TestClone*`. Integration: `TestAbandonedReserveLeavesNoRow`, `TestReserveTransactionHasAnIdleTimeout`.
 - Java: `ReserveCommitGuardTest`, `EventDeepCopyTest`, `PostgresReserveDeadlineTest.anAbandonedReservationRollsBackAndNeverCommits` and `aReservationThatTheCallerWaitsForCommits`.
+- Added after the invariant review (each test was checked by a mutation: the test fails when the behaviour it pins is broken):
+  - Go `pkg/pipeline`: `TestCriticalCommitWithNoAnswerSendsOnceAndIsNotResent` (one send; a retry in the window gets `ErrDeliveryInProgress`; a retry after the send gets `ErrDuplicateDelivery`; the row ends `Done`), `TestCriticalBoundedLookupAndReserveStayUnderTenSeconds` (read and reservation both stuck: one send, 10 to 13 seconds), `TestBoundedCallPanicFailsOpenForCritical` (a panic in `Reserve` still sends once), `TestTenantCriticalReserveThatIgnoresItsContextStillSends` (the tenant path of `POST /v1/notify`; no earlier test had a stuck `Reserve` on this path).
+  - Go `pkg/pipeline`, integration build tag: `TestLateReserveAfterSendCannotLeaveSending` (PostgreSQL; a reservation that lands after `Save` and `Complete` cannot turn the row back into `sending`).
+  - Go `pkg/event`: `TestCloneSharesNoTypedSlicesOrMaps`. `Event.Clone` now copies `[]string`, `map[string]string` and `[]map[string]any` (with `reflect`).
+  - Java `PostgresReserveDeadlineTest`: `aTimeoutWhileCommittingStillSendsOnce` (commit with no answer: `PortException` after 5 seconds, guard `COMMITTING`, one send, order `send`, `save`, `complete`, no rollback) and `theReserveCallThrowsPortExceptionAfterFiveSecondsWhileCommitting`.
+  - Java `Event.deepCopy` needs no `reflect`: a payload holds only maps, lists and scalars, so no raw array or typed collection can reach it. A comment says so.
 
 ### Database changes
 None.

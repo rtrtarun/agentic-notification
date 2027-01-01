@@ -10,6 +10,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - The abandoned call reads a deep copy of the event (`Event.Clone` in Go, `Event.deepCopy` in Java), not the event that the send changes.
   - Go: the new `boundedCall` in `pkg/pipeline` gives a hard limit of 5 seconds to the duplicate read and to `Reserve`, also for a driver that ignores its context. Go and Java now stop at the same time.
   - New test `TestCriticalFailedLookupAndFailedReserveStillSends`: the read and the reservation both fail, and the critical event is sent once, inline.
+  - `Event.Clone` also copies typed slices and maps in a payload (`[]string`, `map[string]string`, `[]map[string]any`). More tests pin the window of a commit with no answer, a late reservation, both limits together, a panic in `Reserve` and the tenant path.
   - A `COMMIT` that gets no answer can still succeed. The pipeline then sends the alert and finishes the row, as before.
   - A critical event still bypasses AI and suppression and is still delivered inline. No schema change, no new setting and no route change. The shared contract does not change.
 - Fix: a digest no longer skips held events at the 500-event boundary, Go and Java (`fix/digest-cursor`; owner decision H5; record: [milestones/milestone-43.md](milestones/milestone-43.md#fix-after-43c-the-digest-cursor-owner-decision-h5)).

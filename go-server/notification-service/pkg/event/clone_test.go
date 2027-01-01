@@ -37,3 +37,37 @@ func TestCloneKeepsNilsNil(t *testing.T) {
 		t.Errorf("clone = %+v", c)
 	}
 }
+
+func TestCloneSharesNoTypedSlicesOrMaps(t *testing.T) {
+	orig := Event{ID: "e1", Payload: map[string]interface{}{
+		"tags":   []string{"a", "b"},
+		"labels": map[string]string{"k": "v"},
+		"rows":   []map[string]interface{}{{"x": 1, "deep": []string{"d"}}},
+		"nil":    []string(nil),
+		"mixed":  []interface{}{nil, "s"},
+	}}
+	c := orig.Clone()
+
+	orig.Payload["tags"].([]string)[0] = "changed"
+	orig.Payload["labels"].(map[string]string)["k"] = "changed"
+	row := orig.Payload["rows"].([]map[string]interface{})[0]
+	row["x"] = 2
+	row["deep"].([]string)[0] = "changed"
+
+	if c.Payload["tags"].([]string)[0] != "a" {
+		t.Errorf("tags = %v", c.Payload["tags"])
+	}
+	if c.Payload["labels"].(map[string]string)["k"] != "v" {
+		t.Errorf("labels = %v", c.Payload["labels"])
+	}
+	crow := c.Payload["rows"].([]map[string]interface{})[0]
+	if crow["x"] != 1 || crow["deep"].([]string)[0] != "d" {
+		t.Errorf("rows = %v", c.Payload["rows"])
+	}
+	if c.Payload["nil"].([]string) != nil {
+		t.Errorf("a nil slice must stay nil")
+	}
+	if m := c.Payload["mixed"].([]interface{}); m[0] != nil || m[1] != "s" {
+		t.Errorf("mixed = %v", m)
+	}
+}

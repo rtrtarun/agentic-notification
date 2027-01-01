@@ -343,4 +343,119 @@ class PostgresReserveDeadlineTest {
         assertTrue(calls.log.contains("commit"), calls.log.toString());
         assertTrue(!calls.log.contains("rollback"), calls.log.toString());
     }
+
+    private void awaitReleaseUninterruptibly() {
+        boolean interrupted = false;
+        while (released.getCount() > 0) {
+            try {
+                released.await();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** The statements that the pipeline ran, in order, and the calls on the connection. */
+    private static final class Trace {
+        final List<String> order = new CopyOnWriteArrayList<>();
+    }
+
+    /** The COMMIT of the reservation gives no answer until the release. The INSERT answers with a row. */
+    private DataSource blockedCommit(Trace trace) {
+        ResultSet row = stub(ResultSet.class, (p, m, a) -> m.getName().equals("next") ? Boolean.TRUE : null);
+        ResultSet empty = stub(ResultSet.class, (p, m, a) -> m.getName().equals("next") ? Boolean.FALSE : null);
+        Connection[] holder = new Connection[1];
+        holder[0] = stub(Connection.class, (p, m, a) -> switch (m.getName()) {
+            case "commit" -> {
+                trace.order.add("commit:start");
+                awaitReleaseUninterruptibly(); // a socket read in the driver does not end at an interrupt
+                trace.order.add("commit:answered");
+                yield null;
+            }
+            case "rollback" -> {
+                trace.order.add("rollback");
+                yield null;
+            }
+            case "createStatement" -> stub(java.sql.Statement.class,
+                    (q, method, args) -> method.getName().equals("execute") ? Boolean.FALSE : null);
+            case "prepareStatement" -> {
+                String sql = (String) a[0];
+                yield stub(PreparedStatement.class, (q, method, args) -> switch (method.getName()) {
+                    case "executeQuery" -> sql.endsWith("RETURNING id") ? row : empty;
+                    case "executeUpdate" -> {
+                        trace.order.add(sql.startsWith("UPDATE events") ? "complete" : "save");
+                        yield 1;
+                    }
+                    default -> null;
+                });
+            }
+            default -> null;
+        });
+        return stub(DataSource.class, (p, m, a) -> m.getName().equals("getConnection") ? holder[0] : null);
+    }
+
+    /**
+     * A commit with no answer is the small window of decision A5: the caller cannot abandon, so the guard stays
+     * COMMITTING and the write is not rolled back. The pipeline sends once, and then runs save and complete.
+     */
+    @Test
+    @Timeout(30)
+    void aTimeoutWhileCommittingStillSendsOnce() throws Exception {
+        Trace trace = new Trace();
+        AtomicInteger sends = new AtomicInteger();
+        PostgresEventRepository repository = new PostgresEventRepository(blockedCommit(trace));
+        NotificationProvider provider = new NotificationProvider() {
+            @Override public void send(Notification n) {
+                sends.incrementAndGet();
+                trace.order.add("send");
+            }
+            @Override public String name() { return "recording"; }
+        };
+        PolicyEngine engine = new PolicyEngine(List.of(new Rule("1", "advisory", "",
+                new Rule.Condition("github", "security_advisory", ""),
+                new Rule.Outcome("critical", "security vulnerability detected", true), false, true)));
+        Pipeline pipeline = new Pipeline(engine, provider, repository);
+        long start = System.nanoTime();
+        try {
+            Event out = pipeline.handle(advisory("committing"));
+
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            assertTrue(took.compareTo(Duration.ofSeconds(5)) >= 0 && took.compareTo(Duration.ofSeconds(8)) < 0,
+                    "the caller stops near 5 seconds, took " + took);
+            assertEquals(Status.SENT, out.getDecisionState().getStatus());
+            assertEquals(1, sends.get());
+            assertEquals(ReserveCommitGuard.State.COMMITTING, repository.lastReserveGuard.state());
+            assertEquals(List.of("commit:start", "send", "save", "complete"), trace.order);
+        } finally {
+            released.countDown();
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!trace.order.contains("commit:answered") && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        assertTrue(trace.order.contains("commit:answered"), trace.order.toString());
+        assertTrue(!trace.order.contains("rollback"), "no rollback after the commit answered: " + trace.order);
+        assertEquals(1, sends.get());
+    }
+
+    /** The store call itself answers with a PortException after the limit, and the guard stays COMMITTING. */
+    @Test
+    @Timeout(30)
+    void theReserveCallThrowsPortExceptionAfterFiveSecondsWhileCommitting() {
+        Trace trace = new Trace();
+        PostgresEventRepository repository = new PostgresEventRepository(blockedCommit(trace));
+        long start = System.nanoTime();
+        try {
+            assertThrows(PortException.class, () -> repository.reserve(advisory("direct"), Duration.ofMinutes(2)));
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+            assertTrue(took.compareTo(Duration.ofSeconds(5)) >= 0 && took.compareTo(Duration.ofSeconds(8)) < 0,
+                    "bounded near 5 seconds, took " + took);
+            assertEquals(ReserveCommitGuard.State.COMMITTING, repository.lastReserveGuard.state());
+        } finally {
+            released.countDown();
+        }
+    }
 }

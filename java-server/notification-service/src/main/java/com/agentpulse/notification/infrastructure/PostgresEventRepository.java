@@ -90,6 +90,8 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
     private static final int PURGE_TIMEOUT_SECONDS = 3600;
 
     private final DataSource dataSource;
+    /** The guard of the latest reservation. Tests read its state; the service does not. */
+    volatile ReserveCommitGuard lastReserveGuard;
 
     public PostgresEventRepository(DataSource dataSource) {
         this.dataSource = dataSource;
@@ -145,6 +147,7 @@ public final class PostgresEventRepository implements EventRepository, EventPurg
         String payload = payload(event);
         Event copy = event.deepCopy(); // the send changes the event while an abandoned write may still read it
         ReserveCommitGuard guard = new ReserveCommitGuard();
+        lastReserveGuard = guard;
         return bounded("reserve event", () -> write(copy, lease, payload, guard), guard::tryAbandon);
     }
 

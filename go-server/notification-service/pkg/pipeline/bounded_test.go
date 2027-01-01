@@ -181,3 +181,135 @@ func TestCriticalFailedLookupAndFailedReserveStillSends(t *testing.T) {
 	}
 	wantState(t, repo, "c1", event.ReservationDone)
 }
+
+// windowReserve writes the row in memory at once, then gives no answer for longer than
+// reserveTimeout. It models a COMMIT that the database has done and the service did not hear.
+type windowReserve struct {
+	EventStore
+	release chan struct{}
+	written chan struct{}
+	once    sync.Once
+}
+
+func (w *windowReserve) Reserve(ctx context.Context, evt event.Event, lease time.Duration) error {
+	err := w.EventStore.Reserve(ctx, evt, lease)
+	w.once.Do(func() { close(w.written) })
+	<-w.release
+	return err
+}
+
+func TestCriticalCommitWithNoAnswerSendsOnceAndIsNotResent(t *testing.T) {
+	repo := event.NewInMemoryRepository()
+	store := &windowReserve{EventStore: repo, release: make(chan struct{}), written: make(chan struct{})}
+	defer close(store.release)
+	provider := &recordingProvider{}
+	p := newPipelineWith(store, provider, []policy.Rule{criticalPRRule})
+
+	type result struct {
+		err error
+	}
+	first := make(chan result, 1)
+	go func() {
+		_, err := p.Handle(context.Background(), prEvent("c1"))
+		first <- result{err}
+	}()
+	<-store.written
+	// In the window: the row exists with a live lease, so a retry is refused and sends nothing.
+	if _, err := p.Handle(context.Background(), prEvent("c1")); !errors.Is(err, ErrDeliveryInProgress) {
+		t.Fatalf("retry in the window: %v, want ErrDeliveryInProgress", err)
+	}
+	if r := <-first; r.err != nil {
+		t.Fatalf("first Handle: %v", r.err)
+	}
+	if len(provider.sent) != 1 {
+		t.Fatalf("sends = %d, want 1", len(provider.sent))
+	}
+	wantState(t, repo, "c1", event.ReservationDone) // Done, not sending
+	if _, err := p.Handle(context.Background(), prEvent("c1")); !errors.Is(err, ErrDuplicateDelivery) || len(provider.sent) != 1 {
+		t.Fatalf("retry after the send: %v, sends %d", err, len(provider.sent))
+	}
+}
+
+// stuckBoth gives no answer to the duplicate read and to the reservation, and ignores contexts.
+type stuckBoth struct {
+	EventStore
+	release chan struct{}
+}
+
+func (s stuckBoth) Lookup(context.Context, string) (event.ReservationState, error) {
+	<-s.release
+	return event.ReservationAbsent, nil
+}
+
+func (s stuckBoth) Reserve(context.Context, event.Event, time.Duration) error {
+	<-s.release
+	return nil
+}
+
+// Both limits add up: the read waits lookupTimeout, the reservation waits reserveTimeout.
+func TestCriticalBoundedLookupAndReserveStayUnderTenSeconds(t *testing.T) {
+	repo := event.NewInMemoryRepository()
+	store := stuckBoth{EventStore: repo, release: make(chan struct{})}
+	defer close(store.release)
+	provider := &recordingProvider{}
+	p := newPipelineWith(store, provider, []policy.Rule{criticalPRRule})
+
+	start := time.Now()
+	out, err := p.Handle(context.Background(), prEvent("c1"))
+	took := time.Since(start)
+
+	if err != nil || len(provider.sent) != 1 || out.DecisionState.Status != event.DecisionSent {
+		t.Fatalf("err = %v, sends %d", err, len(provider.sent))
+	}
+	if min := 10 * time.Second; took < min || took > 13*time.Second {
+		t.Fatalf("took %v, want between %v and 13s", took, min)
+	}
+}
+
+// panicReserve panics in Reserve, as a driver bug could.
+type panicReserve struct{ EventStore }
+
+func (panicReserve) Reserve(context.Context, event.Event, time.Duration) error {
+	panic("driver bug")
+}
+
+// A panic in the reservation is an error for the caller of boundedCall, so the alert is still sent.
+func TestBoundedCallPanicFailsOpenForCritical(t *testing.T) {
+	repo := event.NewInMemoryRepository()
+	provider := &recordingProvider{}
+	p := newPipelineWith(panicReserve{repo}, provider, []policy.Rule{criticalPRRule})
+
+	out, err := p.Handle(context.Background(), prEvent("c1")) // a panic here fails the test
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if len(provider.sent) != 1 || out.DecisionState.Status != event.DecisionSent {
+		t.Fatalf("sends %d, status %s", len(provider.sent), out.DecisionState.Status)
+	}
+	if out.AttentionClass != event.AttentionCritical || out.DecisionState.ModelVersion != "" {
+		t.Errorf("class %q, model %q", out.AttentionClass, out.DecisionState.ModelVersion)
+	}
+	wantState(t, repo, "c1", event.ReservationDone)
+}
+
+// The tenant path (POST /v1/notify) uses the same bounded reservation: a stuck Reserve does not
+// hold a critical tenant event.
+func TestTenantCriticalReserveThatIgnoresItsContextStillSends(t *testing.T) {
+	r := newTenantRig(t)
+	r.withRules(criticalTenantRule())
+	store := &stuckReserve{EventStore: r.repo, release: make(chan struct{}), got: make(chan event.Event, 1)}
+	defer close(store.release)
+	r.p.eventRepo = store
+
+	start := time.Now()
+	out := r.handle(t, criticalTenantEvent("tc1"))
+	took := time.Since(start)
+
+	if r.provider.sentCount() != 1 || out.DecisionState.Status != event.DecisionSent {
+		t.Fatalf("sends %d, status %s", r.provider.sentCount(), out.DecisionState.Status)
+	}
+	if took < reserveTimeout || took > reserveTimeout+3*time.Second {
+		t.Fatalf("took %v, want about %v", took, reserveTimeout)
+	}
+	wantState(t, r.repo, "tc1", event.ReservationDone)
+}
