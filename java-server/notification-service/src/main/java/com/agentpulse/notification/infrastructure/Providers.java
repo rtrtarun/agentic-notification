@@ -281,8 +281,9 @@ public final class Providers {
     }
 
     /**
-     * Uses {@code primary} and, only if it fails, {@code fallback}, so nobody is sent the same message twice. It
-     * fails only when both fail, and that failure is permanent only when both are.
+     * Uses {@code primary} and, only if it fails, {@code fallback}. If the primary fails for some recipients only,
+     * the fallback sends to all of them, so a recipient that the primary accepted can get a second message. No alert
+     * is lost. It fails only when both fail, and that failure is permanent only when both are.
      */
     public static NotificationProvider fallback(NotificationProvider primary, NotificationProvider fallback) {
         return new NotificationProvider() {

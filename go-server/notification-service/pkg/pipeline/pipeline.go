@@ -36,9 +36,9 @@ var ErrDeliveryInProgress = errors.New("event is being delivered; retry shortly"
 const forgetTimeout = 2 * time.Second
 
 // criticalDeliveryTimeout bounds the inline delivery of a critical event, which does not follow
-// the caller's cancellation. It leaves room for Novu's 10 second timeout on several recipients
-// (or one webhook, Slack or SMS call) and then the SMTP fallback, which has no timeout of its own,
-// and it stays well inside criticalLease.
+// the caller's cancellation. Novu and all its recipients share 45 seconds, and the
+// FallbackProvider keeps the last 15 seconds (delivery.SMTPReserve) for SMTP, which has no timeout
+// of its own. It also covers one webhook, Slack or SMS call, and it stays well inside criticalLease.
 const criticalDeliveryTimeout = 60 * time.Second
 
 // criticalLease is how long a reservation of a critical event holds. It is longer than the

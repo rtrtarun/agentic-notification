@@ -374,7 +374,8 @@ func newProvider(cfg *config.Config, logger *slog.Logger) delivery.Provider {
 
 // emailProvider is how email leaves the service: through Novu when NOVU_API_KEY is set, with
 // SMTP behind it when SMTP is configured too, otherwise through SMTP alone, otherwise nowhere.
-// Exactly one provider owns email, so a recipient is never sent the same message twice.
+// Novu goes first and SMTP only when Novu fails. If Novu fails for some recipients only, SMTP sends
+// to all of them, so a recipient that Novu accepted can get a second email. No alert is lost.
 func emailProvider(cfg *config.Config) delivery.Provider {
 	var smtpProvider delivery.Provider
 	if cfg.SMTPHost != "" && cfg.SMTPSender != "" {

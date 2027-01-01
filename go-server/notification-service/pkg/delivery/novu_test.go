@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentpulse/notification-service/pkg/notification"
 )
@@ -208,5 +209,102 @@ func TestFallbackDoesNotRetryAfterTheCallerGaveUp(t *testing.T) {
 	primary, backup := &fallbackStub{name: "novu", err: context.Canceled}, &fallbackStub{name: "smtp"}
 	if err := NewFallbackProvider(primary, backup).Send(ctx, emailRequest("a@corp.com")); err == nil || backup.calls != 0 {
 		t.Fatalf("a cancelled request must stop: %v %d", err, backup.calls)
+	}
+}
+
+func TestFallbackKeepsAReserveForTheFallback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	hang := &hangingProvider{}
+	backup := &fallbackStub{name: "smtp"}
+	f := NewFallbackProviderWithReserve(hang, backup, 200*time.Millisecond)
+	if err := f.Send(ctx, emailRequest("a@corp.com")); err != nil || backup.calls != 1 {
+		t.Fatalf("the fallback should have delivered in the reserve: %v %d", err, backup.calls)
+	}
+	if !hang.stopped {
+		t.Fatal("the primary should have been stopped by its own limit")
+	}
+}
+
+// hangingProvider waits until its context ends.
+type hangingProvider struct{ stopped bool }
+
+func (h *hangingProvider) Name() string { return "novu" }
+
+func (h *hangingProvider) Send(ctx context.Context, _ notification.NotificationRequest) error {
+	<-ctx.Done()
+	h.stopped = true
+	return ctx.Err()
+}
+
+func TestFallbackWithExpiredContextCallsNoFallback(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	primaryErr := errors.New("novu down")
+	primary, backup := &fallbackStub{name: "novu", err: primaryErr}, &fallbackStub{name: "smtp"}
+	err := NewFallbackProvider(primary, backup).Send(ctx, emailRequest("a@corp.com"))
+	if !errors.Is(err, primaryErr) || backup.calls != 0 {
+		t.Fatalf("an expired request must stop with the primary error: %v %d", err, backup.calls)
+	}
+}
+
+// deadlineProvider records the deadline of its context and then fails.
+type deadlineProvider struct{ deadline time.Time }
+
+func (d *deadlineProvider) Name() string { return "novu" }
+
+func (d *deadlineProvider) Send(ctx context.Context, _ notification.NotificationRequest) error {
+	d.deadline, _ = ctx.Deadline()
+	return errors.New("novu down")
+}
+
+func TestFallbackReserveNeverExceedsHalfOfTheTimeLeft(t *testing.T) {
+	parent := time.Now().Add(100 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), parent)
+	defer cancel()
+	primary, backup := &deadlineProvider{}, &fallbackStub{name: "smtp"}
+	if err := NewFallbackProvider(primary, backup).Send(ctx, emailRequest("a@corp.com")); err != nil || backup.calls != 1 {
+		t.Fatalf("the fallback should have delivered: %v %d", err, backup.calls)
+	}
+	gap := parent.Sub(primary.deadline)
+	if gap < 30*time.Millisecond || gap > 70*time.Millisecond {
+		t.Fatalf("the primary deadline is %s before the parent deadline; want about 50 ms", gap)
+	}
+}
+
+// recipientsStub records the recipients of each send.
+type recipientsStub struct{ sent [][]string }
+
+func (r *recipientsStub) Name() string { return "smtp" }
+
+func (r *recipientsStub) Send(_ context.Context, req notification.NotificationRequest) error {
+	r.sent = append(r.sent, req.EmailRecipients)
+	return nil
+}
+
+// A partial Novu failure sends the whole list through SMTP. A recipient that Novu accepted gets a
+// second email. This is documented: the duplicate must never become a lost alert.
+func TestCriticalEmailPartialNovuFailureSendsSMTPToAll(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls == 2 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, novuProcessed)
+	}))
+	defer srv.Close()
+	novu, err := NewNovuProvider(srv.URL, "k", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	smtp := &recipientsStub{}
+	if err := NewFallbackProvider(novu, smtp).Send(context.Background(), emailRequest("a@corp.com", "b@corp.com", "c@corp.com")); err != nil {
+		t.Fatal(err)
+	}
+	if len(smtp.sent) != 1 || len(smtp.sent[0]) != 3 {
+		t.Fatalf("smtp sends = %v, want one send to three recipients", smtp.sent)
 	}
 }

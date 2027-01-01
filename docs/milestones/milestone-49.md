@@ -363,6 +363,13 @@ The plan says that Go counts a critical event as sent when one channel succeeds.
 
 **Risk:** if Novu runs a workflow but its reply does not arrive, the send counts as failed. The fallback or a new try can then send the email a second time.
 
+**Accepted choices for N1 (decision N5, 2027-01-01).** The owner accepted these choices and the risk above. The code on `master` matches each one:
+- A reply that is not `processed` is a temporary failure. The dispatcher retries it, and SMTP is the fallback (`pkg/delivery/novu.go`, `FallbackProvider`).
+- A reply that cannot be read, or that is over 64 KiB, fails with `status unknown`.
+- An error shows the Novu status only if the status matches `[a-z_]{1,64}`.
+- The 10 second limit includes the reply. The HTTP client timeout covers the body read.
+- Java uses the same rules (`Providers.java`: the 64 KiB limit, the status pattern and the 10 second timeout).
+
 ### Database changes
 None.
 
@@ -403,3 +410,20 @@ Finding F9 stays open for these providers until the table is complete.
 - **Live:** skipped, because no real account is set. The script and the Go Novu test ran against local fakes on 2026-12-28.
 - **Critical path:** a critical event goes to SMTP inline when Novu answers `trigger_not_active`, in Go and Java. Without SMTP, the Go delivery fails and the sender tries again. Each live test group also sends a critical event.
 - **Contract:** `contract/providers/novu-trigger.json` has `okReply` and `replies`. Both services run them.
+
+## Fix after 49c: the SMTP reserve (`fix/novu-smtp-budget`, questions CG1 and CG4)
+
+### What was built
+- `FallbackProvider` keeps a reserve of 15 seconds (`delivery.SMTPReserve`) of the request deadline for SMTP. The primary provider stops before the reserve starts. If less than 30 seconds are left, the reserve is half of the time that is left.
+- Before, the Novu loop used 10 seconds for each recipient. With 6 or more recipients and a hanging Novu, it used all 60 seconds of the critical delivery, and SMTP was not called. Now all Novu recipients share 45 seconds at most.
+- The Novu loop stops when its time is over.
+- The comment on `FallbackProvider`, the comment in `pkg/server/server.go` and the comment in Java `Providers.java` said that a recipient is never sent two emails. This is false. If Novu fails for some recipients only, SMTP sends to all of them. A recipient that Novu accepted gets a second email. No alert is lost. The three comments are corrected.
+
+### Tests
+- `TestCriticalEmailReachesSMTPWhenNovuHangsForManyRecipients` (pipeline): a hanging Novu, 6 recipients, a critical event. It failed before the change (SMTP was not called) and passes now.
+- `TestFallbackKeepsAReserveForTheFallback` (delivery).
+- `TestCriticalDeliveryDeadlineBoundsAHangingProvider` now uses the blocking provider alone. Before, it expected that the fallback does not run after the deadline. That is no longer the rule.
+- Critical events still go inline, with no AI and no suppression. The existing critical tests pass.
+
+### Database changes
+None.
