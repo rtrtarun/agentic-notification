@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: with a database, the Java service answers `501` to `POST /api/digests/generate` (`fix/java-digest-generate-501`; owner decision K5; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - Before, Java stored a digest that it could not send. The next Go digest then did not include those events.
+  - Now, with `DATABASE_URL` set, the request answers `501` with the message `digest on request is not available with a database: this service cannot send a digest yet, use the Go service`. Java stores no digest.
+  - The checks for the key (`401`) and for admin access (`403`) run first. Reading digests is not changed.
+  - Without a database, Java keeps the old behaviour (`200` or `201`). Contract files 13 and 15 run Java in memory, so they do not change.
+  - The Go service does not change. No contract step, no schema change and no new setting. Critical events are not part of digests, and no pipeline code changed.
 - Fix: a digest no longer skips held events at the 500-event boundary, Go and Java (`fix/digest-cursor`; owner decision H5; record: [milestones/milestone-43.md](milestones/milestone-43.md#fix-after-43c-the-digest-cursor-owner-decision-h5)).
   - Before, a full digest ended at the creation time of event 500. The next digest started after that time. Thus held events with the same time and a later id were never in a digest.
   - Now a digest window ends at a cursor: the creation time and the id of the last event read. The order is the creation time, then the UTF-8 bytes of the id. No event at the boundary is skipped or reported two times.
