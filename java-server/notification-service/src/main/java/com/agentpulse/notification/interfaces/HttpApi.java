@@ -125,6 +125,17 @@ public final class HttpApi {
         return this;
     }
 
+    /**
+     * When {@code refused} is true, makes {@code POST /api/digests/generate} answer 501 and store nothing. Set with a database, where this service
+     * stores a digest but cannot send it. Call it after {@link #withAttention}.
+     */
+    public HttpApi withDigestGenerationRefused(boolean refused) {
+        if (refused && attention != null) {
+            attention.refuseGenerate();
+        }
+        return this;
+    }
+
     /** Turns on the learning suggestions API. */
     public HttpApi withLearning(Learning.Service service, Accounts.Service accounts) {
         this.learning = new LearningApi(api, service, accounts);

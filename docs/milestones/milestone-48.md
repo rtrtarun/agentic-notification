@@ -228,7 +228,9 @@ This phase closes follow-up 2 of phase 48c.
 - **K3.** The differences from the plan in this record are accepted.
 - **K4.** Add a Java test for a critical event when the lease store fails, a Java test for a schema without `schedule_leases`, the table name in the `agents.md` upgrade landmine, and a time limit for the Java digest.
 
-**Limit after K1.** A Java request (`POST /api/digests/generate`) stores a digest but does not send it. The next Go digest does not include those events. Java can also run at the same time as a Go digest. The later parity phase removes these limits.
+**Limit after K1.** Java can run at the same time as a Go digest. The later parity phase removes this limit.
+
+**Later fix: decision K5.** With a database, a Java request (`POST /api/digests/generate`) answers `501` and stores no digest, because Java stores a digest but cannot send it. Before, the next Go digest did not include those events. Without a database, Java keeps the old answers (`200`, `201`), so contract files 13 and 15 are the same. The Go behaviour is the same. A Java test (`AttentionApiTest`) proves the `501`, the checks that run first, and that no digest is stored.
 
 ## Review checklist (48d)
 

@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: with a database, the Java service answers `501` to `POST /api/digests/generate` (`fix/java-digest-generate-501`; owner decision K5; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - Before, Java stored a digest that it could not send. The next Go digest then did not include those events.
+  - Now, with `DATABASE_URL` set, the request answers `501` with the message `digest on request is not available with a database: this service cannot send a digest yet, use the Go service`. Java stores no digest.
+  - The checks for the key (`401`) and for admin access (`403`) run first. Reading digests is not changed.
+  - Without a database, Java keeps the old behaviour (`200` or `201`). Contract files 13 and 15 run Java in memory, so they do not change.
+  - The Go service does not change. No contract step, no schema change and no new setting. Critical events are not part of digests, and no pipeline code changed.
 - Docs: Java gaps, contract counts, managed database limit, Novu choices and the attention model setting (`docs/java-gaps-sync`; owner decisions H13, P2, E4 and N5 of 2027-01-01; record: [milestones/milestone-49.md](milestones/milestone-49.md#phase-49c-delivery-providers)). No code change.
   - `agents.md` and `java-service.md`: `ContractTest` finds 38 contract files. 25 run and 13 are skipped. The Go-only list in `java-service.md` now names files 34, 35 and 37. The docs said that 22 files run.
   - `agents.md` names the Java gaps that were missing: password reset and email verification, the agent registry, the inbound rate limit, CORS, and `/docs` and `/openapi.json`.

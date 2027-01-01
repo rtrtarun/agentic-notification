@@ -259,6 +259,7 @@ public final class Main {
                         com.agentpulse.notification.application.Channels.TEST_GAP, clock))
                 .withAttention(digests, digestStore, id -> eventsForLookup.listRecent(FEEDBACK_LOOKUP_WINDOW).stream()
                         .filter(e -> e.getId().equals(id)).findFirst(), digestEvery, accounts)
+                .withDigestGenerationRefused(database != null)
                 .withSingleSignOn(oidc, ssoPolicy)
                 .start(config.port());
         // As in Go: only a store that can purge (PostgreSQL) gets retention, whatever DISPATCHER_ENABLED says.
