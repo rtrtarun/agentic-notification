@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Java tries each checked webhook address in order (`fix/java-webhook-addresses`; record: [milestones/milestone-45.md](milestones/milestone-45.md), decision H11).
+  - When the TCP connection to one address fails, Java tries the next address, as Go does. All tries share the 10 second time limit of the webhook post.
+  - Java tries no other address after a connection opens. So the body is never sent two times.
+  - No change to the API, to the schema or to the address rules.
 - Fix (MS5, Go): with `binary_parameters=yes` in `DATABASE_URL`, the service can now write `JSONB` values (`fix/jsonb-binary-parameters`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
   - Before the fix, rules, preferences, digests and learning failed to save, and a new database did not start.
   - The PostgreSQL stores pass JSON as text. The contracts of these stores also run with the parameter (`dbtest.OpenBinary`).
