@@ -182,3 +182,21 @@ func TestCriticalSendKeepsRequestValuesNotItsDeadline(t *testing.T) {
 		t.Fatalf("deadline %v, %s ahead; want about %s", provider.deadline, provider.left, criticalDeliveryTimeout)
 	}
 }
+
+// A hanging SMTP, behind a Novu that failed, is still bounded by the critical deadline.
+func TestCriticalFallbackBoundsAHangingSMTP(t *testing.T) {
+	repo := event.NewInMemoryRepository()
+	store := delivery.NewMemoryStore()
+	novu := &emailStub{name: "novu", err: errors.New("novu down")}
+	p := newPipelineWith(repo, delivery.NewFallbackProvider(novu, blockingProvider{}), []policy.Rule{criticalPRRule}).
+		WithOutbox(liveOutbox{delivery.NewOutbox(store, delivery.Targets{}, nil)})
+	p.criticalTimeout = 40 * time.Millisecond
+
+	if _, err := p.Handle(context.Background(), prEvent("c2")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the delivery deadline", err)
+	}
+	wantState(t, repo, "c2", event.ReservationAbsent)
+	if list := jobs(t, store); len(list) != 1 {
+		t.Fatalf("a timed out send must still be logged: %+v", list)
+	}
+}

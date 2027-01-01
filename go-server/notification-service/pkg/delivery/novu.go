@@ -201,6 +201,7 @@ func (f *FallbackProvider) primaryContext(ctx context.Context) (context.Context,
 	if half := time.Until(deadline) / 2; reserve > half {
 		reserve = half
 	}
+	reserve = max(reserve, 0)
 	return context.WithDeadline(ctx, deadline.Add(-reserve))
 }
 

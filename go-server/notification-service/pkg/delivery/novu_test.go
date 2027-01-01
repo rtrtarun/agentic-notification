@@ -236,3 +236,75 @@ func (h *hangingProvider) Send(ctx context.Context, _ notification.NotificationR
 	h.stopped = true
 	return ctx.Err()
 }
+
+func TestFallbackWithExpiredContextCallsNoFallback(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	primaryErr := errors.New("novu down")
+	primary, backup := &fallbackStub{name: "novu", err: primaryErr}, &fallbackStub{name: "smtp"}
+	err := NewFallbackProvider(primary, backup).Send(ctx, emailRequest("a@corp.com"))
+	if !errors.Is(err, primaryErr) || backup.calls != 0 {
+		t.Fatalf("an expired request must stop with the primary error: %v %d", err, backup.calls)
+	}
+}
+
+// deadlineProvider records the deadline of its context and then fails.
+type deadlineProvider struct{ deadline time.Time }
+
+func (d *deadlineProvider) Name() string { return "novu" }
+
+func (d *deadlineProvider) Send(ctx context.Context, _ notification.NotificationRequest) error {
+	d.deadline, _ = ctx.Deadline()
+	return errors.New("novu down")
+}
+
+func TestFallbackReserveNeverExceedsHalfOfTheTimeLeft(t *testing.T) {
+	parent := time.Now().Add(100 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), parent)
+	defer cancel()
+	primary, backup := &deadlineProvider{}, &fallbackStub{name: "smtp"}
+	if err := NewFallbackProvider(primary, backup).Send(ctx, emailRequest("a@corp.com")); err != nil || backup.calls != 1 {
+		t.Fatalf("the fallback should have delivered: %v %d", err, backup.calls)
+	}
+	gap := parent.Sub(primary.deadline)
+	if gap < 30*time.Millisecond || gap > 70*time.Millisecond {
+		t.Fatalf("the primary deadline is %s before the parent deadline; want about 50 ms", gap)
+	}
+}
+
+// recipientsStub records the recipients of each send.
+type recipientsStub struct{ sent [][]string }
+
+func (r *recipientsStub) Name() string { return "smtp" }
+
+func (r *recipientsStub) Send(_ context.Context, req notification.NotificationRequest) error {
+	r.sent = append(r.sent, req.EmailRecipients)
+	return nil
+}
+
+// A partial Novu failure sends the whole list through SMTP. A recipient that Novu accepted gets a
+// second email. This is documented: the duplicate must never become a lost alert.
+func TestCriticalEmailPartialNovuFailureSendsSMTPToAll(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls == 2 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, novuProcessed)
+	}))
+	defer srv.Close()
+	novu, err := NewNovuProvider(srv.URL, "k", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	smtp := &recipientsStub{}
+	if err := NewFallbackProvider(novu, smtp).Send(context.Background(), emailRequest("a@corp.com", "b@corp.com", "c@corp.com")); err != nil {
+		t.Fatal(err)
+	}
+	if len(smtp.sent) != 1 || len(smtp.sent[0]) != 3 {
+		t.Fatalf("smtp sends = %v, want one send to three recipients", smtp.sent)
+	}
+}
