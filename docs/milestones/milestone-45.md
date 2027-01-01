@@ -365,7 +365,7 @@ Results for this phase:
 ## Phase 45f: Java connects to the address it checked (F6)
 
 ### What was built
-- **`PinnedWebhookPoster`** (package `infrastructure`, plain JDK). It finds the host address one time. It refuses the host if one address is not public. It connects to the first address.
+- **`PinnedWebhookPoster`** (package `infrastructure`, plain JDK). It finds the host address one time. It refuses the host if one address is not public. It tries the addresses in order (decision H11).
 - **TLS.** The service sets the host name for SNI and for the certificate check.
 - **One request.** The service sends one `POST` with `Connection: close`. It reads only the status. Only a 2xx status is success. It follows no redirect and uses no proxy.
 - **Time limit.** One limit of 10 seconds covers the connection, TLS, the request and the status. A server that answers slowly cannot extend it.
@@ -375,10 +375,15 @@ Results for this phase:
 ### Decisions made while building
 - **IPv6 unique local addresses (`fc00::/7`) are refused.** The old Java check did not include them. The Go check does.
 - **Interim replies (1xx) are passed over.** The JDK client and the Go client do the same. A `101` reply is a failure.
+- **H11 (owner): try the checked addresses in order, with one time budget for all tries.** The first version of 45f tried only the first address.
+  - Only a failed TCP connection moves to the next address. A TLS error, a write error, a bad reply or a non-2xx status ends the post.
+  - Each try gets an equal part of the time that is left, but not less than 2 seconds if that much is left. The Go dialer uses the same rule.
+  - When the budget ends, Java tries no more addresses. It reports the error of the first address.
 
 ### Differences from the Go service
 - The Java service refuses the host if one address is not public. Go refuses only that address and tries the next one.
-- The Java service tries only the first address. Go tries the next address if one fails.
+- The Java service tries the addresses one after the other. For a host with IPv4 and IPv6 addresses, Go can start the other family after 300 ms.
+- The order of the addresses comes from the resolver of each platform. It can differ between Java and Go.
 - The Java service sends no credentials from the URL. The JDK client did not send them before.
 - The `User-Agent` value is `Java-http-client/<version>`, as the JDK client sent. Go sends `Go-http-client/1.1`.
 
@@ -392,6 +397,9 @@ None. No contract file changed.
 ### Tests
 - `PinnedWebhookPosterTest` uses local fake servers and an injected resolver.
   - `aDnsAnswerThatChangesAfterTheCheckIsNeverUsed`: one lookup, and the connection goes to the checked address.
+  - `anAddressThatRefusesTheConnectionPassesToTheNextOne`: the second address gets the body one time.
+  - `noAddressIsTriedAfterTheSharedTimeEnds` and `theShareOfOneAddressIsNotLessThanTwoSeconds`: the time budget.
+  - `afterAConnectionNoOtherAddressIsTried`: a bad reply, a `500` status and a failed TLS handshake.
   - `anAddressThatIsNotPublicIsRefusedBeforeAnyConnection`: no connection is attempted.
   - `tlsChecksTheCertificateAgainstTheHostNameNotTheAddress`: a wrong name and an unknown certificate are refused.
   - Other tests check the request, the status codes, bad replies, the time limit and bad URLs.

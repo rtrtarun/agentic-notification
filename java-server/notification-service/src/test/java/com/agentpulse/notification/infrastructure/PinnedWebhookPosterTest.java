@@ -15,10 +15,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
@@ -152,6 +154,81 @@ class PinnedWebhookPosterTest {
             assertEquals("build webhook request: invalid URL", failure(poster, url), url);
         }
         assertTrue(dialled.isEmpty());
+    }
+
+    // ---- more than one address (H11) ----------------------------------------------------------------------------
+
+    /** Records each try. The first address fails to connect; each other address reaches the fake server. */
+    private PinnedWebhookPoster.Connector firstFails(IOException failure, int port, List<Integer> timeouts) {
+        return (address, timeout) -> {
+            timeouts.add(timeout);
+            if (timeouts.size() == 1) {
+                dialled.add(address);
+                throw failure;
+            }
+            return to(port).connect(address, timeout);
+        };
+    }
+
+    @Test
+    void anAddressThatRefusesTheConnectionPassesToTheNextOne() throws Exception {
+        try (Fake fake = new Fake(OK)) {
+            List<Integer> timeouts = new ArrayList<>();
+            poster(true, always("203.0.113.10", "203.0.113.11"),
+                    firstFails(new ConnectException("refused"), fake.port(), timeouts))
+                    .post("http://hooks.test/x", BODY);
+
+            assertEquals(List.of(new InetSocketAddress(ip("203.0.113.10"), 80),
+                    new InetSocketAddress(ip("203.0.113.11"), 80)), dialled);
+            assertEquals(1, fake.requests.size(), "the body is sent one time");
+            // The Go rule: each address gets an equal share of the time that is left.
+            assertEquals(TIMEOUT.toMillis() / 2, timeouts.get(0), 100);
+            assertEquals(TIMEOUT.toMillis(), timeouts.get(1), 100);
+        }
+    }
+
+    @Test
+    void theShareOfOneAddressIsNotLessThanTwoSeconds() {
+        List<Integer> timeouts = new ArrayList<>();
+        PinnedWebhookPoster.Connector refuses = (address, timeout) -> {
+            timeouts.add(timeout);
+            throw new ConnectException("refused");
+        };
+        assertEquals("post webhook: ConnectException", failure(poster(false,
+                always("203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"), refuses), "http://hooks.test/x"));
+        assertEquals(4, timeouts.size(), "each address gets one try");
+        assertEquals(2000, timeouts.get(0), 100);
+    }
+
+    @Test
+    void noAddressIsTriedAfterTheSharedTimeEnds() {
+        PinnedWebhookPoster.Connector slow = (address, timeout) -> {
+            dialled.add(address);
+            try {
+                Thread.sleep(timeout + 20L);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            throw new SocketTimeoutException("connect");
+        };
+        PinnedWebhookPoster poster = new PinnedWebhookPoster(false, Duration.ofMillis(200),
+                always("203.0.113.10", "203.0.113.11"), slow, defaultTls());
+        assertEquals("post webhook: SocketTimeoutException", failure(poster, "http://hooks.test/SECRETPATH"));
+        assertEquals(1, dialled.size());
+    }
+
+    @Test
+    void afterAConnectionNoOtherAddressIsTried() throws Exception {
+        // A reply that is not HTTP, a bad status, and a TLS handshake that fails.
+        for (var reply : List.of(List.of("http", "SSH-2.0-x\r\n"), List.of("http", "HTTP/1.1 500 No\r\n\r\n"),
+                List.of("https", OK))) {
+            try (Fake fake = new Fake(reply.get(1))) {
+                dialled.clear();
+                failure(poster(false, always("203.0.113.10", "203.0.113.11"), to(fake.port())),
+                        reply.get(0) + "://hooks.test/SECRETPATH");
+                assertEquals(1, dialled.size(), reply.toString());
+            }
+        }
     }
 
     // ---- the request and the reply ------------------------------------------------------------------------------
