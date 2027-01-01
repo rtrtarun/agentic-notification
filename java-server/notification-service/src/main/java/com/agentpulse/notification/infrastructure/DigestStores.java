@@ -82,7 +82,7 @@ public final class DigestStores {
 
         @Override
         public List<Digests.Digest> list(int limit) {
-            String sql = "SELECT body FROM digests WHERE tenant_id = 'default' AND COALESCE(body->>'userId','') = '' ORDER BY created_at DESC LIMIT ?";
+            String sql = "SELECT body FROM digests WHERE tenant_id = 'default' AND COALESCE(body->>'userId','') = '' ORDER BY created_at DESC, id COLLATE \"C\" DESC LIMIT ?";
             try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setInt(1, limit > 0 ? limit : 100);
                 try (ResultSet rs = ps.executeQuery()) {

@@ -118,6 +118,30 @@ func digestStoreContract(t *testing.T, s DigestStore) {
 			t.Fatalf("List = %+v, %v", list, err)
 		}
 	})
+
+	t.Run("digests with the same creation time are listed by id, largest first", func(t *testing.T) {
+		at := contractNow.Add(40 * time.Hour)
+		// The ids are added out of order, so neither the insertion order nor a reverse of it gives the answer.
+		for _, id := range []string{"t-b", "t-c", "t-a"} {
+			if err := s.Add(ctx, Digest{ID: id, To: at, Title: "tie " + id, CreatedAt: at}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Add(ctx, Digest{ID: "u" + id, UserID: "dora", To: at, Title: "tie " + id, CreatedAt: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		list, err := s.List(ctx, 3)
+		if err != nil || len(list) != 3 || list[0].ID != "t-c" || list[1].ID != "t-b" || list[2].ID != "t-a" {
+			t.Fatalf("List = %+v, %v; want t-c, t-b, t-a", list, err)
+		}
+		mine, err := s.ListFor(ctx, "dora", 3)
+		if err != nil || len(mine) != 3 || mine[0].ID != "ut-c" || mine[1].ID != "ut-b" || mine[2].ID != "ut-a" {
+			t.Fatalf("ListFor = %+v, %v; want ut-c, ut-b, ut-a", mine, err)
+		}
+		if one, _ := s.List(ctx, 1); len(one) != 1 || one[0].ID != "t-c" {
+			t.Fatalf("limit = %+v; want t-c", one)
+		}
+	})
 }
 
 func TestMemoryDigestStoreContract(t *testing.T) { digestStoreContract(t, NewMemoryDigestStore()) }

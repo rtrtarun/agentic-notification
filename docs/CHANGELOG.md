@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: the digest list has a fixed order when two digests have the same creation time, Go and Java (`test/digest-critical-tie`; owner question R9; record: [milestones/milestone-43.md](milestones/milestone-43.md#fix-after-43c-the-digest-cursor-owner-decision-h5)).
+  - Before, `PostgresDigestStore.List`, `ListFor` and the Java `DigestStores.Postgres.list` sorted only by `created_at DESC`. Two digests of one scope with the same time had no defined order. The generator reads the latest digest to find its cursor, so the order matters.
+  - Now the second sort key is `id COLLATE "C" DESC`: the id in byte order, largest first. The Go memory store sorts the same way.
+  - No schema change. `EXPLAIN` on 20000 rows shows `digests_created_idx` with an incremental sort, so the index is still used.
+  - The Java memory store keeps the order of insertion. It does not sort.
+  - Go `digestStoreContract` has a new check that fails on memory and on PostgreSQL without the change. Java `PostgresDigestStoresTest` has the same check.
 - Test: a critical event inside a capped tie of the digest is never digested, Go and Java (`test/digest-critical-tie`; owner question R5; record: [milestones/milestone-43.md](milestones/milestone-43.md#fix-after-43c-the-digest-cursor-owner-decision-h5)).
   - Go `TestCriticalEventInsideACappedTieIsNeverDigested`: 502 held events at one time, and a `critical` event and a merged event in the middle of the tie. The test runs twice: once with a store that leaves them out, once with a store that does not. The digests cover 502 events and never the two.
   - Go `TestCriticalEventInsideACappedTieIsNeverDigestedOnPostgres`: the same on PostgreSQL (integration build).

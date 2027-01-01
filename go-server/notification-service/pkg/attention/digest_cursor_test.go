@@ -80,6 +80,7 @@ func TestDigestKeepsTiedEventsAtTheCap(t *testing.T) {
 	merged := held("t-dup", "push", at, event.DecisionDigest, nil)
 	merged.MergedInto = "t-a"
 	g, _ := newGen(append(events, crit, merged), nil)
+	tickingClock(g)
 
 	ds, seen := runDigests(t, g, maxDigestEvents, 3)
 	if len(seen) != len(events) {
@@ -96,6 +97,7 @@ func TestDigestKeepsTiedEventsAtTheCap(t *testing.T) {
 func TestDigestReadsATieLargerThanTheCap(t *testing.T) {
 	events := tied(1100, t0.Add(time.Hour), func(i int) string { return fmt.Sprintf("e%04d", i) })
 	g, _ := newGen(events, nil)
+	tickingClock(g)
 	if _, seen := runDigests(t, g, 500, 500, 100); len(seen) != len(events) {
 		t.Fatalf("covered %d events; want %d", len(seen), len(events))
 	}
@@ -115,6 +117,7 @@ func TestTiesAreCutInIdByteOrder(t *testing.T) {
 	}
 	sort.Strings(ids)
 	g, _ := newGen(events, nil)
+	tickingClock(g)
 	ds, _ := runDigests(t, g, maxDigestEvents, 1)
 	if ds[0].ToID != ids[maxDigestEvents-1] || covered(ds[1])[0] != ids[maxDigestEvents] {
 		t.Fatalf("first ends at %q, second has %v; want the cut at %q", ds[0].ToID, covered(ds[1]), ids[maxDigestEvents-1])
@@ -150,6 +153,7 @@ func TestAFailedStoreDoesNotMoveTheCursor(t *testing.T) {
 	g, _ := newGen(events, nil)
 	store := &failOnce{MemoryDigestStore: NewMemoryDigestStore()}
 	g.store = store
+	tickingClock(g)
 	if _, made, err := g.Generate(ctx, "x"); err == nil || made {
 		t.Fatalf("generate = %v, %v; want the store error", made, err)
 	}

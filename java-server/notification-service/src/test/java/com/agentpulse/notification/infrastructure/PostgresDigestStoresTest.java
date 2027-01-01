@@ -76,6 +76,19 @@ class PostgresDigestStoresTest {
     }
 
     @Test
+    void digestsWithTheSameCreationTimeAreListedByIdLargestFirst() {
+        DigestStores.Postgres store = new DigestStores.Postgres(source);
+        // A time far from the other tests, so the three digests are the newest ones.
+        Instant at = Instant.parse("2100-01-01T00:00:00Z");
+        // The ids are added out of order, so neither the insertion order nor its reverse gives the answer.
+        for (String suffix : List.of("b", "c", "a")) {
+            store.add(digest("tie-" + suffix, "", at));
+        }
+        List<String> ids = store.list(3).stream().map(Digests.Digest::id).toList();
+        assertEquals(List.of("java-test-" + run + "-tie-c", "java-test-" + run + "-tie-b", "java-test-" + run + "-tie-a"), ids);
+    }
+
+    @Test
     void aDigestWrittenByTheGoServiceIsRead() throws Exception {
         DigestStores.Postgres store = new DigestStores.Postgres(source);
         String id = "java-test-" + run + "-go";
