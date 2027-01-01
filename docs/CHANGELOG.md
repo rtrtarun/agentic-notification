@@ -7,6 +7,15 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - When the TCP connection to one address fails, Java tries the next address, as Go does. All tries share the 10 second time limit of the webhook post.
   - Java tries no other address after a connection opens. So the body is never sent two times.
   - No change to the API, to the schema or to the address rules.
+- Fix (MS5, Go): with `binary_parameters=yes` in `DATABASE_URL`, the service can now write `JSONB` values (`fix/jsonb-binary-parameters`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
+  - Before the fix, rules, preferences, digests and learning failed to save, and a new database did not start.
+  - The PostgreSQL stores pass JSON as text. The contracts of these stores also run with the parameter (`dbtest.OpenBinary`).
+  - The pooled Neon host is not supported until this fix is merged and tested with `LIVE_POOLED=1`. Use the direct host.
+  - `agents.md` section 5: a new index on a large table goes into `pkg/db/indexes.go`.
+  - No schema change.
+- Owner decisions for milestones 42c and 44b (`docs/h2-h3-records`; records: [milestones/milestone-42.md](milestones/milestone-42.md), [milestones/milestone-44.md](milestones/milestone-44.md)). Records only, no code.
+  - The owner accepted contract file `31-analytics.json` for the Java analytics of milestone 42c.
+  - The owner accepted the TypeScript SDK choices of milestone 44b: `@types/node` as a development dependency, Vitest 4, and the working package name `@agentpulse/sdk`. The package is not published.
 - Alerts and inbox actions for hosted workspaces, Go and console (`feature/m50f-hosted-inbox`; record: [milestones/milestone-50.md](milestones/milestone-50.md)). This is step 4 of the MVP path for hosted sign-up.
   - An event that a workspace key sends goes to the tenant of the workspace. Its id is made from the tenant and the agent's id, so two workspaces can use the same id.
   - The pipeline puts each event of a workspace in the in-app inbox of the workspace only. It uses the deployment's rules (locked critical rules first) without their channels, and the heuristic only. No channel, outbox, budget or model.

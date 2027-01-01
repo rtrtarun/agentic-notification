@@ -40,7 +40,7 @@ func (p *PostgresAdjustments) Save(ctx context.Context, a Adjustment) error {
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		ON CONFLICT (id) DO UPDATE SET delta = EXCLUDED.delta, status = EXCLUDED.status, evidence = EXCLUDED.evidence, impact = EXCLUDED.impact,
 			version = EXCLUDED.version, updated_at = EXCLUDED.updated_at, resolved_by = EXCLUDED.resolved_by, resolved_at = EXCLUDED.resolved_at`,
-		a.ID, ScopeKey(a.Source, a.EventType, a.Repository), a.Source, a.EventType, a.Repository, a.Delta, a.Status, evidence, impact,
+		a.ID, ScopeKey(a.Source, a.EventType, a.Repository), a.Source, a.EventType, a.Repository, a.Delta, a.Status, string(evidence), string(impact),
 		a.Version, a.CreatedAt, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt)
 	return err
 }
@@ -124,8 +124,8 @@ func (p *PostgresAdjustments) SaveTenant(ctx context.Context, a Adjustment) erro
 		ON CONFLICT (id) DO UPDATE SET delta = EXCLUDED.delta, status = EXCLUDED.status, impact = EXCLUDED.impact, version = EXCLUDED.version,
 			updated_at = EXCLUDED.updated_at, resolved_by = EXCLUDED.resolved_by, resolved_at = EXCLUDED.resolved_at, claimed_evidence = EXCLUDED.claimed_evidence
 		WHERE learning_adjustments.tenant_id = EXCLUDED.tenant_id AND learning_adjustments.origin = 'app'`,
-		a.ID, TenantScopeKey(a.TenantID, a.Source, a.EventType), a.Source, a.EventType, a.Delta, a.Status, impact,
-		a.Version, a.CreatedAt, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt, a.TenantID, claimed)
+		a.ID, TenantScopeKey(a.TenantID, a.Source, a.EventType), a.Source, a.EventType, a.Delta, a.Status, string(impact),
+		a.Version, a.CreatedAt, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt, a.TenantID, string(claimed))
 	if err != nil {
 		return fmt.Errorf("save tenant adjustment: %w", err)
 	}
@@ -152,14 +152,14 @@ func (p *PostgresAdjustments) SaveTenantIf(ctx context.Context, a Adjustment, pr
 			INSERT INTO learning_adjustments (id, scope_key, source, event_type, repository, delta, status, evidence, impact, version, created_at, updated_at, resolved_by, resolved_at, tenant_id, origin, claimed_evidence)
 			VALUES ($1,$2,$3,$4,'',$5,$6,'{}',$7,$8,$9,$10,$11,$12,$13,'app',$14)
 			ON CONFLICT DO NOTHING`,
-			a.ID, TenantScopeKey(a.TenantID, a.Source, a.EventType), a.Source, a.EventType, a.Delta, a.Status, impact,
-			a.Version, a.CreatedAt, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt, a.TenantID, claimed)
+			a.ID, TenantScopeKey(a.TenantID, a.Source, a.EventType), a.Source, a.EventType, a.Delta, a.Status, string(impact),
+			a.Version, a.CreatedAt, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt, a.TenantID, string(claimed))
 	} else {
 		res, err = p.db.ExecContext(ctx, `
 			UPDATE learning_adjustments SET delta = $2, status = $3, impact = $4, version = $5, updated_at = $6,
 				resolved_by = $7, resolved_at = $8, claimed_evidence = $9
 			WHERE id = $1 AND tenant_id = $10 AND origin = 'app' AND status = $11`,
-			a.ID, a.Delta, a.Status, impact, a.Version, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt, claimed, a.TenantID, prev)
+			a.ID, a.Delta, a.Status, string(impact), a.Version, a.UpdatedAt, a.ResolvedBy, a.ResolvedAt, string(claimed), a.TenantID, prev)
 	}
 	if err != nil {
 		return fmt.Errorf("save tenant adjustment: %w", err)

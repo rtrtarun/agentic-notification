@@ -70,11 +70,11 @@ Measured on 2026-12-28 and 2026-12-29: `postgres:16-alpine` with default setting
 | Managed Redis | `rediss://` | not run | | | | |
 
 ### Owner actions
-0. **First:** look at the production `DATABASE_URL`. If it has `binary_parameters=yes`, remove it (finding MS5). Then save a rule in the console and confirm that it is kept.
+0. **First:** look at the production `DATABASE_URL`. If it has `binary_parameters=yes` and the service does not have the MS5 fix, remove the parameter (or deploy the fix). Then save a rule in the console and confirm that it is kept.
 1. Make a Neon project or branch that holds no real data. Use a role with `CREATEDB` and `CREATEROLE`.
 2. Make a managed Redis with TLS and a password that supports `EVAL` (the plan names Upstash).
 3. Run `scripts/verify_managed_db.sh` with the direct host. [The guide](../deployment.md#managed-postgresql-and-redis-milestone-49a) gives the command.
-4. After the MS5 fix, run it again with the pooled host and `LIVE_POOLED=1`.
+4. After the merge of the MS5 fix, run it again with the pooled host and `LIVE_POOLED=1`.
 5. Optional: add `MIGRATION_LOCK_ROWS=1000000,5000000,10000000`. Check the storage and compute cost of the plan first.
 6. During a load run, restart the managed database and then the Redis. Send `critical` events during each restart. Each one must arrive, or the sender must get a `5xx`.
 7. Record the results in the table above. Give each finding an ID in `implementation-sync.md`.
@@ -82,9 +82,20 @@ Measured on 2026-12-28 and 2026-12-29: `postgres:16-alpine` with default setting
 9. Before you upgrade production from 0.40.0, run `./migrate` as a one-off job.
 
 ### Open questions
-- **Are pooled connections supported?** Not now (finding MS5). Recommendation: use the direct host. Decide after the MS5 fix and owner action 4.
-- **The MS5 fix.** The plan asks for a separate `fix/` PR, so this phase does not contain it. Recommendation: do it next, because it can affect the live service.
 - **Java contract suite on the managed database.** The Java runner can use a running service only for all files together, and the files need an empty store each. Recommendation: keep the Java store tests (action 3) and add this later if it is necessary.
+
+### Owner decisions (2027-01-01)
+- **MS5:** fix it now, in a separate `fix/` PR.
+- **P1:** the pooled Neon host is not supported until the MS5 fix is merged and tested with `LIVE_POOLED=1`. Use the direct host.
+- **P3:** `agents.md` section 5 says that a new index on a large table goes into `pkg/db/indexes.go`.
+
+### MS5 fix (`fix/jsonb-binary-parameters`)
+- **Cause:** with `binary_parameters=yes`, lib/pq sends a `[]byte` parameter as binary data. PostgreSQL then reads the first byte as the `JSONB` version.
+- **Fix:** each PostgreSQL store passes JSON as a `string`. This is correct in the text mode and in the binary mode. The reads did not change.
+- **Database changes:** none.
+- **APIs:** none.
+- **Tests:** `dbtest.OpenBinary` opens a separate database with the parameter. The contracts of the `JSONB` stores also run on it. The tests for rules, preferences, digests and learning failed before the fix.
+- **Not tested:** a pooler, and a managed service.
 
 ### Not done in this phase
 - No managed service was used. All tests ran on local containers.

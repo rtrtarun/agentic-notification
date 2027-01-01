@@ -134,7 +134,7 @@ No other job changes.
 **Not done in this phase.**
 - The new CI job did not run yet. It runs first on the PR.
 - The tests did not run on Node 18 or Node 20 locally. CI runs them on Node 20.
-- No publish to npm (out of scope for milestone 44). The package name stays open until a publish phase.
+- No publish to npm (out of scope for milestone 44). The package is not published.
 - The `critical-invariant-guard` review is not recorded. This phase changes no pipeline code.
 
 ## Review checklist (44b)
@@ -142,8 +142,8 @@ No other job changes.
 - [ ] The `typescript-sdk` job is green, with coverage at or above 80 percent.
 - [ ] `npm ls --omit=dev` shows no runtime dependencies.
 - [ ] The README shows the run example, `notify`, both error modes and the server-side-only warning.
-- [ ] The extra development dependency `@types/node` and the move to Vitest 4 (tests need Node 20) are acceptable.
-- [ ] The package name `@agentpulse/sdk` is acceptable as a working name. It is not published.
+- [x] The extra development dependency `@types/node` and the move to Vitest 4 (tests need Node 20) are acceptable. Owner decision, 2026-12-28: accepted.
+- [x] The package name `@agentpulse/sdk` is acceptable as a working name. Owner decision, 2026-12-28: accepted. It is not published.
 
 ## Phase 44c: what was built
 

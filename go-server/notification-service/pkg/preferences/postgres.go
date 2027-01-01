@@ -41,6 +41,6 @@ func (p *PostgresStore) Save(ctx context.Context, prefs Preferences) error {
 	}
 	_, err = p.db.ExecContext(ctx, `
 		INSERT INTO preferences (id, body, updated_at) VALUES (1, $1, NOW())
-		ON CONFLICT (id) DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()`, body)
+		ON CONFLICT (id) DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()`, string(body))
 	return err
 }

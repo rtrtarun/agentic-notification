@@ -38,3 +38,21 @@ func TestConsoleRuleReplaceLeavesTenantRulesAlone(t *testing.T) {
 		t.Fatalf("console rules = %+v %v", list, err)
 	}
 }
+
+// TestPostgresTenantStoreBinaryParameters runs the contract with binary_parameters=yes.
+func TestPostgresTenantStoreBinaryParameters(t *testing.T) {
+	tenantStoreContract(t, NewPostgresTenantStore(dbtest.OpenBinary(t)))
+}
+
+// TestPostgresStoreBinaryParameters replaces and reads the console rules with binary_parameters=yes.
+// A new database cannot start when this write fails.
+func TestPostgresStoreBinaryParameters(t *testing.T) {
+	ctx := context.Background()
+	store := NewPostgresStore(dbtest.OpenBinary(t))
+	if err := store.Replace(ctx, []policy.Rule{{ID: "w1", Name: "workspace"}}); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if list, err := store.List(ctx); err != nil || len(list) != 1 || list[0].Name != "workspace" {
+		t.Fatalf("console rules = %+v %v", list, err)
+	}
+}
