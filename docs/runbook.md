@@ -87,10 +87,10 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 - **Tool calls are refused in `claude -p`:** allow them with `--allowedTools mcp__<name>__publish_event,...` (the server name you gave `claude mcp add`).
 
 ### Logs show `bind message has N result formats but query has M columns` or `prepared statement "" requires N`
-The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host, then redeploy. Do not add `binary_parameters=yes`: with it, `JSONB` writes fail (next section).
+The database connection goes through a pooler (for Neon, a host with `-pooler`), which mixes up the Go driver's prepared statements between the background workers. Use the direct host, then redeploy. The pooled host is not supported until the fix for finding MS5 is merged and tested with `LIVE_POOLED=1`.
 
 ### Saving rules or preferences fails with `unsupported jsonb version number` (finding MS5)
-`DATABASE_URL` has `binary_parameters=yes`. Remove the parameter and redeploy. Use the direct host.
+`DATABASE_URL` has `binary_parameters=yes`, and the service is a version without the MS5 fix. Update the service, or remove the parameter and redeploy. Use the direct host.
 
 ### Callbacks are not arriving (tenant apps, milestone 40b-2)
 - **Nothing is sent:** `ACTIONS_CALLBACK_SECRET` is unset (no sender is registered) or this process has `DISPATCHER_ENABLED=false` (the start-up log warns). Callbacks run only on the Go dispatcher.

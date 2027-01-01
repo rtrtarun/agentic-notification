@@ -14,3 +14,8 @@ func TestPostgresDigestStoreContract(t *testing.T) {
 	dbtest.Clear(t, conn, "digests")
 	digestStoreContract(t, NewPostgresDigestStore(conn))
 }
+
+// TestPostgresDigestStoreBinaryParameters runs the contract with binary_parameters=yes.
+func TestPostgresDigestStoreBinaryParameters(t *testing.T) {
+	digestStoreContract(t, NewPostgresDigestStore(dbtest.OpenBinary(t)))
+}

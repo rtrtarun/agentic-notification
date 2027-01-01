@@ -60,3 +60,28 @@ func OpenIsolatedURL(t testing.TB) (*sql.DB, string) {
 	}
 	return conn, address.String()
 }
+
+// OpenBinary is OpenIsolated with binary_parameters=yes on the connection, as a deployment can
+// set in DATABASE_URL. In that mode lib/pq sends a []byte argument as binary data, which a JSONB
+// column refuses, so each store that writes JSONB runs its contract on this connection too.
+func OpenBinary(t testing.TB) *sql.DB {
+	t.Helper()
+	_, address := OpenIsolatedURL(t)
+	parsed, err := url.Parse(address)
+	if err != nil {
+		t.Fatalf("parse the test database address: %v", err)
+	}
+	query := parsed.Query()
+	query.Set("binary_parameters", "yes")
+	parsed.RawQuery = query.Encode()
+
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	defer cancel()
+	conn, err := db.Connect(ctx, parsed.String(), db.PoolConfig{MaxOpenConns: 4, MaxIdleConns: 2})
+	if err != nil {
+		t.Fatalf("connect with binary parameters: %v", err)
+	}
+	// Runs before the cleanup of OpenIsolatedURL, which drops the database.
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}

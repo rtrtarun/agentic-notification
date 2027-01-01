@@ -557,14 +557,14 @@ The repository holds the settings and the checks. Nobody has run them against a 
 
 **PostgreSQL connection**
 
-1. Use the direct host, not the pooled host. On Neon, the pooled host has `-pooler` in its name.
+1. Use the direct host. The pooled host is not supported yet (see below). On Neon, the pooled host has `-pooler` in its name.
 2. Set `sslmode=verify-full`. With `sslmode=require`, the client encrypts but does not check who answers.
 3. For Java, also set `sslrootcert=/etc/ssl/certs/ca-certificates.crt`. The Go service accepts the same parameter in its image, so one `DATABASE_URL` works for both.
 4. Remove `channel_binding` if the provider's string has it. The check script gives only `sslmode` and its own parameters to the drivers.
 
-Do not use a transaction pooler for the Go service now. The pooler needs `binary_parameters=yes`, and finding MS5 shows that this parameter makes `JSONB` writes fail. The affected writes are rules, preferences, digests and learning. A new database does not start at all.
+The pooled Neon host is not supported until the fix for finding MS5 is merged and tested with `LIVE_POOLED=1`. Use the direct host.
 
-Do not set `binary_parameters=yes` on the direct host. The direct host does not need it.
+A version without that fix cannot write `JSONB` values with `binary_parameters=yes`. The affected writes are rules, preferences, digests and learning, and a new database does not start. Do not set this parameter on such a version. The direct host does not need it.
 
 For the Java service, a pooled host needs `prepareThreshold=0`. This is not proven either. Each parameter is for one service only. The Go driver sends a parameter that it does not know to the server, and the server refuses the connection. The migration lock is transaction scoped, so transaction pooling allows it.
 
@@ -594,7 +594,7 @@ LIVE_REDIS_URL='rediss://default:pass@host:6379' \
   sh scripts/verify_managed_db.sh
 ```
 
-Then run it again with the pooled host and `LIVE_POOLED=1`. This second run fails until finding MS5 is fixed.
+Then run it again with the pooled host and `LIVE_POOLED=1`. Run it only with a version that has the fix for finding MS5.
 
 ### Backups (milestone 49g)
 - **Self-hosted:** schedule `scripts/backup_postgres.sh` nightly. Keep the backups 14 days, on encrypted storage, with a copy away from the database host (owner decision D9).
@@ -724,7 +724,7 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 
 **Neon note (found deploying 2026-11-07).** With a `-pooler` host the service logged `bind message has 15 result formats but query has 18 columns` (the delivery dispatcher) and `bind message supplies 1 parameters, but prepared statement "" requires 3` (the retention purge) every few seconds. Neon's pooler is PgBouncer in transaction mode: the Go driver's two-step queries from two background workers (the dispatcher's 15-column job query and the attention worker's 18-column event query) landed on one backend connection and clashed. The fix that worked: the direct host and `binary_parameters=yes` on `DATABASE_URL`; after the redeploy the start-up log was clean. Not tested: the direct host alone, or `binary_parameters=yes` alone. The service also takes a lock while migrating, which a pooler can break.
 
-**Warning (finding MS5, milestone 49a).** With `binary_parameters=yes`, the Go service cannot write `JSONB` values. Rules, preferences, digests and learning fail to save. Use the direct host without this parameter.
+**Warning (finding MS5, milestone 49a).** Version 0.40.0 cannot write `JSONB` values with `binary_parameters=yes`. Rules, preferences, digests and learning fail to save. The fix is not released yet. Use the direct host. The pooled host is not supported until the fix is merged and tested with `LIVE_POOLED=1`.
 
 If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). The Go service limits inbound requests with `RATE_LIMIT_PER_MINUTE` (default 600 for each caller and route group). The Java service has no limit yet (milestone 45e). Keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
 

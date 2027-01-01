@@ -119,6 +119,8 @@ Every new database object is built the same way. Use [`pkg/overrides`](go-server
 5. **The same contract on PostgreSQL** (`postgres_integration_test.go`, `//go:build integration`): `conn := dbtest.Open(t)`, `dbtest.Clear(t, conn, "<table>")`, then `storeContract(t, NewPostgresStore(conn))`. Skipped without `TEST_DATABASE_URL`; CI runs it.
 6. **Schema in `pkg/db/migrate.go` only.** Append to the ordered statement list:
    - `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`. Idempotent and **additive only**; a destructive change needs its own approved migration milestone.
+   - **A new index on a large table (`events`, `event_trail`, `delivery_jobs`) goes into `largeTableIndexes` in `pkg/db/indexes.go`, not into `migrate.go`.** The service builds it with `CREATE INDEX CONCURRENTLY` after the migration transaction, so writes continue. The index must not be unique. No query may need it to be correct.
+   - Give a `JSONB` parameter to PostgreSQL as a `string`, never as `[]byte`. With `binary_parameters=yes`, lib/pq sends `[]byte` as binary data, and the write fails. Run the store contract on `dbtest.OpenBinary` also.
    - `TEXT` ids, `TIMESTAMPTZ NOT NULL DEFAULT NOW()` times, `NOT NULL DEFAULT ''` rather than nullable text, `CHECK` constraints for enums, an index on every lookup or grouping column.
    - A comment naming the owning package.
    - Workspace-scoped tables get `tenant_id TEXT NOT NULL DEFAULT 'default'`, and every console query filters it (section 4).
