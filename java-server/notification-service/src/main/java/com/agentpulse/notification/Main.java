@@ -156,6 +156,7 @@ public final class Main {
 
         PolicyEngine engine = new PolicyEngine(List.of());
         RulesService rules = new RulesService(ruleStore, engine, seed);
+        metrics.withRulesRefused(rules::refused);
 
         JedisKeyStore redis = null;
         Dedup.Deduper deduper;

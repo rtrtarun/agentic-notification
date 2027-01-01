@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -111,6 +112,7 @@ public final class Metrics implements Recorder {
     private final Duration gaugeTimeout;
     private volatile Supplier<Map<String, Integer>> queueDepth;
     private volatile Supplier<long[]> spanStats;
+    private volatile BooleanSupplier rulesRefused;
 
     public Metrics() {
         this(GAUGE_TIMEOUT);
@@ -130,6 +132,12 @@ public final class Metrics implements Recorder {
     /** Reads the span exporter's {sent, dropped, failed} at every scrape. Without it they are zero. */
     public Metrics withSpanStats(Supplier<long[]> stats) {
         this.spanStats = stats;
+        return this;
+    }
+
+    /** Makes {@code rules_stored_list_refused} read {@code refused} at every scrape. Without it the gauge is 0. */
+    public Metrics withRulesRefused(BooleanSupplier refused) {
+        this.rulesRefused = refused;
         return this;
     }
 
@@ -206,6 +214,10 @@ public final class Metrics implements Recorder {
         inline.write(out, "delivery_inline_total", "Inline deliveries of critical events, by result.");
         jobs.write(out, "delivery_jobs_total", "Finished dispatcher attempts, by channel and result.");
         capped.write(out, "delivery_capped_total", "Jobs dead-lettered by the daily cap, by channel.");
+
+        BooleanSupplier refused = rulesRefused;
+        header(out, "rules_stored_list_refused", "1 while the last check refused the stored rules, else 0.", "gauge");
+        line(out, "rules_stored_list_refused", refused != null && refused.getAsBoolean() ? 1 : 0);
 
         Supplier<long[]> stats = spanStats;
         long[] spans = stats == null ? new long[] {0, 0, 0} : stats.get();

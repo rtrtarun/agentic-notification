@@ -7,6 +7,7 @@ import (
 
 	"github.com/agentpulse/notification-service/pkg/learning"
 	"github.com/agentpulse/notification-service/pkg/overrides"
+	"github.com/agentpulse/notification-service/pkg/rules"
 	"github.com/agentpulse/notification-service/pkg/util"
 )
 
@@ -82,6 +83,9 @@ func (s *Server) learningFailure(w http.ResponseWriter, r *http.Request, err err
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: err.Error()})
 	case errors.Is(err, learning.ErrNotPending), errors.Is(err, learning.ErrRuleGone):
 		util.WriteJSON(w, http.StatusConflict, util.ErrorResponse{Error: err.Error()})
+	case errors.Is(err, rules.ErrSuspectRules):
+		// Nothing was saved, so the suggestion stays pending.
+		util.WriteJSON(w, http.StatusConflict, util.ErrorResponse{Error: rules.ErrSuspectRules.Error()})
 	case errors.Is(err, learning.ErrGuardrail):
 		util.WriteJSON(w, http.StatusForbidden, util.ErrorResponse{Error: err.Error()})
 	case errors.Is(err, overrides.ErrInvalid):

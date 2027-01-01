@@ -119,6 +119,9 @@ components:
       headers:
         Retry-After: {schema: {type: integer, minimum: 1}}
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    RulesConflict:
+      description: The rule is locked, or the stored rules drop or weaken a locked rule that is in force. Nothing is saved. Repair the stored rules, then send the request again.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Unavailable:
       description: The service cannot do the request now. Retry after the `Retry-After` seconds, if the header is present. Another request sends the same critical event now. The service answers with this status and `Retry-After` 5.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
@@ -883,6 +886,7 @@ paths:
         '201': {description: The rule is created.}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/RulesConflict'}
   /api/rules/reorder:
     post:
       tags: [Console]
@@ -894,6 +898,7 @@ paths:
       responses:
         '200': {description: The order is changed.}
         '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/RulesConflict'}
   /api/rules/test:
     post:
       tags: [Console]
@@ -919,6 +924,8 @@ paths:
         '200': {description: The rule is changed.}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/RulesConflict'}
     delete:
       tags: [Console]
       summary: Delete a rule (admin)
@@ -926,6 +933,8 @@ paths:
       responses:
         '204': {description: The rule is deleted.}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/RulesConflict'}
   /api/policies:
     get:
       tags: [Console]
@@ -1122,6 +1131,9 @@ paths:
         '200': {description: The suggestion is resolved.}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The suggestion is not pending, its rule is gone, or the stored rules drop or weaken a locked rule that is in force. Nothing is saved, and a suggestion that was pending stays pending.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /api/learning/adjustments:
     get:
       tags: [Learning]

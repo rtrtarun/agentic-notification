@@ -154,7 +154,8 @@ func (s *Server) rulesFailed(w http.ResponseWriter, r *http.Request, what string
 	switch {
 	case errors.Is(err, rules.ErrNotFound):
 		util.WriteJSON(w, http.StatusNotFound, util.ErrorResponse{Error: err.Error()})
-	case errors.Is(err, rules.ErrLocked):
+	case errors.Is(err, rules.ErrLocked), errors.Is(err, rules.ErrSuspectRules):
+		// The guard already logged a refused list, so there is no error log here.
 		util.WriteJSON(w, http.StatusConflict, util.ErrorResponse{Error: err.Error()})
 	case errors.Is(err, rules.ErrInvalid):
 		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: err.Error()})

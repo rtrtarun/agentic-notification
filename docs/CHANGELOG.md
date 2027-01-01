@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Phase 48c-2: a local rule save cannot drop or weaken a locked rule, Go and Java (`fix/rules-save-guard`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - Each local rule save runs the locked-rule guard of the reload before it writes. This applies to create, update, delete, reorder and "apply suggestion".
+  - When the stored rules drop or weaken a locked rule in force, the save answers `409` and writes nothing. The rules in force stay. The message is `the stored rules drop or weaken a locked rule that is in force; repair the stored rules`.
+  - `POST /api/learning/suggestions/{id}/apply` answers `409` for this cause, not `500`. The suggestion stays pending.
+  - New gauge `rules_stored_list_refused`: `1` while the last check refused the stored rules, else `0`. The shared metrics fixture has the new lines.
+  - The service writes one warning for each different refused stored list, not one at each reload. It writes one information line when the stored rules are accepted again.
+  - A save now stores and applies the rules with the locked rules first, as a reload and the start do. The service does not sort the rules in a different way.
+  - `openapi.yaml` now documents the `409` of the rule routes. The locked-rule `409` was not documented before.
+  - No schema change, no new setting and no new route.
 - Fix two tests that failed at random (`fix/flaky-tests`; owner decisions B2 and M2; records: [milestones/milestone-46.md](milestones/milestone-46.md#known-problem) and [milestones/milestone-42.md](milestones/milestone-42.md#later-fix-a-scrape-test-that-failed-under-load)).
   - Go: each test in `pkg/event/postgres_integration_test.go` now uses a database of its own (`dbtest.OpenIsolated`). Before, the tests used the shared database, so rows of other packages came into `List` (`TestPostgresSaveExistsListRoundTrip` read two events). The tests also emptied `events` with `TRUNCATE events CASCADE`, and that removed the rows of other packages' tests.
   - Java: `SacredInvariantTest.aScrapeStuckOnTheQueueDoesNotDelayACriticalEvent` no longer has a 1-second limit. Latches hold the scrape until the critical webhook has its answer, and the scrape gets a long gauge time-out. A webhook that waits for the scrape still fails the test. The constructor `Metrics(Duration)` is now public for this test.

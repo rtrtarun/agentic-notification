@@ -7,6 +7,9 @@ Manage the Layer 1 policy rules while the service runs. No AI here.
 - Every change is handed to the engine through `Applier` (`*policy.Engine.SetRules`), so it affects the next event with no restart.
 - `KeepFresh` calls `Refresh` at each `CONFIG_REFRESH_INTERVAL`. A change from a different replica thus applies here (milestone 48c). `Refresh` gives the list to the engine only when the content changed.
 - A failed read keeps the rules in force. `Refresh` also refuses a list that removes, unlocks, disables or changes a locked rule in force (`ErrSuspectRules`).
+- Each local save (`Create`, `Update`, `Delete`, `Reorder`) runs the same guard before it writes (phase 48c-2). A refused save returns `ErrSuspectRules`, writes nothing and keeps the rules in force. The HTTP layer answers `409`.
+- A save stores and applies the rules with the locked rules first, as `Refresh` and `NewService` do. No other sort is done.
+- `Refused` reports whether the last check (a reload or a save) refused the stored rules. The gauge `rules_stored_list_refused` reads it. The guard writes one warning for each different refused stored list, and one information line when the stored rules are accepted again.
 - **Locked rules** (set by the built-in defaults or `locked: true` in the rules file) cannot be edited, disabled or removed, always run first, and cannot be forged through the API.
 - On start-up the store is seeded from the rules file or defaults. After that the stored rules win; a locked rule that is in the file but missing from the store is added back.
 

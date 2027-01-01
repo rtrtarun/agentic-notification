@@ -22,6 +22,7 @@ class MetricsTest {
     private static Metrics fixed() {
         Metrics m = new Metrics()
                 .withSpanStats(() -> new long[] {7, 2, 1})
+                .withRulesRefused(() -> true)
                 .withQueueDepth(() -> Map.of("pending", 3, "dead", 1, "sent", 9));
         m.notificationAccepted();
         m.callbackDead();
@@ -128,5 +129,12 @@ class MetricsTest {
             assertTrue(System.nanoTime() < deadline, "the gauge must come back once the read ends");
             Thread.sleep(10);
         }
+    }
+
+    @Test
+    void theRefusedRulesGaugeIsZeroWithoutASupplier() {
+        String text = new Metrics().scrape().text();
+        assertTrue(text.contains("# TYPE rules_stored_list_refused gauge\nrules_stored_list_refused 0\n"), text);
+        assertLine(new Metrics().withRulesRefused(() -> true).scrape().text(), "rules_stored_list_refused 1");
     }
 }

@@ -6,6 +6,8 @@ import com.agentpulse.notification.domain.Event;
 import com.agentpulse.notification.domain.Predicate;
 import com.agentpulse.notification.domain.Rule;
 import com.agentpulse.notification.domain.StoredText;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
@@ -35,6 +38,7 @@ public final class RulesService {
     private static final int MAX_REASON = 200;
     private static final int MAX_PATTERN = 100;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Logger LOG = LoggerFactory.getLogger(RulesService.class);
 
     /** No rule has this id. */
     public static final class NotFoundException extends RuntimeException {
@@ -61,11 +65,17 @@ public final class RulesService {
     private final PolicyEngine engine;
     private final Supplier<String> newId;
     private List<Rule> applied = List.of(); // the list the engine holds; guarded by this
+    /** True while the last guard check refused the stored rules. */
+    private final AtomicBoolean refused = new AtomicBoolean();
+    private List<Rule> refusedStored; // the last refused stored list; guarded by this
 
-    /** A reload found a list without a locked rule that is in force, so it was ignored. */
+    /**
+     * A stored rule list drops or weakens a locked rule in force, so the service refused it: a reload keeps the rules
+     * in force, and a save writes nothing.
+     */
     public static final class SuspectRulesException extends RuntimeException {
         public SuspectRulesException() {
-            super("the stored rules lack a locked rule that is in force");
+            super("the stored rules drop or weaken a locked rule that is in force; repair the stored rules");
         }
     }
 
@@ -142,6 +152,14 @@ public final class RulesService {
         return true;
     }
 
+    /**
+     * Whether the last guard check refused the stored rules. It reads an atomic only, so a metrics scrape never waits
+     * for a store read that holds the lock.
+     */
+    public boolean refused() {
+        return refused.get();
+    }
+
     /** The rules in evaluation order. */
     public List<Rule> list() {
         return store.list();
@@ -149,19 +167,21 @@ public final class RulesService {
 
     /** Appends an unlocked rule after the existing ones. */
     public synchronized Rule create(Rule in) {
-        List<Rule> list = new ArrayList<>(store.list());
+        List<Rule> stored = store.list();
+        List<Rule> list = new ArrayList<>(stored);
         if (list.size() >= MAX_RULES) {
             throw new InvalidException("at most " + MAX_RULES + " rules");
         }
         Rule rule = normalise(in, list, "").withId(newId.get());
         list.add(rule);
-        save(list);
+        save(stored, list);
         return rule;
     }
 
     /** Replaces an unlocked rule's content. The id and position stay. */
     public synchronized Rule update(String id, Rule in) {
-        List<Rule> list = new ArrayList<>(store.list());
+        List<Rule> stored = store.list();
+        List<Rule> list = new ArrayList<>(stored);
         int idx = indexOf(list, id);
         if (idx < 0) {
             throw new NotFoundException();
@@ -171,13 +191,14 @@ public final class RulesService {
         }
         Rule rule = normalise(in, list, id).withId(id);
         list.set(idx, rule);
-        save(list);
+        save(stored, list);
         return rule;
     }
 
     /** Removes an unlocked rule. */
     public synchronized void delete(String id) {
-        List<Rule> list = new ArrayList<>(store.list());
+        List<Rule> stored = store.list();
+        List<Rule> list = new ArrayList<>(stored);
         int idx = indexOf(list, id);
         if (idx < 0) {
             throw new NotFoundException();
@@ -186,7 +207,7 @@ public final class RulesService {
             throw new LockedException();
         }
         list.remove(idx);
-        save(list);
+        save(stored, list);
     }
 
     /** Sets the evaluation order: every rule exactly once, and every locked rule before every unlocked one. */
@@ -210,12 +231,39 @@ public final class RulesService {
             seenUnlocked = seenUnlocked || !r.locked();
             out.add(r);
         }
-        save(out);
+        save(list, out);
     }
 
-    private void save(List<Rule> list) {
-        store.replace(list);
-        apply(list);
+    /**
+     * Checks {@code next} against the locked rules in force, then stores and applies {@code lockedFirst(next)}.
+     * {@code stored} is the list read at the start of the change. A refusal writes nothing. The caller holds the lock.
+     */
+    private void save(List<Rule> stored, List<Rule> next) {
+        guard(stored, next);
+        List<Rule> ordered = lockedFirst(next);
+        store.replace(ordered);
+        apply(ordered);
+    }
+
+    /**
+     * Checks {@code next} against the locked rules in force. {@code stored} is the list as the store returned it. On
+     * a refusal it sets the refused state and warns one time for each different stored list. On a pass it clears the
+     * state and logs one information line if the state was set. The caller holds the lock.
+     */
+    private void guard(List<Rule> stored, List<Rule> next) {
+        String missing = firstMissingLocked(applied, next);
+        if (missing != null) {
+            refused.set(true);
+            if (!stored.equals(refusedStored)) {
+                refusedStored = List.copyOf(stored);
+                LOG.warn("the stored rules are refused; keeping the rules in force rule={}", missing);
+            }
+            throw new SuspectRulesException();
+        }
+        if (refused.getAndSet(false)) {
+            LOG.info("the stored rules are accepted again");
+        }
+        refusedStored = null;
     }
 
     private synchronized void apply(List<Rule> list) {
@@ -232,10 +280,9 @@ public final class RulesService {
      * @throws SuspectRulesException when the stored list drops or alters a locked rule in force
      */
     public synchronized boolean refresh() {
-        List<Rule> next = lockedFirst(store.list());
-        if (!keepsLocked(applied, next)) {
-            throw new SuspectRulesException();
-        }
+        List<Rule> stored = store.list();
+        List<Rule> next = lockedFirst(stored);
+        guard(stored, next);
         if (next.equals(applied)) {
             return false;
         }
@@ -243,10 +290,14 @@ public final class RulesService {
         return true;
     }
 
-    /** Whether every locked rule in force is still in {@code next}, locked and unchanged in effect. */
-    private static boolean keepsLocked(List<Rule> inForce, List<Rule> next) {
-        return inForce.stream().filter(Rule::locked).allMatch(old -> next.stream()
-                .anyMatch(r -> r.locked() && r.name().equalsIgnoreCase(old.name()) && effect(r).equals(effect(old))));
+    /**
+     * The name of the first locked rule in force that {@code next} drops, unlocks or changes in effect, or null when
+     * every locked rule in force is still there.
+     */
+    private static String firstMissingLocked(List<Rule> inForce, List<Rule> next) {
+        return inForce.stream().filter(Rule::locked).filter(old -> next.stream()
+                .noneMatch(r -> r.locked() && r.name().equalsIgnoreCase(old.name()) && effect(r).equals(effect(old))))
+                .map(Rule::name).findFirst().orElse(null);
     }
 
     /** What a rule matches and decides, in a form that does not depend on how a number was read. */

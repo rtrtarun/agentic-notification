@@ -79,6 +79,23 @@ func TestACriticalEventIsStillDeliveredInlineAfterABadRuleReload(t *testing.T) {
 	}
 }
 
+// A refused local save (milestone 48c-2) must leave critical routing and inline delivery as they were.
+func TestACriticalEventIsStillDeliveredInlineAfterARefusedRuleSave(t *testing.T) {
+	p, _, provider := newTestPipeline(nil)
+	store := &brokenRuleStore{MemoryStore: rules.NewMemoryStore()}
+	svc, err := rules.NewService(context.Background(), store, p.policyEngine, policy.DefaultRules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.broken, store.list = true, policy.DefaultRules()[1:]
+	broad := policy.Rule{Name: "quiet github", When: policy.RuleCondition{Source: "github"},
+		Then: policy.RuleOutcome{AttentionClass: event.AttentionBackground}}
+	if _, err := svc.Create(context.Background(), broad); !errors.Is(err, rules.ErrSuspectRules) {
+		t.Fatalf("err = %v, want ErrSuspectRules", err)
+	}
+	mustSendInline(t, p, provider)
+}
+
 func TestACriticalEventIgnoresReloadedOverridesAndPreferences(t *testing.T) {
 	ctx := context.Background()
 	ovStore, prefStore := overrides.NewMemoryStore(), preferences.NewMemoryStore()
