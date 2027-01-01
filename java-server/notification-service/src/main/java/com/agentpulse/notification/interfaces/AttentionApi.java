@@ -26,6 +26,9 @@ final class AttentionApi {
     static final String DIGESTS_PREFIX = "/api/digests";
     static final String EXPLAIN_PREFIX = "/api/explain";
     static final String STATUS_PATH = "/api/attention/status";
+    /** The answer of a refused generate call. It stores no digest. */
+    static final String GENERATE_REFUSED =
+            "digest on request is not available with a database: this service cannot send a digest yet, use the Go service";
     private static final Logger LOG = LoggerFactory.getLogger(AttentionApi.class);
     private static final int DEFAULT_LIMIT = 30;
     private static final int MAX_LIMIT = 100;
@@ -37,6 +40,12 @@ final class AttentionApi {
     private final Function<String, Optional<Event>> lookup;
     private final Duration every;
     private final Accounts.Service accounts;
+    private volatile boolean generateRefused;
+
+    /** Makes {@code POST /api/digests/generate} answer 501: this service cannot send the digest it would store. */
+    void refuseGenerate() {
+        this.generateRefused = true;
+    }
 
     AttentionApi(ApiSupport api, Digests.Generator generator, Digests.Store store, Heuristic heuristic,
                  Function<String, Optional<Event>> lookup, Duration every, Accounts.Service accounts) {
@@ -137,6 +146,10 @@ final class AttentionApi {
         }
         if (!who.admin()) {
             api.error(x, 403, "admin access required");
+            return;
+        }
+        if (generateRefused) {
+            api.error(x, 501, GENERATE_REFUSED);
             return;
         }
         Digests.Digest d;

@@ -61,6 +61,10 @@ class AttentionApiTest {
     }
 
     private void start(boolean withAttention, Duration every) throws Exception {
+        start(withAttention, every, false);
+    }
+
+    private void start(boolean withAttention, Duration every, boolean refuseGenerate) throws Exception {
         Config config = Config.load(Map.of("API_KEY", "k", "ALLOW_UNSIGNED_WEBHOOKS", "true"));
         EventRepository repo = new InMemoryEventRepository(Clock.systemUTC());
         PolicyEngine engine = new PolicyEngine(List.of());
@@ -79,6 +83,9 @@ class AttentionApiTest {
                 return repo.listRecent(1000);
             }, store, h, h, Clock.systemUTC());
             api.withAttention(generator, store, id -> repo.listRecent(1000).stream().filter(e -> e.getId().equals(id)).findFirst(), every, accounts);
+            if (refuseGenerate) {
+                api.withDigestGenerationRefused(true);
+            }
         }
         server = api.start(0);
         base = "http://localhost:" + server.getAddress().getPort();
@@ -125,6 +132,21 @@ class AttentionApiTest {
         assertEquals(id, json(call("GET", "/api/digests/" + id, null, member)).get("id").asText());
         assertEquals("30m0s", json(call("GET", "/api/digests", null, member)).get("every").asText());
         assertEquals("heuristic", json(call("GET", "/api/attention/status", null, admin)).get("provider").asText());
+    }
+
+    @Test
+    void withADatabaseGeneratingAnswers501AndStoresNoDigest() throws Exception {
+        start(true, Duration.ZERO, true);
+        star("a1");
+        HttpResponse<String> r = call("POST", "/api/digests/generate", "", KEY);
+        assertEquals(501, r.statusCode(), r.body());
+        assertTrue(json(r).get("error").asText().contains("cannot send"), r.body());
+        assertEquals(0, json(call("GET", "/api/digests", null, KEY)).get("digests").size());
+        // The refusal comes after the checks for who may generate: a member still gets 403, a missing key 401.
+        assertEquals(403, call("POST", "/api/digests/generate", "", signIn("member@corp.com")).statusCode());
+        assertEquals(401, call("POST", "/api/digests/generate", "", Map.of()).statusCode());
+        // Reading is not affected.
+        assertEquals(200, call("GET", "/api/digests", null, KEY).statusCode());
     }
 
     @Test

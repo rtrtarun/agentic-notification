@@ -6,6 +6,18 @@ Every change to this repository is recorded here, newest first. Milestone-level 
 - Fix: a slow Novu no longer stops the SMTP fallback of a critical email (`fix/novu-smtp-budget`; questions CG1 and CG4; record: [milestones/milestone-49.md](milestones/milestone-49.md#fix-after-49c-the-smtp-reserve-fixnovu-smtp-budget-questions-cg1-and-cg4)).
   - `FallbackProvider` keeps 15 seconds of the request deadline for SMTP. All Novu recipients share the rest. Before, 6 or more recipients and a hanging Novu used all 60 seconds.
   - The comments in Go (`FallbackProvider`, `server.go`) and Java (`Providers.java`) said that a recipient never gets two emails. This was false. After a partial Novu failure, SMTP sends to all recipients, and a recipient that Novu accepted gets a second email. No alert is lost. The comments are corrected.
+- Fix: with a database, the Java service answers `501` to `POST /api/digests/generate` (`fix/java-digest-generate-501`; owner decision K5; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - Before, Java stored a digest that it could not send. The next Go digest then did not include those events.
+  - Now, with `DATABASE_URL` set, the request answers `501` with the message `digest on request is not available with a database: this service cannot send a digest yet, use the Go service`. Java stores no digest.
+  - The checks for the key (`401`) and for admin access (`403`) run first. Reading digests is not changed.
+  - Without a database, Java keeps the old behaviour (`200` or `201`). Contract files 13 and 15 run Java in memory, so they do not change.
+  - The Go service does not change. No contract step, no schema change and no new setting. Critical events are not part of digests, and no pipeline code changed.
+- Docs: Java gaps, contract counts, managed database limit, Novu choices and the attention model setting (`docs/java-gaps-sync`; owner decisions H13, P2, E4 and N5 of 2027-01-01; record: [milestones/milestone-49.md](milestones/milestone-49.md#phase-49c-delivery-providers)). No code change.
+  - `agents.md` and `java-service.md`: `ContractTest` finds 38 contract files. 25 run and 13 are skipped. The Go-only list in `java-service.md` now names files 34, 35 and 37. The docs said that 22 files run.
+  - `agents.md` names the Java gaps that were missing: password reset and email verification, the agent registry, the inbound rate limit, CORS, and `/docs` and `/openapi.json`.
+  - `java-service.md`: the Java contract suite cannot run against a managed database yet.
+  - `configuration.md`: `claude-opus-5-6` and `claude-sonnet-5-6` reject disabled thinking with HTTP 400, so the heuristic answers. The default `claude-haiku-5-5` works.
+  - Milestone 49, phase 49c: the accepted Novu choices are recorded. A reply that is not processed is a temporary failure. A reply that cannot be read, or that is over 64 KiB, gives status `unknown`.
 - Fix: a digest no longer skips held events at the 500-event boundary, Go and Java (`fix/digest-cursor`; owner decision H5; record: [milestones/milestone-43.md](milestones/milestone-43.md#fix-after-43c-the-digest-cursor-owner-decision-h5)).
   - Before, a full digest ended at the creation time of event 500. The next digest started after that time. Thus held events with the same time and a later id were never in a digest.
   - Now a digest window ends at a cursor: the creation time and the id of the last event read. The order is the creation time, then the UTF-8 bytes of the id. No event at the boundary is skipped or reported two times.
