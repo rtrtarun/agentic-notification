@@ -278,7 +278,7 @@ final class AuthApi {
         try {
             ask.ask(email, api.clientAddress(x));
             api.reply(x, 202, Map.of("status", "requested"));
-        } catch (AccountException e) {
+        } catch (RuntimeException e) {
             linkFailure(x, e);
         }
     }
@@ -295,7 +295,7 @@ final class AuthApi {
         try {
             accounts.confirmReset(text(in.get(), "token"), text(in.get(), "password"), api.clientAddress(x));
             api.replyEmpty(x, 204);
-        } catch (AccountException e) {
+        } catch (RuntimeException e) {
             linkFailure(x, e);
         }
     }
@@ -312,7 +312,7 @@ final class AuthApi {
         try {
             accounts.verify(text(in.get(), "token"), api.clientAddress(x));
             api.replyEmpty(x, 204);
-        } catch (AccountException e) {
+        } catch (RuntimeException e) {
             linkFailure(x, e);
         }
     }
@@ -330,15 +330,27 @@ final class AuthApi {
         return true;
     }
 
-    private void linkFailure(HttpExchange x, AccountException e) throws IOException {
-        switch (e.kind()) {
-            case TOO_MANY_REQUESTS -> {
-                x.getResponseHeaders().set("Retry-After", LINK_RETRY_SECONDS);
-                api.error(x, 429, e.getMessage());
+    /**
+     * Answers a failed link request. Any other failure answers 500 and logs the class of the error only. The message
+     * of a database error can quote the hash of a token, so it is never logged.
+     */
+    private void linkFailure(HttpExchange x, RuntimeException failure) throws IOException {
+        if (failure instanceof AccountException e) {
+            switch (e.kind()) {
+                case TOO_MANY_REQUESTS -> {
+                    x.getResponseHeaders().set("Retry-After", LINK_RETRY_SECONDS);
+                    api.error(x, 429, e.getMessage());
+                    return;
+                }
+                case INVALID_LINK, WEAK_PASSWORD -> {
+                    api.error(x, 400, e.getMessage());
+                    return;
+                }
+                default -> { }
             }
-            case INVALID_LINK, WEAK_PASSWORD -> api.error(x, 400, e.getMessage());
-            default -> failed(x, "account link request", e);
         }
+        LOG.error("account link request failed error={}", failure.getClass().getSimpleName());
+        api.error(x, 500, "internal error");
     }
 
     // ---- single sign-on -----------------------------------------------------------------------------------

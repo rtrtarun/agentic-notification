@@ -200,8 +200,9 @@ None. Java uses the column `users.email_verified` and the table `auth_tokens` of
 
 ### Differences from Go
 - **Send time limit.** Go stops a mail after 10 seconds. Java relies on the time limits of its providers (10 seconds for a connection and for a read). It has no separate limit for one job.
-- **Token purge.** Go deletes used and expired tokens (older than 7 days) in its retention loop. Java has `purgeTokens` but no loop calls it. On a shared database the Go loop does the work. A Java-only deployment keeps old rows. A later phase can add the loop.
-- **Logs.** Java logs only the purpose and the class of an error. Go also logs the stage and the SMTP code.
+- **Token purge.** Java has the same loop as Go (`application/TokenPurge`). It deletes used and expired tokens older than 7 days at start and then each hour. It does not use a lease and does not depend on the event retention setting.
+- **Logs.** Java logs only the purpose and the class of an error. Go also logs the stage and the SMTP code. An unexpected failure of a link route also logs the class only, because a database error can quote the hash of a token.
+- **Novu.** With Novu as the email provider, the link goes to Novu in the message of the payload. Thus Novu can read it (the same as in Go).
 - **`hostedSignup`.** Java does not put `hostedSignup` in `GET /api/auth/status` (open sign-up is Go only).
 
 ### Tests
@@ -209,10 +210,10 @@ None. Java uses the column `users.email_verified` and the table `auth_tokens` of
 - HTTP tests (`AccountLinksApiTest`, 8) and a test with a fake SMTP server (`AccountMailSmtpTest`, 3). The last one proves the success path of the SMTP provider (finding F9) and the absence of the agent footer.
 - The token methods of the store have one contract (`AccountTokenContract`). `MemoryAccountStoreTest` runs it on the memory store. `PostgresAccountStoreTest` runs it on PostgreSQL. A test with two threads proves that one token has one winner.
 - `ContractTest`: files 34 and 35 pass on Java. Go `TestContract` also passes.
-- `SacredInvariantTest` runs without change. `Pipeline` and the critical path are not changed. Account mail uses its own sender and does not use the pipeline, the queue or the budget.
+- `SacredInvariantTest` has two new tests: `criticalMailKeepsAgentFooter` (a critical event through the pipeline and the real SMTP provider keeps `Agent: attention-orchestration` and the group) and `criticalDeliveryIgnoresAccountMailQueue` (a full, blocked account mail queue does not delay a critical event). The other tests run without change. `AccountLinksApiTest.notifyStillWorksWhenVerificationRequired` shows that `/notify` works with verification required. `Pipeline` and the critical path are not changed. Account mail uses its own sender and does not use the pipeline, the queue or the budget.
 
 Results on 2027-01-02:
-- Java `mvn clean verify` in Docker, with PostgreSQL 16 that the Go migration created: **801 tests, 0 failures, 5 skipped**. The coverage gates pass. Instruction coverage is 96.5% and branch coverage is 90.3%.
+- Java `mvn clean verify` in Docker, with PostgreSQL 16 that the Go migration created: **809 tests, 0 failures, 5 skipped**. The coverage gates pass. Instruction coverage is 96.5% and branch coverage is 90.3%.
 - Without `TEST_DATABASE_URL`: 754 tests, 0 failures, 19 skipped. The build passes.
 - `ContractTest`: 39 files, 28 run and 11 are skipped (`goOnly`). Files 34 and 35 run and pass. Two steps in other files are also skipped.
 - Go `go test ./pkg/...` passes (it includes `TestContract` with files 34 and 35). `-race` did not run, because this computer has no C compiler.
@@ -221,7 +222,6 @@ Results on 2027-01-02:
 
 ### Not done in this phase
 - The real SMTP check of the success path is in phase 49c.
-- The loop that deletes old tokens in Java (see "Differences from Go").
 
 ### Review checklist
 - [ ] `git diff` shows no change in `Pipeline.java` and `SacredInvariantTest.java`.

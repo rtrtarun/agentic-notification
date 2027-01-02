@@ -2,6 +2,7 @@ package com.agentpulse.notification;
 
 import com.agentpulse.notification.application.Accounts;
 import com.agentpulse.notification.application.MailSender;
+import com.agentpulse.notification.application.TokenPurge;
 import com.agentpulse.notification.application.Budgets;
 import com.agentpulse.notification.application.ConfigRefresh;
 import com.agentpulse.notification.application.Dedup;
@@ -268,6 +269,8 @@ public final class Main {
         Retention retention = new Retention(repository instanceof Ports.EventPurger purger ? purger : null,
                 config.eventRetention(), clock).withLeases(leases);
         retention.start();
+        TokenPurge tokenPurge = new TokenPurge(accounts);
+        tokenPurge.start();
         digestScheduler.start();
         tuningBackground.start();
         ConfigRefresh configRefresh = new ConfigRefresh(config.configRefreshInterval(),
@@ -287,6 +290,7 @@ public final class Main {
             digestScheduler.stop();
             tuningBackground.stop();
             retention.stop();
+            tokenPurge.stop();
             configRefresh.stop();
             server.stop(SHUTDOWN_SECONDS);
             if (accountMail != null && accounts.drainMail(Duration.ofSeconds(SHUTDOWN_SECONDS)) > 0) {

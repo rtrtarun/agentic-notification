@@ -671,7 +671,7 @@ The live tests also read `LIVE_ATTENTION_MODEL` and `LIVE_ATTENTION_TIMEOUT`. Th
 2. Set an email provider: `SMTP_HOST` and `SMTP_SENDER`, or `NOVU_API_KEY`.
 3. To verify new sign-ups, set `AUTH_EMAIL_VERIFICATION=required`.
 
-With Novu, the Novu workflow gets the link in the message. Thus Novu can read the link.
+With Novu, the Novu workflow gets the link in the message. Thus Novu can read the link. This is true for Go and for Java.
 
 The Java service has the same settings and the same endpoints (phase 47b). On a shared database, set `AUTH_EMAIL_VERIFICATION`, `CONSOLE_URL` and the email provider to the same values on both services. If Java has no such settings, its sign-ups count as verified. Upgrade Go first: Java waits for the `auth_tokens` table.
 

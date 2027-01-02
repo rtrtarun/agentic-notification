@@ -67,14 +67,62 @@ class SacredInvariantTest {
 
     /** A pipeline with everything armed against a critical event. */
     private Pipeline armed() {
+        return armed(provider);
+    }
+
+    /** The same, with another provider for the inline send. */
+    private Pipeline armed(NotificationProvider inline) {
         preferences.answer = new Adjustment("background", Status.DELAYED, "quiet hours");
         budget.allow = false;
-        return new Pipeline(Fakes.engine(), provider, repository)
+        return new Pipeline(Fakes.engine(), inline, repository)
                 .withDeduper(new MemoryDeduper(Duration.ofMinutes(10), Clock.systemUTC()))
                 .withClassifier(classifier)
                 .withPreferences(preferences)
                 .withBudget(budget)
                 .withOutbox(outbox);
+    }
+
+    /** Milestone 47b: the agent footer rule for account mail must not change the text of a critical email. */
+    @Test
+    void criticalMailKeepsAgentFooter() throws Exception {
+        try (FakeSmtp smtp = new FakeSmtp()) {
+            NotificationProvider email = Providers.email(new Providers.Smtp("127.0.0.1", smtp.port(), "", "",
+                    "noreply@example.test", false));
+            Event sent = armed(email).withCriticalTargets(new Targets(List.of("ops@example.test"), null, null, null))
+                    .handle(Fakes.event("f1", "security_advisory"));
+            assertEquals(Status.SENT, sent.getDecisionState().getStatus());
+            String transcript = smtp.transcript().get(10, TimeUnit.SECONDS);
+            assertTrue(transcript.contains("Agent: attention-orchestration"), transcript);
+            assertTrue(transcript.contains("Group: " + sent.getSource()), transcript);
+            assertTrue(transcript.contains("Subject: [CRITICAL] github/security_advisory"), transcript);
+        }
+    }
+
+    /** Milestone 47b: a full account mail queue, with a blocked mailer, does not delay a critical event. */
+    @Test
+    void criticalDeliveryIgnoresAccountMailQueue() throws InterruptedException {
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        MailSender sender = new MailSender((to, subject, text) -> { });
+        try {
+            sender.enqueue("test", () -> {
+                blocked.countDown();
+                release.await();
+            });
+            assertTrue(blocked.await(5, TimeUnit.SECONDS), "the sender is blocked");
+            for (int i = 0; i < MailSender.QUEUE_SIZE + 5; i++) {
+                sender.enqueue("test", () -> { }); // the queue fills, and the rest is dropped
+            }
+            Event event = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                    () -> armed().handle(Fakes.event("q1", "security_advisory")));
+            assertEquals(Status.SENT, event.getDecisionState().getStatus());
+            assertEquals(1, provider.sent.size(), "delivered inline while the account mail queue is full");
+            assertEquals(0, classifier.calls);
+            assertEquals(0, budget.calls);
+        } finally {
+            release.countDown();
+            sender.close();
+        }
     }
 
     /** Milestone 43a: retention has its own thread; a purge that never ends delays no critical event. */

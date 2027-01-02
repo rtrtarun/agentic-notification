@@ -65,12 +65,16 @@ class AccountLinksApiTest {
 
     /** {@code mail} false leaves the features off, as without an email provider or a console address. */
     private void start(boolean mail, boolean requireVerification) throws Exception {
+        start(mail, requireVerification, new MemoryAccountStore());
+    }
+
+    private void start(boolean mail, boolean requireVerification, Accounts.Store store) throws Exception {
         Config config = Config.load(Map.of("API_KEY", "k", "ALLOW_UNSIGNED_WEBHOOKS", "true"));
         EventRepository repo = new InMemoryEventRepository(Clock.systemUTC());
         PolicyEngine engine = new PolicyEngine(List.of());
         RulesService rules = new RulesService(new MemoryStores.Rules(), engine, List.of(new Rule("", "default", "",
                 new Rule.Condition("github", "", ""), new Rule.Outcome("standard", "default routing", false), false, false)));
-        Accounts.Service accounts = new Accounts.Service(new MemoryAccountStore(), Duration.ofHours(1), Clock.systemUTC())
+        Accounts.Service accounts = new Accounts.Service(store, Duration.ofHours(1), Clock.systemUTC())
                 .withSignup(true);
         if (mail) {
             sender = new MailSender((to, subject, text) -> mails.add(to + "\n" + text));
@@ -235,5 +239,49 @@ class AccountLinksApiTest {
         assertTrue(json(get("/api/auth/me", KEY)).get("user").get("emailVerified").asBoolean());
         JsonNode login = json(post("/api/auth/login", "{\"email\":\"admin@corp.test\",\"password\":\"" + PASSWORD + "\"}", Map.of()));
         assertTrue(login.get("user").get("emailVerified").asBoolean());
+    }
+
+    /** Milestone 47b: with verification required, the API key path and /notify work as before. */
+    @Test
+    void notifyStillWorksWhenVerificationRequired() throws Exception {
+        start(true, true);
+        post("/api/auth/signup", "{\"email\":\"new@corp.test\",\"name\":\"New\",\"password\":\"" + PASSWORD + "\"}", Map.of());
+        assertEquals(403, post("/api/auth/login", "{\"email\":\"new@corp.test\",\"password\":\"" + PASSWORD + "\"}", Map.of()).statusCode());
+        HttpResponse<String> notify = post("/notify",
+                "{\"agent\":{\"name\":\"bot\"},\"title\":\"Payment failed\",\"message\":\"critical alert\"}",
+                Map.of("X-API-Key", "k", "Content-Type", "application/json"));
+        assertEquals(202, notify.statusCode(), notify.body());
+    }
+
+    /** A database error can quote the hash of a token, so the log holds the class of the error only. */
+    @Test
+    void aFailedTokenUseLogsOnlyTheClassOfTheError() throws Exception {
+        Accounts.Store broken = (Accounts.Store) java.lang.reflect.Proxy.newProxyInstance(
+                Accounts.Store.class.getClassLoader(), new Class<?>[] {Accounts.Store.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("consumeToken")) {
+                        throw new com.agentpulse.notification.application.Ports.PortException(
+                                "duplicate key value violates constraint: token_hash=SECRETHASH", null);
+                    }
+                    try {
+                        return method.invoke(new MemoryAccountStore(), args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        ch.qos.logback.classic.Logger root = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs = new ch.qos.logback.core.read.ListAppender<>();
+        logs.start();
+        root.addAppender(logs);
+        try {
+            start(true, true, broken);
+            HttpResponse<String> r = post("/api/auth/verify-email", "{\"token\":\"some-token\"}", Map.of());
+            assertEquals(500, r.statusCode());
+            assertEquals("internal error", json(r).get("error").asText());
+            String all = logs.list.stream().map(e -> e.getFormattedMessage()).reduce("", (a, b) -> a + "\n" + b);
+            assertTrue(all.contains("account link request failed error=PortException"), all);
+            assertFalse(all.contains("SECRETHASH") || all.contains("some-token"), all);
+        } finally {
+            root.detachAppender(logs);
+        }
     }
 }
