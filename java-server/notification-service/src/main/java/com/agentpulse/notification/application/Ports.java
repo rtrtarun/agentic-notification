@@ -113,6 +113,14 @@ public final class Ports {
         String name();
     }
 
+    /**
+     * Sends one plain-text account mail. Account mail is not an event. It does not go through the pipeline, the
+     * delivery queue or a budget. Implementations throw {@link PortException} on failure.
+     */
+    public interface Mailer {
+        void send(String to, String subject, String text);
+    }
+
     /** Sends one text message. The one place the service talks to a carrier. Implementations throw on failure. */
     public interface SmsGateway {
         /** Identifies the gateway in logs ("mock", "http"). */

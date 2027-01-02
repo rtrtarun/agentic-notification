@@ -1,6 +1,7 @@
 package com.agentpulse.notification.interfaces;
 
 import com.agentpulse.notification.application.Accounts;
+import com.agentpulse.notification.application.MailSender;
 import com.agentpulse.notification.application.MemoryDeduper;
 import com.agentpulse.notification.application.Notify;
 import com.agentpulse.notification.application.Oidc;
@@ -150,6 +151,8 @@ class ContractTest {
             }
             opened.forEach(Main.Channels::close);
             opened.clear();
+            mailSenders.forEach(MailSender::close);
+            mailSenders.clear();
         }
     }
 
@@ -210,6 +213,8 @@ class ContractTest {
 
     /** The delivery sides built for the current file, closed after it. */
     private final List<Main.Channels> opened = new ArrayList<>();
+    /** The account mail senders built for the current file, closed after it. */
+    private final List<MailSender> mailSenders = new ArrayList<>();
 
     private HttpServer startService(JsonNode env) throws Exception {
         // Each stored event gets a later time, so "newest first" does not depend on the machine's clock resolution.
@@ -259,6 +264,11 @@ class ContractTest {
         // The same accounts the Go contract server has: one admin, and sign-up open with admin approval.
         Accounts.Service accounts = new Accounts.Service(new MemoryAccountStore(), Duration.ofHours(1), Clock.systemUTC()).withSignup(true);
         accounts.bootstrap("admin@contract.test", "a long contract admin password");
+        // Password reset and email verification, when the file's settings ask for them, as the service wires them.
+        MailSender mailSender = Main.withAccountMail(accounts, config);
+        if (mailSender != null) {
+            mailSenders.add(mailSender);
+        }
         // Attention Intelligence is on for digests and explanations; the pipeline itself has no classifier and no
         // budget, as in the Go contract server (ATTENTION_CLASSIFY=false, ATTENTION_BUDGET_PER_HOUR=0).
         // Learned score adjustments, as in the Go contract server: LEARNING_MIN_PEOPLE=1 because the contract has one

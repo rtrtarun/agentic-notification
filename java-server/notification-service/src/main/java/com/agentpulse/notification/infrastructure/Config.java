@@ -70,6 +70,7 @@ public record Config(
         String authCookieSecure,
         String authCookieSameSite,
         String authSignup,
+        String authEmailVerification,
         Sso sso,
         String appVersion,
         List<IpRange> trustedProxies) {
@@ -274,6 +275,7 @@ public record Config(
                 choice(env, "AUTH_COOKIE_SECURE", "auto", "auto", "true", "false"),
                 choice(env, "AUTH_COOKIE_SAMESITE", "lax", "lax", "strict", "none"),
                 choice(env, "AUTH_SIGNUP", "off", "off", "approval"),
+                choice(env, "AUTH_EMAIL_VERIFICATION", "off", "off", "required"),
                 sso(env),
                 text(env, "APP_VERSION").isEmpty() ? "dev" : text(env, "APP_VERSION"),
                 IpRange.parseList(text(env, "TRUSTED_PROXY")));

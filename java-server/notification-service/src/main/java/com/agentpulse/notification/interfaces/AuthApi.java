@@ -39,6 +39,9 @@ final class AuthApi {
     private static final String SSO_BUSY = "too many sign-ins wait for the identity provider; "
             + "start the sign-in again in a moment";
     private static final String SSO_BUSY_RETRY_SECONDS = "5";
+    private static final String RESET_OFF = "password reset is not configured";
+    private static final String VERIFICATION_OFF = "email verification is off";
+    private static final String LINK_RETRY_SECONDS = "3600";
     private static final String SSO_OFF = "single sign-on is not configured";
 
     private final ApiSupport api;
@@ -65,6 +68,14 @@ final class AuthApi {
             login(x);
         } else if (path.equals(AUTH_PREFIX + "/signup")) {
             signUp(x);
+        } else if (path.equals(AUTH_PREFIX + "/password-reset")) {
+            linkRequest(x, accounts.passwordResetEnabled(), RESET_OFF, accounts::requestReset);
+        } else if (path.equals(AUTH_PREFIX + "/verify-email/resend")) {
+            linkRequest(x, accounts.verificationRequired(), VERIFICATION_OFF, accounts::requestVerification);
+        } else if (path.equals(AUTH_PREFIX + "/password-reset/confirm")) {
+            resetConfirm(x);
+        } else if (path.equals(AUTH_PREFIX + "/verify-email")) {
+            verifyEmail(x);
         } else if (path.equals(AUTH_PREFIX + "/logout")) {
             logout(x);
         } else if (path.equals(AUTH_PREFIX + "/me")) {
@@ -96,6 +107,8 @@ final class AuthApi {
         }
         body.put("sso", sso);
         body.put("signup", accounts.signupEnabled());
+        body.put("passwordReset", accounts.passwordResetEnabled());
+        body.put("emailVerification", accounts.verificationRequired() ? "required" : "off");
         api.reply(x, 200, body);
     }
 
@@ -123,6 +136,7 @@ final class AuthApi {
                     api.error(x, 429, e.getMessage());
                 }
                 case INVALID_CREDENTIALS -> api.error(x, 401, e.getMessage());
+                case EMAIL_NOT_VERIFIED -> api.reply(x, 403, Map.of("error", e.getMessage(), "code", "unverified"));
                 case PENDING_APPROVAL -> api.reply(x, 403, Map.of("error", e.getMessage(), "code", "pending"));
                 case ACCOUNT_REJECTED -> api.reply(x, 403, Map.of("error", e.getMessage(), "code", "rejected"));
                 default -> failed(x, "login", e);
@@ -141,8 +155,10 @@ final class AuthApi {
         }
         try {
             accounts.signUp(text(in.get(), "email"), text(in.get(), "name"), text(in.get(), "password"), api.clientAddress(x));
-            api.reply(x, 202, Map.of("status", "pending",
-                    "message", "your request was received; an admin must approve it before you can sign in"));
+            String message = accounts.verificationRequired()
+                    ? "your request was received; check your email to verify your address, then an admin must approve it before you can sign in"
+                    : "your request was received; an admin must approve it before you can sign in";
+            api.reply(x, 202, Map.of("status", "pending", "message", message));
         } catch (AccountException e) {
             switch (e.kind()) {
                 case SIGNUP_DISABLED -> api.error(x, 404, e.getMessage());
@@ -182,7 +198,7 @@ final class AuthApi {
         if (p.service()) {
             body.put("via", "apikey");
             body.put("user", Map.of("id", "", "email", "api-key", "name", "Service", "role", Accounts.ROLE_ADMIN,
-                    "disabled", false, "status", Accounts.STATUS_ACTIVE));
+                    "disabled", false, "status", Accounts.STATUS_ACTIVE, "emailVerified", true));
         } else {
             body.put("via", "session");
             body.put("user", view(p.user()));
@@ -236,6 +252,92 @@ final class AuthApi {
                 case NOT_FOUND -> api.error(x, 404, "user not found");
                 default -> failed(x, "account request", e);
             }
+        }
+    }
+
+    // ---- password reset and email verification -----------------------------------------------------------
+
+    /** Asks for an email link. The answer is the same for each email. */
+    private interface LinkAsk {
+        void ask(String email, String ip);
+    }
+
+    private void linkRequest(HttpExchange x, boolean on, String offMessage, LinkAsk ask) throws IOException {
+        if (!linkPost(x, on, offMessage)) {
+            return;
+        }
+        Optional<JsonNode> in = api.readJson(x);
+        if (in.isEmpty()) {
+            return;
+        }
+        String email = text(in.get(), "email");
+        if (email.trim().isEmpty()) {
+            api.error(x, 400, "email is required");
+            return;
+        }
+        try {
+            ask.ask(email, api.clientAddress(x));
+            api.reply(x, 202, Map.of("status", "requested"));
+        } catch (AccountException e) {
+            linkFailure(x, e);
+        }
+    }
+
+    /** POST /api/auth/password-reset/confirm {"token","password"} */
+    private void resetConfirm(HttpExchange x) throws IOException {
+        if (!linkPost(x, accounts.passwordResetEnabled(), RESET_OFF)) {
+            return;
+        }
+        Optional<JsonNode> in = api.readJson(x);
+        if (in.isEmpty()) {
+            return;
+        }
+        try {
+            accounts.confirmReset(text(in.get(), "token"), text(in.get(), "password"), api.clientAddress(x));
+            api.replyEmpty(x, 204);
+        } catch (AccountException e) {
+            linkFailure(x, e);
+        }
+    }
+
+    /** POST /api/auth/verify-email {"token"} */
+    private void verifyEmail(HttpExchange x) throws IOException {
+        if (!linkPost(x, accounts.verificationRequired(), VERIFICATION_OFF)) {
+            return;
+        }
+        Optional<JsonNode> in = api.readJson(x);
+        if (in.isEmpty()) {
+            return;
+        }
+        try {
+            accounts.verify(text(in.get(), "token"), api.clientAddress(x));
+            api.replyEmpty(x, 204);
+        } catch (AccountException e) {
+            linkFailure(x, e);
+        }
+    }
+
+    /** Refuses a wrong method and a feature that is off. It does this before it reads the body. */
+    private boolean linkPost(HttpExchange x, boolean on, String offMessage) throws IOException {
+        if (!"POST".equals(x.getRequestMethod())) {
+            api.methodNotAllowed(x, "POST");
+            return false;
+        }
+        if (!on) {
+            api.error(x, 503, offMessage);
+            return false;
+        }
+        return true;
+    }
+
+    private void linkFailure(HttpExchange x, AccountException e) throws IOException {
+        switch (e.kind()) {
+            case TOO_MANY_REQUESTS -> {
+                x.getResponseHeaders().set("Retry-After", LINK_RETRY_SECONDS);
+                api.error(x, 429, e.getMessage());
+            }
+            case INVALID_LINK, WEAK_PASSWORD -> api.error(x, 400, e.getMessage());
+            default -> failed(x, "account link request", e);
         }
     }
 
@@ -362,6 +464,7 @@ final class AuthApi {
         m.put("role", u.role());
         m.put("disabled", u.disabled());
         m.put("status", u.statusOrActive());
+        m.put("emailVerified", u.emailVerified());
         return m;
     }
 

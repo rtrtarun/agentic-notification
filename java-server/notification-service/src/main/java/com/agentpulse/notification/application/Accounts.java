@@ -2,6 +2,7 @@ package com.agentpulse.notification.application;
 
 import com.agentpulse.notification.domain.StoredText;
 
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -95,6 +96,20 @@ public final class Accounts {
         }
     }
 
+    /** The purposes of an account email token. The database also allows "invite", reserved for organisation invites. */
+    public static final String PURPOSE_VERIFY_EMAIL = "verify_email";
+    public static final String PURPOSE_RESET_PASSWORD = "reset_password";
+
+    /** One account email link. {@code hash} is the SHA-256 of the token in the link, so a database leak gives no link. */
+    public record Token(String hash, String userId, String purpose, Instant expiresAt, Instant createdAt) {}
+
+    /**
+     * Tells the store to save a token if the account is below its mail limit: the store saves nothing if the account
+     * has {@code max} tokens of this purpose created after {@code since}. {@code voidEarlier} cancels the older unused
+     * tokens of the same account and purpose.
+     */
+    public record TokenIssue(Token token, Instant since, int max, boolean voidEarlier) {}
+
     /** Where users, sessions and the audit trail live. Implementations: in memory, and PostgreSQL. */
     public interface Store {
         /** Adds a user; throws {@link AccountException} of kind EMAIL_TAKEN when the email exists. */
@@ -114,6 +129,24 @@ public final class Accounts {
 
         /** Marks the address of an account as verified. */
         void setEmailVerified(String userId);
+
+        /** Sets the password hash of an account and changes nothing else; throws NOT_FOUND for an unknown id. */
+        void setPassword(String userId, String hash);
+
+        /**
+         * Saves a token if the account is below its mail limit and returns whether it did. The check and the save are
+         * one step, so two replicas cannot go above the limit. Throws NOT_FOUND for an unknown account.
+         */
+        boolean issueToken(TokenIssue issue);
+
+        /**
+         * Uses a token one time and returns its account. An unknown, used or expired token, or a token of another
+         * purpose, gives empty. It is one statement in PostgreSQL, so a token works one time, also across services.
+         */
+        Optional<String> consumeToken(String hash, String purpose, Instant now);
+
+        /** Deletes each token that was used or expired before {@code before}. */
+        void deleteStaleTokens(Instant before);
 
         /** Sets the password hash of an account to empty and changes nothing else; throws NOT_FOUND for an unknown id. */
         void clearPassword(String userId);
@@ -146,7 +179,8 @@ public final class Accounts {
     public static final class AccountException extends RuntimeException {
         public enum Kind {
             INVALID_CREDENTIALS, LOCKED, PENDING_APPROVAL, ACCOUNT_REJECTED, SIGNUP_DISABLED, TOO_MANY_SIGNUPS,
-            INVALID_INPUT, WEAK_PASSWORD, EMAIL_TAKEN, LAST_ADMIN, NOT_FOUND, UNAUTHENTICATED, NOT_ALLOWED
+            INVALID_INPUT, WEAK_PASSWORD, EMAIL_TAKEN, LAST_ADMIN, NOT_FOUND, UNAUTHENTICATED, NOT_ALLOWED,
+            EMAIL_NOT_VERIFIED, RESET_UNAVAILABLE, VERIFICATION_OFF, INVALID_LINK, TOO_MANY_REQUESTS
         }
 
         private final Kind kind;
@@ -237,6 +271,18 @@ public final class Accounts {
         }
     }
 
+    /**
+     * The parts that password reset and email verification use. Both features are off without a sender and a console
+     * address. {@code consoleUrl} is the address of the console, and the links open it.
+     */
+    record AccountMail(MailSender sender, String consoleUrl, boolean requireVerification) {
+        static final AccountMail OFF = new AccountMail(null, "", false);
+
+        boolean enabled() {
+            return sender != null && !consoleUrl.isEmpty();
+        }
+    }
+
     /** The use cases: sign-in, sign-up, sessions and account management. */
     public static final class Service {
         private static final int MAX_FAILURES = 5;
@@ -244,6 +290,19 @@ public final class Accounts {
         private static final int SIGNUP_MAX = 20;
         private static final Duration SIGNUP_WINDOW = Duration.ofHours(1);
         private static final Pattern EMAIL = Pattern.compile("^[^@\\s<>\",;:()\\[\\]\\\\]+@[^@\\s<>\",;:()\\[\\]\\\\]+\\.[^@\\s<>\",;:()\\[\\]\\\\]+$");
+        private static final int LINK_REQUESTS_PER_WINDOW = 20;
+        private static final int LINK_USES_PER_WINDOW = 20;
+        private static final Duration LINK_WINDOW = Duration.ofHours(1);
+        /** The maximum number of mails of one purpose that one account gets in one hour. The service ignores more and tells nobody. */
+        public static final int MAILS_PER_HOUR = 3;
+        private static final Duration MAIL_WINDOW = Duration.ofHours(1);
+        /** The longest address that a mail server accepts. A longer address gets no mail. */
+        private static final int MAX_EMAIL_LENGTH = 320;
+        public static final Duration RESET_TOKEN_TTL = Duration.ofMinutes(30);
+        public static final Duration VERIFY_TOKEN_TTL = Duration.ofHours(48);
+        /** The time that the store keeps a used or expired token. */
+        public static final Duration TOKEN_RETENTION = Duration.ofDays(7);
+        private static final String LINK_MESSAGE = "this link is invalid or has expired";
         private static final SecureRandom RANDOM = new SecureRandom();
 
         /** Verified against when an account does not exist, so an unknown email takes as long as a real one. */
@@ -257,6 +316,10 @@ public final class Accounts {
         private final Limiter limiter;
         private final Limiter signupLimiter;
         private volatile boolean signup;
+        /** The parts of the account email links. Without a sender and a console address both features are off. */
+        private volatile AccountMail mail = AccountMail.OFF;
+        private final Limiter linkRequests;
+        private final Limiter linkUses;
 
         public Service(Store store, Duration ttl, Clock clock) {
             this.store = store;
@@ -264,6 +327,8 @@ public final class Accounts {
             this.clock = clock;
             this.limiter = new Limiter(MAX_FAILURES, LOCKOUT, clock);
             this.signupLimiter = new Limiter(SIGNUP_MAX, SIGNUP_WINDOW, clock);
+            this.linkRequests = new Limiter(LINK_REQUESTS_PER_WINDOW, LINK_WINDOW, clock);
+            this.linkUses = new Limiter(LINK_USES_PER_WINDOW, LINK_WINDOW, clock);
         }
 
         /** Switches self sign-up on or off. When on, a new account is pending until an admin approves it. */
@@ -309,6 +374,12 @@ public final class Accounts {
             }
             User user = found.get();
             limiter.reset("email:" + normalized);
+            // This check comes after the password check. A person without the password learns nothing.
+            if (verificationRequired() && !user.emailVerified() && !STATUS_REJECTED.equals(user.status())) {
+                audit(user.email(), "login.denied", "", ip, "email not verified");
+                throw new AccountException(AccountException.Kind.EMAIL_NOT_VERIFIED,
+                        "verify your email address before you sign in");
+            }
             if (STATUS_PENDING.equals(user.status())) {
                 audit(user.email(), "login.denied", "", ip, "pending approval");
                 throw new AccountException(AccountException.Kind.PENDING_APPROVAL, "your account is waiting for approval");
@@ -440,7 +511,7 @@ public final class Accounts {
                 throw weakPassword();
             }
             User user = new User(newId(), normalized, cleanName(name), ROLE_MEMBER,
-                    PasswordHasher.hash(password), false, STATUS_PENDING, clock.instant());
+                    PasswordHasher.hash(password), false, STATUS_PENDING, clock.instant(), !verificationRequired());
             try {
                 store.createUser(user);
             } catch (AccountException e) {
@@ -451,6 +522,10 @@ public final class Accounts {
                 throw e;
             }
             audit(normalized, "signup.requested", user.id(), ip, "pending approval");
+            // Save the account before the request for the mail.
+            if (verificationRequired()) {
+                queueVerification(normalized);
+            }
         }
 
         /** Finds who a cookie belongs to. Disabled, pending and rejected accounts never authenticate. */
@@ -537,6 +612,188 @@ public final class Accounts {
 
         public List<AuditEntry> audit(int limit) {
             return store.listAudit(limit);
+        }
+
+        // ---- password reset and email verification --------------------------------------------------------------
+
+        /**
+         * Turns on password reset. It turns on email verification if {@code requireVerification} is true. The console
+         * address must be absolute. The method removes a last slash and a fragment.
+         */
+        public Service withAccountMail(MailSender sender, String consoleUrl, boolean requireVerification) {
+            String base = consoleUrl == null ? "" : consoleUrl;
+            int hash = base.indexOf('#');
+            base = hash < 0 ? base : base.substring(0, hash);
+            base = base.replaceAll("/+$", "");
+            this.mail = new AccountMail(sender, base, requireVerification);
+            return this;
+        }
+
+        /** Tells if a person can ask for a password reset link. */
+        public boolean passwordResetEnabled() {
+            return mail.enabled();
+        }
+
+        /** Tells if a self sign-up must verify its email address. */
+        public boolean verificationRequired() {
+            return mail.enabled() && mail.requireVerification();
+        }
+
+        /** Stops new account mail and waits for the mail in the queue. Returns the number of mails not sent. */
+        public int drainMail(Duration timeout) {
+            return mail.sender() == null ? 0 : mail.sender().drain(timeout);
+        }
+
+        /** Asks for a password reset link. The answer and its time are the same for each email. */
+        public void requestReset(String email, String ip) {
+            if (!passwordResetEnabled()) {
+                throw new AccountException(AccountException.Kind.RESET_UNAVAILABLE, "password reset is not configured");
+            }
+            countRequest(linkRequests, ip);
+            String normalized = normalize(email);
+            if (normalized.length() > MAX_EMAIL_LENGTH) {
+                return;
+            }
+            mail.sender().enqueue(PURPOSE_RESET_PASSWORD, () -> mailReset(normalized));
+        }
+
+        /** Asks for a new verification link. It never tells if the email has an account. */
+        public void requestVerification(String email, String ip) {
+            if (!verificationRequired()) {
+                throw new AccountException(AccountException.Kind.VERIFICATION_OFF, "email verification is off");
+            }
+            countRequest(linkRequests, ip);
+            queueVerification(normalize(email));
+        }
+
+        private void queueVerification(String email) {
+            if (email.length() > MAX_EMAIL_LENGTH) {
+                return;
+            }
+            mail.sender().enqueue(PURPOSE_VERIFY_EMAIL, () -> mailVerification(email));
+        }
+
+        private void countRequest(Limiter limiter, String ip) {
+            String key = "link:" + ip;
+            if (limiter.locked(key)) {
+                throw new AccountException(AccountException.Kind.TOO_MANY_REQUESTS, "too many requests; try again later");
+            }
+            limiter.fail(key); // the limit counts each request
+        }
+
+        /**
+         * Tells if a password reset can change the account. A pending account can reset. Thus the owner of a mailbox
+         * can take back an account that a different person made with that address. A disabled or rejected account and
+         * an account without a password (single sign-on only) cannot reset.
+         */
+        private static boolean canReset(User u) {
+            return !u.disabled() && !STATUS_REJECTED.equals(u.status()) && !u.passwordHash().isEmpty();
+        }
+
+        /** Sends a reset link. It sends nothing to an unknown address or to an account that canReset refuses. */
+        private void mailReset(String email) {
+            Optional<User> found = store.userByEmail(email);
+            if (found.isEmpty() || !canReset(found.get())) {
+                return;
+            }
+            User u = found.get();
+            String token = issueToken(u.id(), PURPOSE_RESET_PASSWORD, RESET_TOKEN_TTL, true);
+            if (token.isEmpty()) {
+                return;
+            }
+            mail.sender().send(u.email(), "Reset your password",
+                    "Someone asked to reset the password of your account. To set a new password, open this link:\n\n"
+                            + link("reset-password", token)
+                            + "\n\nThe link works once, for 30 minutes. If you did not ask for it, do nothing. "
+                            + "Your password does not change.");
+        }
+
+        /** Sends a verification link to an account that is not verified. A new sign-up is pending, so it also gets one. */
+        private void mailVerification(String email) {
+            Optional<User> found = store.userByEmail(email);
+            if (found.isEmpty()) {
+                return;
+            }
+            User u = found.get();
+            if (u.emailVerified() || u.disabled() || STATUS_REJECTED.equals(u.status()) || u.passwordHash().isEmpty()) {
+                return;
+            }
+            String token = issueToken(u.id(), PURPOSE_VERIFY_EMAIL, VERIFY_TOKEN_TTL, false);
+            if (token.isEmpty()) {
+                return;
+            }
+            mail.sender().send(u.email(), "Verify your email address",
+                    "Someone asked for an account with this email address. To verify the address, open this link:\n\n"
+                            + link("verify-email", token)
+                            + "\n\nThe link works once, for 48 hours. If you did not ask for an account, do nothing.");
+        }
+
+        /** The console address of a token. The token is in the fragment, so the console host and Referer never get it. */
+        private String link(String route, String token) {
+            return mail.consoleUrl() + "/#/" + route + "?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
+        }
+
+        /** Saves a new token and returns it. It returns "" if the account is at its mail limit. */
+        private String issueToken(String userId, String purpose, Duration ttl, boolean voidEarlier) {
+            String token = randomToken();
+            Instant now = clock.instant();
+            boolean saved = store.issueToken(new TokenIssue(
+                    new Token(hashToken(token), userId, purpose, now.plus(ttl), now), now.minus(MAIL_WINDOW), MAILS_PER_HOUR,
+                    voidEarlier));
+            return saved ? token : "";
+        }
+
+        /**
+         * Sets a new password with a reset token and ends all sessions of the person. The link proves the address, so the
+         * account becomes verified. An admin approval stays necessary. If the password does not obey the rules, the
+         * token stays usable.
+         */
+        public void confirmReset(String token, String password, String ip) {
+            if (!passwordResetEnabled()) {
+                throw new AccountException(AccountException.Kind.RESET_UNAVAILABLE, "password reset is not configured");
+            }
+            countRequest(linkUses, ip);
+            if (!PasswordHasher.acceptable(password)) {
+                throw weakPassword();
+            }
+            User u = consume(token, PURPOSE_RESET_PASSWORD);
+            if (!canReset(u)) {
+                throw invalidLink();
+            }
+            store.setPassword(u.id(), PasswordHasher.hash(password));
+            store.deleteUserSessions(u.id());
+            // The password and the sessions change first. A failure here leaves no access for an old password.
+            store.setEmailVerified(u.id());
+            audit(u.email(), "password_reset", u.id(), ip, "");
+        }
+
+        /** Uses a verification token to mark the email address of an account as verified. */
+        public void verify(String token, String ip) {
+            if (!verificationRequired()) {
+                throw new AccountException(AccountException.Kind.VERIFICATION_OFF, "email verification is off");
+            }
+            countRequest(linkUses, ip);
+            User u = consume(token, PURPOSE_VERIFY_EMAIL);
+            store.setEmailVerified(u.id());
+            audit(u.email(), "email_verified", u.id(), ip, "");
+        }
+
+        /** Uses a token one time and returns its account. An unknown, used or expired token gives INVALID_LINK. */
+        private User consume(String token, String purpose) {
+            if (token == null || token.isEmpty()) {
+                throw invalidLink();
+            }
+            String userId = store.consumeToken(hashToken(token), purpose, clock.instant()).orElseThrow(Service::invalidLink);
+            return store.userById(userId).orElseThrow(Service::invalidLink);
+        }
+
+        private static AccountException invalidLink() {
+            return new AccountException(AccountException.Kind.INVALID_LINK, LINK_MESSAGE);
+        }
+
+        /** Deletes each token that was used or expired more than {@link #TOKEN_RETENTION} ago. */
+        public void purgeTokens() {
+            store.deleteStaleTokens(clock.instant().minus(TOKEN_RETENTION));
         }
 
         // ---- internals ----------------------------------------------------------------------------------------

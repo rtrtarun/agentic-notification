@@ -47,7 +47,7 @@ Files 28 to 31 (milestones 41 and 42) run on both services:
 
 `33-rate-limits.json` (milestone 45d) is **Go only** until milestone 45e. It sets `RATE_LIMIT_PER_MINUTE=2`. It checks `429` with `Retry-After` on each limited route group, `401` before `429`, no limit on `/health`, and a critical webhook that is `sent` while `/api/events` is over its limit.
 
-Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. Files `34-password-reset.json` and `35-password-reset-off.json` (milestone 47a) are **Go only** until phase 47b. They check the refusals, the same `202` answer for each email, the `503` answers and the new `status` fields. Each service tests the successful path with a false mailer.
+Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. Files `34-password-reset.json` and `35-password-reset-off.json` (milestone 47a) run on both services since phase 47b. They check the refusals, the same `202` answer for each email, the `503` answers and the new `status` fields. Each service tests the successful path with a false mailer.
 
 `36-sso-email-verified.json` (security fix S1) runs on both services (Java since milestone 47c). It checks that a link to an account and a new account need the boolean `email_verified`. It uses the fake identity provider of the runner (see [Fake identity provider](#fake-identity-provider)).
 
@@ -133,7 +133,7 @@ Milestone 40 is Go only by the owner's decision, so its contract files cannot pa
 - Go's `TestContract` ignores the key and replays the file.
 - Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (the report of `ContractTest` gives the number), never as passed and never silently absent.
 
-Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. `33-rate-limits.json` is also Go only, until milestone 45e. `34-password-reset.json` and `35-password-reset-off.json` are Go only until phase 47b. `37-agents.json` is also Go only. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. `33-rate-limits.json` is also Go only, until milestone 45e. `37-agents.json` is also Go only. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
 
 ## Fake identity provider
 

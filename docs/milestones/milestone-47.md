@@ -2,12 +2,12 @@
 
 Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each phase is one PR. The PR targets `master`. Work stops after each phase for review.
 
-**State (2026-12-29): phases 47a, 47g and 47h are merged. Phases 47c and 47d are built and wait for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
+**State (2027-01-02): phases 47a, 47g and 47h are merged. Phases 47b, 47c and 47d are built and wait for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
 
 | Phase | Scope | Services | Status |
 |---|---|---|---|
 | 47a | Password reset and email verification | Go, console | merged (PR #97) |
-| 47b | The same in Java | Java | not started |
+| 47b | The same in Java | Java | built. Waits for review (branch `feature/m47b-java-password-reset`) |
 | 47c | Single sign-on in Java | Java | built. Waits for review (branch `feature/m47c-java-sso`) |
 | 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | built. Waits for review (branch `feature/m47d-address-resolution`). Needs the Slack app scope (owner action D2) |
 | 47e | Personal digests on each person's schedule | Go | not started |
@@ -117,7 +117,7 @@ Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each ph
 ### What was built
 - **Go:** `pkg/auth/tokens.go` (the four operations), `pkg/auth/mailer.go` (the sender), four routes and the new `status` fields.
 - **Console:** the "Forgot your password?" form, the reset screen, the verification screen, the `unverified` sign-in state and a badge for unverified users.
-- **Contract:** files `34-password-reset.json` and `35-password-reset-off.json` (Go only until 47b).
+- **Contract:** files `34-password-reset.json` and `35-password-reset-off.json` (Go only until 47b; both services run them since 47b).
 - **Local tools:** an optional Compose profile `mail` with Mailpit (owner decision Q10).
 
 ### Database changes
@@ -169,6 +169,65 @@ Results on 2026-12-28:
 - [ ] With `required`, a new sign-up cannot sign in before the link.
 - [ ] Sign up with an address, then reset its password. The first password does not work.
 - [ ] An unknown email and a known email get the same answer.
+
+---
+
+## Phase 47b: what was built
+
+### Goals
+- The Java service answers the four endpoints of 47a and the three changed answers as the Go service does.
+- A link that one service issues works on the other service.
+
+### What was built
+- **`Accounts.Service`:** `requestReset`, `confirmReset`, `requestVerification`, `verify`, `purgeTokens` and `withAccountMail`. The rules, the messages, the limits and the mail texts are the same as in `pkg/auth/tokens.go`.
+  - A token is 32 random bytes, in base64url. The store keeps the hex SHA-256 only.
+  - A reset link lasts 30 minutes. A verification link lasts 48 hours. An account gets at most 3 mails of one purpose in one hour.
+  - One client address has at most 20 link requests and 20 link uses in one hour.
+  - A pending account can reset its password (owner decision C1). A reset marks the address as verified and ends all sessions.
+  - A sign-in to an unverified account answers `403` with `code: unverified`, after the password check.
+  - A self sign-up is unverified when `AUTH_EMAIL_VERIFICATION=required`.
+- **Mail:** the port `Ports.Mailer` and the class `application/MailSender`. The sender has one thread and a queue of 100 jobs. The HTTP answer does not wait for it. The account search is also in the job, so the answer time is the same for each email.
+  - `Providers.accountMailer` sends through the email provider that `Main` builds (SMTP, Novu, or Novu with SMTP behind it). It has no agent, so the SMTP message has no agent footer. The same rule now also holds for every SMTP message without an agent, as in Go.
+  - The logs hold the purpose and the class name of an error. They hold no address, no link and no error text.
+- **Store:** `setPassword`, `issueToken`, `consumeToken` and `deleteStaleTokens` in `Accounts.Store`, in memory and in PostgreSQL. `PostgresAccountStore` uses the SQL statements of Go: the user row is locked for the limit, and one `UPDATE ... RETURNING` uses a token.
+- **HTTP (`AuthApi`):** the four routes, `passwordReset` and `emailVerification` in `GET /api/auth/status`, `emailVerified` in each user, and the new sign-up message.
+- **Settings:** `AUTH_EMAIL_VERIFICATION` (`off` or `required`). Both features need an email provider and an http or https `CONSOLE_URL`. Without them, both are off, and `required` is ignored with a warning, as in Go.
+- **Schema check:** Java waits up to 60 seconds for the table `auth_tokens`. Upgrade Go first.
+- **Contract:** no new file. Files `34-password-reset.json` and `35-password-reset-off.json` lose `goOnly`. `ContractTest` now builds the account mail from the settings of a file.
+
+### Database changes
+None. Java uses the column `users.email_verified` and the table `auth_tokens` of 47a. The Go migration already has every column and the index.
+
+### Differences from Go
+- **Send time limit.** Go stops a mail after 10 seconds. Java relies on the time limits of its providers (10 seconds for a connection and for a read). It has no separate limit for one job.
+- **Token purge.** Go deletes used and expired tokens (older than 7 days) in its retention loop. Java has `purgeTokens` but no loop calls it. On a shared database the Go loop does the work. A Java-only deployment keeps old rows. A later phase can add the loop.
+- **Logs.** Java logs only the purpose and the class of an error. Go also logs the stage and the SMTP code.
+- **`hostedSignup`.** Java does not put `hostedSignup` in `GET /api/auth/status` (open sign-up is Go only).
+
+### Tests
+- Java unit tests (`AccountLinksTest`, 24): the settings, the six account states with the same answer, reset, second use, expiry, void of the earlier link, the mail limit, the address limit, a blocked mailer, a failing mailer, a full queue, verification, the `unverified` sign-in, and the audit log without a token.
+- HTTP tests (`AccountLinksApiTest`, 8) and a test with a fake SMTP server (`AccountMailSmtpTest`, 3). The last one proves the success path of the SMTP provider (finding F9) and the absence of the agent footer.
+- The token methods of the store have one contract (`AccountTokenContract`). `MemoryAccountStoreTest` runs it on the memory store. `PostgresAccountStoreTest` runs it on PostgreSQL. A test with two threads proves that one token has one winner.
+- `ContractTest`: files 34 and 35 pass on Java. Go `TestContract` also passes.
+- `SacredInvariantTest` runs without change. `Pipeline` and the critical path are not changed. Account mail uses its own sender and does not use the pipeline, the queue or the budget.
+
+Results on 2027-01-02:
+- Java `mvn clean verify` in Docker, with PostgreSQL 16 that the Go migration created: **801 tests, 0 failures, 5 skipped**. The coverage gates pass. Instruction coverage is 96.5% and branch coverage is 90.3%.
+- Without `TEST_DATABASE_URL`: 754 tests, 0 failures, 19 skipped. The build passes.
+- `ContractTest`: 39 files, 28 run and 11 are skipped (`goOnly`). Files 34 and 35 run and pass. Two steps in other files are also skipped.
+- Go `go test ./pkg/...` passes (it includes `TestContract` with files 34 and 35). `-race` did not run, because this computer has no C compiler.
+- Cross-service check (a temporary program and a temporary Java test, both removed): a link that Go issued works on Java, a link that Java issued works on Go, and a second use fails on both. The two services used one PostgreSQL database.
+- Not run: `golangci-lint`, `govulncheck`, the web tests and the documentation build. No Go or web code changed.
+
+### Not done in this phase
+- The real SMTP check of the success path is in phase 49c.
+- The loop that deletes old tokens in Java (see "Differences from Go").
+
+### Review checklist
+- [ ] `git diff` shows no change in `Pipeline.java` and `SacredInvariantTest.java`.
+- [ ] Start Go and Java on one database with the same `CONSOLE_URL` and mail settings. Ask for a reset on Java. Open the link on the console that uses Go. The password changes.
+- [ ] With `AUTH_EMAIL_VERIFICATION=required` on Java, a sign-up gets `403 unverified` until the link is used.
+- [ ] A second use of a link answers `400` on both services.
 
 ---
 
@@ -275,4 +334,4 @@ These numbers are for the decisions about PR #99. They are not the D1 to D5 of t
 
 ## Milestone 47 phases not yet built
 
-47b, 47e, 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.
+47e, 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.

@@ -673,7 +673,7 @@ The live tests also read `LIVE_ATTENTION_MODEL` and `LIVE_ATTENTION_TIMEOUT`. Th
 
 With Novu, the Novu workflow gets the link in the message. Thus Novu can read the link.
 
-A Java service on the same database does not verify its sign-ups (phase 47b). Set `AUTH_SIGNUP=off` on Java before you set `required` on Go.
+The Java service has the same settings and the same endpoints (phase 47b). On a shared database, set `AUTH_EMAIL_VERIFICATION`, `CONSOLE_URL` and the email provider to the same values on both services. If Java has no such settings, its sign-ups count as verified. Upgrade Go first: Java waits for the `auth_tokens` table.
 
 The limit for each client address uses the connecting address. Behind a proxy, all people share the limit of the proxy.
 

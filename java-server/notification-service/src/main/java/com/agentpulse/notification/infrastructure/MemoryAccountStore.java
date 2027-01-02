@@ -4,6 +4,8 @@ import com.agentpulse.notification.application.Accounts.AccountException;
 import com.agentpulse.notification.application.Accounts.AuditEntry;
 import com.agentpulse.notification.application.Accounts.Session;
 import com.agentpulse.notification.application.Accounts.Store;
+import com.agentpulse.notification.application.Accounts.Token;
+import com.agentpulse.notification.application.Accounts.TokenIssue;
 import com.agentpulse.notification.application.Accounts.User;
 
 import java.time.Instant;
@@ -21,6 +23,17 @@ public final class MemoryAccountStore implements Store {
     private final Map<String, User> users = new HashMap<>();
     private final Map<String, Session> sessions = new HashMap<>();
     private final List<AuditEntry> audit = new ArrayList<>();
+    /** A saved token and the time it was used; null while it is unused. */
+    private static final class Saved {
+        final Token token;
+        Instant usedAt;
+
+        Saved(Token token) {
+            this.token = token;
+        }
+    }
+
+    private final Map<String, Saved> tokens = new HashMap<>();
     private final Map<List<String>, String> identities = new HashMap<>(); // (issuer, subject) to user id
 
     @Override
@@ -67,6 +80,46 @@ public final class MemoryAccountStore implements Store {
     @Override
     public synchronized void setEmailVerified(String userId) {
         users.put(userId, verified(existing(userId), true));
+    }
+
+    @Override
+    public synchronized void setPassword(String userId, String hash) {
+        User u = existing(userId);
+        users.put(userId, new User(u.id(), u.email(), u.name(), u.role(), hash, u.disabled(), u.status(),
+                u.createdAt(), u.emailVerified()));
+    }
+
+    @Override
+    public synchronized boolean issueToken(TokenIssue issue) {
+        Token t = issue.token();
+        existing(t.userId());
+        long recent = tokens.values().stream().filter(s -> s.token.userId().equals(t.userId())
+                && s.token.purpose().equals(t.purpose()) && s.token.createdAt().isAfter(issue.since())).count();
+        if (recent >= issue.max()) {
+            return false;
+        }
+        if (issue.voidEarlier()) {
+            tokens.values().stream().filter(s -> s.token.userId().equals(t.userId())
+                    && s.token.purpose().equals(t.purpose()) && s.usedAt == null).forEach(s -> s.usedAt = t.createdAt());
+        }
+        tokens.put(t.hash(), new Saved(t));
+        return true;
+    }
+
+    @Override
+    public synchronized Optional<String> consumeToken(String hash, String purpose, Instant now) {
+        Saved saved = tokens.get(hash);
+        if (saved == null || !saved.token.purpose().equals(purpose) || saved.usedAt != null
+                || !saved.token.expiresAt().isAfter(now)) {
+            return Optional.empty();
+        }
+        saved.usedAt = now;
+        return Optional.of(saved.token.userId());
+    }
+
+    @Override
+    public synchronized void deleteStaleTokens(Instant before) {
+        tokens.values().removeIf(s -> s.token.expiresAt().isBefore(before) || (s.usedAt != null && s.usedAt.isBefore(before)));
     }
 
     @Override

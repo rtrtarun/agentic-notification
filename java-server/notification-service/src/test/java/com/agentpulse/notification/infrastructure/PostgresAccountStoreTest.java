@@ -172,4 +172,90 @@ class PostgresAccountStoreTest {
         service.updateUser("tester@java-" + RUN + ".test", u.id(), Accounts.Patch.none().withStatus(Accounts.STATUS_ACTIVE));
         assertTrue(service.login(email, "correct horse battery", "10.0.0.1").user().active());
     }
+
+    @Test
+    void theTokenMethodsKeepTheSharedRules() {
+        PostgresAccountStore store = new PostgresAccountStore(source);
+        int[] count = {0};
+        AccountTokenContract.run(store, "java-" + RUN + "-tok-", () -> {
+            User u = user("token" + count[0]++, Accounts.STATUS_ACTIVE);
+            store.createUser(u);
+            return u;
+        });
+    }
+
+    @Test
+    void setPasswordChangesOnlyTheHash() {
+        PostgresAccountStore store = new PostgresAccountStore(source);
+        User u = user("setpass", Accounts.STATUS_ACTIVE);
+        store.createUser(u);
+        AccountTokenContract.setPassword(store, u);
+    }
+
+    @Test
+    void twoReplicasUsingOneTokenAtTheSameTimeHaveExactlyOneWinner() throws Exception {
+        PostgresAccountStore one = new PostgresAccountStore(source);
+        PostgresAccountStore two = new PostgresAccountStore(source);
+        User u = user("race", Accounts.STATUS_ACTIVE);
+        one.createUser(u);
+        String hash = Accounts.hashToken("race-" + RUN);
+        one.issueToken(new Accounts.TokenIssue(new Accounts.Token(hash, u.id(), Accounts.PURPOSE_RESET_PASSWORD,
+                NOW.plusSeconds(600), NOW), NOW.minusSeconds(3600), 3, true));
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            java.util.List<java.util.concurrent.Future<Boolean>> results = new java.util.ArrayList<>();
+            for (PostgresAccountStore store : java.util.List.of(one, two)) {
+                results.add(pool.submit(() -> {
+                    go.await();
+                    return store.consumeToken(hash, Accounts.PURPOSE_RESET_PASSWORD, NOW.plusSeconds(1)).isPresent();
+                }));
+            }
+            go.countDown();
+            int winners = 0;
+            for (java.util.concurrent.Future<Boolean> r : results) {
+                winners += r.get() ? 1 : 0;
+            }
+            assertEquals(1, winners);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aWholeResetAndVerificationWorkAgainstTheDatabase() throws Exception {
+        PostgresAccountStore store = new PostgresAccountStore(source);
+        java.util.concurrent.BlockingQueue<String> mails = new java.util.concurrent.LinkedBlockingQueue<>();
+        com.agentpulse.notification.application.MailSender sender =
+                new com.agentpulse.notification.application.MailSender((to, subject, text) -> mails.add(text));
+        Accounts.Service service = new Accounts.Service(store, Duration.ofHours(1), Clock.systemUTC()).withSignup(true)
+                .withAccountMail(sender, "https://console.java-" + RUN + ".test", true);
+        String email = "links@java-" + RUN + ".test";
+        String password = "correct horse battery";
+        try {
+            service.signUp(email, "Links", password, "10.0.0.2");
+            assertFalse(store.userByEmail(email).orElseThrow().emailVerified());
+            String verifyMail = mails.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(verifyMail != null && verifyMail.contains("/#/verify-email?token="));
+            service.verify(tokenOf(verifyMail), "10.0.0.2");
+            assertTrue(store.userByEmail(email).orElseThrow().emailVerified());
+
+            service.requestReset(email, "10.0.0.2");
+            String resetMail = mails.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(resetMail != null && resetMail.contains("/#/reset-password?token="));
+            service.confirmReset(tokenOf(resetMail), "another long password", "10.0.0.2");
+            assertEquals(AccountException.Kind.INVALID_LINK, assertThrows(AccountException.class,
+                    () -> service.confirmReset(tokenOf(resetMail), "another long password", "10.0.0.2")).kind());
+            assertEquals(AccountException.Kind.PENDING_APPROVAL, assertThrows(AccountException.class,
+                    () -> service.login(email, "another long password", "10.0.0.2")).kind());
+        } finally {
+            sender.close();
+        }
+    }
+
+    private static String tokenOf(String mail) {
+        int at = mail.indexOf("?token=") + "?token=".length();
+        int end = mail.indexOf('\n', at);
+        return mail.substring(at, end < 0 ? mail.length() : end).trim();
+    }
 }

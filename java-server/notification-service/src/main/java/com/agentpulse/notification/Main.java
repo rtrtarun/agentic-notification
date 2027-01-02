@@ -1,6 +1,7 @@
 package com.agentpulse.notification;
 
 import com.agentpulse.notification.application.Accounts;
+import com.agentpulse.notification.application.MailSender;
 import com.agentpulse.notification.application.Budgets;
 import com.agentpulse.notification.application.ConfigRefresh;
 import com.agentpulse.notification.application.Dedup;
@@ -143,6 +144,7 @@ public final class Main {
         }
         Accounts.Service accounts = new Accounts.Service(accountStore, config.authSessionTtl(), clock)
                 .withSignup("approval".equals(config.authSignup()));
+        MailSender accountMail = withAccountMail(accounts, config);
         if (config.bootstrapConfigured()) {
             if (accounts.bootstrap(config.authBootstrapEmail(), config.authBootstrapPassword())) {
                 LOG.info("created the first admin account from AUTH_BOOTSTRAP_EMAIL");
@@ -287,6 +289,9 @@ public final class Main {
             retention.stop();
             configRefresh.stop();
             server.stop(SHUTDOWN_SECONDS);
+            if (accountMail != null && accounts.drainMail(Duration.ofSeconds(SHUTDOWN_SECONDS)) > 0) {
+                LOG.warn("shutdown did not send every account mail");
+            }
             channels.close();
             if (spanExporter != null) {
                 spanExporter.shutdown(Duration.ofSeconds(SHUTDOWN_SECONDS));
@@ -385,6 +390,36 @@ public final class Main {
                 config.novu().enabled(), config.emailRecipients(), config.slackWebhookUrl(), config.teamsWebhookUrl(),
                 config.sms().gateway(), config.sms().recipients(), config.standardChannels(),
                 config.backgroundChannels());
+    }
+
+    /**
+     * Turns on password reset, and email verification when it is asked for. This needs an email provider and an
+     * http or https CONSOLE_URL. Without them both features stay off. The same provider sends critical email; account
+     * mail uses its own sender, so a critical delivery never waits for it. Returns the sender, or null.
+     */
+    public static MailSender withAccountMail(Accounts.Service accounts, Config config) {
+        NotificationProvider provider = config.emailConfigured() ? emailProvider(config) : null;
+        String console = config.sso().consoleUrl();
+        boolean required = "required".equals(config.authEmailVerification());
+        if (provider == null || !usableConsoleUrl(console)) {
+            if (required) {
+                LOG.warn("AUTH_EMAIL_VERIFICATION=required is ignored: it needs an email provider and an http or https "
+                        + "CONSOLE_URL; sign-ups are NOT asked to verify their address");
+            }
+            return null;
+        }
+        MailSender sender = new MailSender(Providers.accountMailer(provider));
+        accounts.withAccountMail(sender, console, required);
+        return sender;
+    }
+
+    private static boolean usableConsoleUrl(String value) {
+        try {
+            java.net.URI uri = java.net.URI.create(value);
+            return ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme())) && uri.getHost() != null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /** The one provider that owns email: Novu with SMTP behind it, Novu alone, or SMTP. */

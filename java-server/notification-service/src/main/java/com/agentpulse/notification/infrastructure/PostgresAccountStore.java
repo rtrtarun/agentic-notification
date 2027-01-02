@@ -4,6 +4,8 @@ import com.agentpulse.notification.application.Accounts.AccountException;
 import com.agentpulse.notification.application.Accounts.AuditEntry;
 import com.agentpulse.notification.application.Accounts.Session;
 import com.agentpulse.notification.application.Accounts.Store;
+import com.agentpulse.notification.application.Accounts.Token;
+import com.agentpulse.notification.application.Accounts.TokenIssue;
 import com.agentpulse.notification.application.Accounts.User;
 import com.agentpulse.notification.application.Ports.PortException;
 
@@ -137,6 +139,106 @@ public final class PostgresAccountStore implements Store {
         } catch (SQLException e) {
             throw new PortException("set email verified: " + e.getMessage(), e);
         }
+    }
+
+    @Override
+    public void setPassword(String userId, String hash) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("UPDATE users SET password_hash = ? WHERE id = ?")) {
+            ps.setString(1, hash);
+            ps.setString(2, userId);
+            if (ps.executeUpdate() == 0) {
+                throw new AccountException(AccountException.Kind.NOT_FOUND, "not found");
+            }
+        } catch (SQLException e) {
+            throw new PortException("set password: " + e.getMessage(), e);
+        }
+    }
+
+    /** Locks the user row first, as Go does. Thus two replicas cannot go above the limit. */
+    @Override
+    public boolean issueToken(TokenIssue issue) {
+        Token t = issue.token();
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                boolean saved = issueIn(c, issue, t);
+                c.commit();
+                return saved;
+            } catch (SQLException | RuntimeException e) {
+                c.rollback();
+                throw e;
+            }
+        } catch (SQLException e) {
+            throw new PortException("issue token: " + e.getMessage(), e);
+        }
+    }
+
+    private static boolean issueIn(Connection c, TokenIssue issue, Token t) throws SQLException {
+        try (PreparedStatement lock = c.prepareStatement("SELECT id FROM users WHERE id = ? FOR UPDATE")) {
+            lock.setString(1, t.userId());
+            try (ResultSet rs = lock.executeQuery()) {
+                if (!rs.next()) {
+                    throw new AccountException(AccountException.Kind.NOT_FOUND, "not found");
+                }
+            }
+        }
+        try (PreparedStatement count = c.prepareStatement(
+                "SELECT COUNT(*) FROM auth_tokens WHERE user_id = ? AND purpose = ? AND created_at > ?")) {
+            count.setString(1, t.userId());
+            count.setString(2, t.purpose());
+            count.setTimestamp(3, Timestamp.from(issue.since()));
+            try (ResultSet rs = count.executeQuery()) {
+                if (rs.next() && rs.getInt(1) >= issue.max()) {
+                    return false;
+                }
+            }
+        }
+        if (issue.voidEarlier()) {
+            try (PreparedStatement cancel = c.prepareStatement(
+                    "UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND purpose = ? AND used_at IS NULL")) {
+                cancel.setTimestamp(1, Timestamp.from(t.createdAt()));
+                cancel.setString(2, t.userId());
+                cancel.setString(3, t.purpose());
+                cancel.executeUpdate();
+            }
+        }
+        try (PreparedStatement insert = c.prepareStatement(
+                "INSERT INTO auth_tokens (token_hash, user_id, purpose, expires_at, created_at) VALUES (?,?,?,?,?)")) {
+            insert.setString(1, t.hash());
+            insert.setString(2, t.userId());
+            insert.setString(3, t.purpose());
+            insert.setTimestamp(4, Timestamp.from(t.expiresAt()));
+            insert.setTimestamp(5, Timestamp.from(t.createdAt()));
+            insert.executeUpdate();
+        }
+        return true;
+    }
+
+    /** One statement, the same as Go's. Thus a token works one time, also when both services run. */
+    @Override
+    public Optional<String> consumeToken(String hash, String purpose, Instant now) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("UPDATE auth_tokens SET used_at = ? "
+                     + "WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id")) {
+            ps.setTimestamp(1, Timestamp.from(now));
+            ps.setString(2, hash);
+            ps.setString(3, purpose);
+            ps.setTimestamp(4, Timestamp.from(now));
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(rs.getString(1)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new PortException("use token: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void deleteStaleTokens(Instant before) {
+        exec("DELETE FROM auth_tokens WHERE expires_at < ? OR used_at < ?", ps -> {
+            ps.setTimestamp(1, Timestamp.from(before));
+            ps.setTimestamp(2, Timestamp.from(before));
+        });
     }
 
     @Override
