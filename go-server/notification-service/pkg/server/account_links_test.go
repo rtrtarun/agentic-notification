@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -166,7 +167,7 @@ func TestAccountLinkRequestQueuesNoEventOrDelivery(t *testing.T) {
 		t.Fatalf("%d", rr.Code)
 	}
 	mailer.token(t, 1)
-	events, err := s.eventRepo.List(context.Background())
+	events, err := eventtest.All(context.Background(), s.eventRepo)
 	if err != nil || len(events) != 0 {
 		t.Fatalf("events = %v %v", events, err)
 	}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"net/http"
 	"strings"
 	"testing"
@@ -64,7 +65,7 @@ func TestALoneSurrogateEscapeIsStoredAsTheReplacementCharacter(t *testing.T) {
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("%d %s", rr.Code, rr.Body.String())
 	}
-	stored, err := s.eventRepo.List(context.Background())
+	stored, err := eventtest.All(context.Background(), s.eventRepo)
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("stored %d, %v", len(stored), err)
 	}

@@ -80,7 +80,7 @@ func workQueueContract(t *testing.T, r queueRepo) {
 		if err := r.UpdateDecision(ctx, "p1", AttentionBackground, DecisionState{Status: DecisionDigest, Reason: "held", ModelVersion: "m", Confidence: 0.8}); err != nil {
 			t.Fatal(err)
 		}
-		all, _ := r.List(ctx)
+		all, _ := allEvents(ctx, r)
 		var got Event
 		for _, e := range all {
 			if e.ID == "p1" {
@@ -107,7 +107,7 @@ func workQueueContract(t *testing.T, r queueRepo) {
 		if err := r.UpdateDecision(ctx, "p2", AttentionCritical, DecisionState{Status: DecisionQueued}); !errors.Is(err, ErrCriticalImmutable) {
 			t.Fatalf("escalating to critical: %v", err)
 		}
-		all, _ := r.List(ctx)
+		all, _ := allEvents(ctx, r)
 		for _, e := range all {
 			switch e.ID {
 			case "c1":
@@ -142,7 +142,7 @@ func TestInMemoryClaimDoesNotShareDecisionState(t *testing.T) {
 	}
 	got, _ := r.ClaimPending(context.Background(), queueNow, time.Minute, 1)
 	got[0].DecisionState.Reason = "tampered"
-	all, _ := r.List(context.Background())
+	all, _ := allEvents(context.Background(), r)
 	if all[0].DecisionState.Reason != "rule" {
 		t.Fatal("a claimed event must be a copy")
 	}
@@ -163,7 +163,7 @@ func traceFieldsContract(t *testing.T, r Repository) {
 			t.Fatal(err)
 		}
 	}
-	all, err := r.List(ctx)
+	all, err := allEvents(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}

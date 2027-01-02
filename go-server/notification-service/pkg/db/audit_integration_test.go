@@ -110,7 +110,10 @@ func TestAuditQueryPlans(t *testing.T) {
 		name string
 		run  func(e explainer) error
 	}{
-		{"event.List", func(e explainer) error { _, err := event.NewPostgresRepository(e).List(ctx); return err }},
+		{"event.Page", func(e explainer) error {
+			_, _, err := event.NewPostgresRepository(e).Page(ctx, event.PageQuery{Limit: event.DefaultListLimit})
+			return err
+		}},
 		{"event.ListDelayed", func(e explainer) error { _, err := event.NewPostgresRepository(e).ListDelayed(ctx, 50); return err }},
 		{"event.ClaimPending", func(e explainer) error {
 			_, err := event.NewPostgresRepository(e).ClaimPending(ctx, now, time.Minute, 50)

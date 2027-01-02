@@ -308,3 +308,18 @@ func sortItems(items []Item, order string) {
 		return newest(i, j)
 	})
 }
+
+// Items returns every visible notification of the workspace, archived and merged ones
+// included, newest first. Repeat counts are filled.
+func (m *MemoryStore) Items(ctx context.Context) ([]Item, error) {
+	records, repeats, err := m.load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Item, 0, len(records))
+	for _, rec := range records {
+		out = append(out, itemOf(rec, repeats[rec.Event.ID]))
+	}
+	sortItems(out, SortNewest)
+	return out, nil
+}

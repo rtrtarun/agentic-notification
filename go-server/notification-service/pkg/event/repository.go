@@ -32,8 +32,6 @@ type Repository interface {
 	Save(ctx context.Context, event Event) error
 	// Exists reports whether an event with this ID was already saved.
 	Exists(ctx context.Context, id string) (bool, error)
-	// List returns the most recent events, oldest first, capped at DefaultListLimit.
-	List(ctx context.Context) ([]Event, error)
 	// Get returns one event of the console workspace, however old, or ErrNotFound.
 	Get(ctx context.Context, id string) (Event, error)
 	// GetMany returns the console workspace's events among ids, each once and in no particular
@@ -54,7 +52,7 @@ type Purger interface {
 	DeleteOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
-// DefaultListLimit caps List so one call cannot load an unbounded table.
+// DefaultListLimit caps one Page, so one call cannot load an unbounded table.
 const DefaultListLimit = 1000
 
 type InMemoryRepository struct {
@@ -131,20 +129,7 @@ func (r *InMemoryRepository) Exists(ctx context.Context, id string) (bool, error
 	return false, nil
 }
 
-func (r *InMemoryRepository) List(ctx context.Context) ([]Event, error) {
-	// The same order as the PostgreSQL repository (created_at, then id), so a run without a
-	// database orders events stored at the same instant exactly as one with it does.
-	out, err := r.ListAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(out) > DefaultListLimit {
-		out = out[len(out)-DefaultListLimit:]
-	}
-	return out, nil
-}
-
-// ListAll returns every event of the console workspace, however old, in List's order. Only the
+// ListAll returns every event of the console workspace, however old, oldest first, ordered by creation time and then by id. Only the
 // memory store has it: the stores that answer queries over all events use it instead of SQL.
 func (r *InMemoryRepository) ListAll(ctx context.Context) ([]Event, error) {
 	if err := ctx.Err(); err != nil {

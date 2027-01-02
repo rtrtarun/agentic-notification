@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Go: analytics and the activity feed read all retained events (milestone 43, phase 43e; finding F10; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43e-what-was-built)).
+  - `GET /api/analytics` now uses SQL aggregates over the whole range. Before, it counted only the newest 1,000 events. Response shapes do not change.
+  - `GET /api/activity` reads the newest rows and the events of the newest actions. It no longer reads a fixed window.
+  - New `insights.Store` (`MemoryStore`, `PostgresStore`). `event.Repository.List` is removed. No database change.
+  - Critical events keep the class `critical` in every count. A stored override cannot lower it.
 - Docs: the contract file count is correct (`docs/contract/README.md`, `docs/architecture.md`).
   - The contract has 38 files. The text said "18 files", which is the count for milestones 34 to 39 only.
   - The text in `docs/contract/README.md` is now in short sentences and lists.

@@ -940,7 +940,7 @@ classDiagram
     }
     class Repository {
         <<interface>>
-        +Save() Exists() List()
+        +Save() Exists()
     }
     class WorkQueue {
         <<interface>>

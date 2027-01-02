@@ -32,6 +32,7 @@ func newInboxServer(t *testing.T) *Server {
 	s := newAPIServer(config.Config{MaxBodyBytes: 4096}, &countingNotifier{})
 	s.eventRepo = repo
 	state := inbox.NewMemoryRepository()
+	s.inboxState = state
 	s.inbox = inbox.NewService(repo, state, inbox.NewMemoryStore(repo, state))
 	return s
 }

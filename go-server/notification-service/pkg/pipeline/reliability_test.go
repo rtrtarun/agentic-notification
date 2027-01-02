@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"io"
 	"log/slog"
 	"testing"
@@ -77,7 +78,7 @@ func TestPipelineIgnoresRedeliveredEvent(t *testing.T) {
 	if len(provider.sent) != 1 {
 		t.Fatalf("redelivery must not notify again, got %d deliveries", len(provider.sent))
 	}
-	if stored, _ := repo.List(context.Background()); len(stored) != 1 {
+	if stored, _ := eventtest.All(context.Background(), repo); len(stored) != 1 {
 		t.Fatalf("redelivery must not be stored twice, got %d", len(stored))
 	}
 }
@@ -123,7 +124,7 @@ func TestPipelineForgetsDedupEntryWhenCriticalDeliveryFails(t *testing.T) {
 	if _, err := p.Handle(context.Background(), prEvt("evt-1")); err == nil {
 		t.Fatal("expected delivery error")
 	}
-	if stored, _ := repo.List(context.Background()); len(stored) != 0 {
+	if stored, _ := eventtest.All(context.Background(), repo); len(stored) != 0 {
 		t.Fatal("an undelivered critical event must not be stored as handled")
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"net/http"
 	"slices"
 	"sort"
@@ -38,7 +39,7 @@ func seedEquivalence(t *testing.T, repo event.Repository) {
 // sorted and filtered in Go.
 func oldPages(t *testing.T, repo event.Repository, traceID string, limit int) [][]string {
 	t.Helper()
-	all, err := repo.List(context.Background())
+	all, err := eventtest.All(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -45,7 +45,7 @@ func TestOldEventsAreReachableOnPostgreSQL(t *testing.T) {
 		FROM generate_series(1, $1::int) AS i`, total); err != nil {
 		t.Fatal(err)
 	}
-	if recent, err := s.eventRepo.List(ctx); err != nil || len(recent) != event.DefaultListLimit || recent[0].ID != "e0501" {
+	if recent, _, err := s.eventRepo.Page(ctx, event.PageQuery{Limit: event.DefaultListLimit}); err != nil || len(recent) != event.DefaultListLimit || recent[len(recent)-1].ID != "e0501" {
 		t.Fatalf("the window must leave e0001 out: %d, %v", len(recent), err)
 	}
 

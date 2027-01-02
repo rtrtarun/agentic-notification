@@ -66,7 +66,7 @@ func workspaceContract[R Repository](t *testing.T, r workspaceRepo[R]) {
 		{"hosted", a, "a1-hosted", []string{"d1-default", "b1-hosted", "t1-app"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got, err := c.view.List(ctx); err != nil || idsOf(got) != c.mine {
+			if got, err := allEvents(ctx, c.view); err != nil || idsOf(got) != c.mine {
 				t.Fatalf("List = %q, %v", idsOf(got), err)
 			}
 			if got, _, err := c.view.Page(ctx, PageQuery{Limit: 10}); err != nil || idsOf(got) != c.mine {

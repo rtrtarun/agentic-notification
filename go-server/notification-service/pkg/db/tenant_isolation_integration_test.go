@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"testing"
 	"time"
 
@@ -117,7 +118,7 @@ func TestConsoleStoresNeverSeeTenantRows(t *testing.T) {
 	t.Run("events", func(t *testing.T) {
 		repo := event.NewPostgresRepository(conn)
 		id := func(e event.Event) string { return e.ID }
-		only(t, "List", ids(must[[]event.Event](t)(repo.List(ctx)), id), "mine-pending", "mine-delayed")
+		only(t, "List", ids(must[[]event.Event](t)(eventtest.All(ctx, repo)), id), "mine-pending", "mine-delayed")
 		only(t, "ListDelayed", ids(must[[]event.Event](t)(repo.ListDelayed(ctx, 10)), id), "mine-delayed")
 		only(t, "ClaimPending", ids(must[[]event.Event](t)(repo.ClaimPending(ctx, now, time.Minute, 10)), id), "mine-pending")
 		if _, err := repo.Get(ctx, "theirs-pending"); !errors.Is(err, event.ErrNotFound) {

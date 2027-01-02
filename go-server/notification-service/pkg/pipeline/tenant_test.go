@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"log/slog"
 	"strings"
 	"sync"
@@ -576,12 +577,12 @@ func TestTenantEventsAreInvisibleToTheWorkspaceAndItsDigest(t *testing.T) {
 	r.withRules(policy.TenantRule{ID: "r", TenantID: "acme", Name: "low", AttentionClass: event.AttentionBackground,
 		MatchAny: []policy.TenantMatch{{EventTypes: []string{"p4_low"}}}})
 	r.handle(t, tevt("e2", "p4_low")) // digest: held
-	if list, _ := r.repo.List(context.Background()); len(list) != 0 {
+	if list, _ := eventtest.All(context.Background(), r.repo); len(list) != 0 {
 		t.Fatalf("workspace List returned tenant events: %d", len(list))
 	}
 	r.repo.Save(context.Background(), event.Event{ID: "w1", Source: "github", EventType: "push", AttentionClass: "background",
 		DecisionState: &event.DecisionState{Status: event.DecisionDigest}, Payload: map[string]any{}})
-	if list, _ := r.repo.List(context.Background()); len(list) != 1 || list[0].ID != "w1" {
+	if list, _ := eventtest.All(context.Background(), r.repo); len(list) != 1 || list[0].ID != "w1" {
 		t.Fatalf("workspace List = %+v", list)
 	}
 }

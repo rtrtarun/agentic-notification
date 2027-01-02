@@ -2,13 +2,14 @@
 
 Plan: [milestone-43-plan.md](milestone-43-plan.md) (approved 2026-12-05). Phases 43a to 43h, one PR each.
 
-This record describes phases 43a, 43b, 43c and 43d. It does not record the status of the other phases.
+This record describes phases 43a, 43b, 43c, 43d and 43e. It does not record the status of the other phases.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 43a | Java event retention | merged (PR #84) |
 | 43b | Go, finding F10, part 1: event by id, by ids and keyset page | merged (PR #75) |
 | 43c | Go, finding F10, part 2: traces, digests, integrations | merged (PR #91) |
+| 43e | Go, finding F10, part 4: analytics and activity in SQL; `List` removed | built, PR open |
 
 ## Phase 43a: what was built
 
@@ -256,3 +257,51 @@ The migration builds them in its transaction. On a test machine, the three build
 - [ ] Contract files do not change.
 - [ ] 43e measures the latency on CI PostgreSQL 16.
 
+## Phase 43e: what was built
+
+**Behaviour.** `GET /api/analytics` and `GET /api/activity` reach all retained events. Before, they read the newest 1,000 events only.
+
+- Response shapes, status codes and error texts do not change.
+- **Change for large data.** The totals, the series, the top lists and the attention summary count the whole range.
+- An action on an event older than the newest arrivals now shows in the activity feed. The feed reads that event by id.
+
+**Code.**
+- `pkg/insights` has a new `Store` interface with `MemoryStore` (the old `Analyze`) and `PostgresStore`. `Service` takes a `Store` and a source of actions.
+- `PostgresStore.Analytics` runs five statements: totals (with `FILTER`), the series (bucket by epoch arithmetic in nanoseconds), the median, and one statement for the three top lists (`ORDER BY count DESC, name COLLATE "C"`).
+- The median is the value at index `count / 2` of the sorted read times, as in Go. `percentile_disc` does not match for an even count.
+- `pkg/inbox` exports `VisibleFrom`, `LevelSQL` and `OutcomeSQL`, so analytics use the same tenant filter and the same level and outcome rules as the inbox. `PostgresStore` has `Recent` and `ByIDs`. `MemoryStore` has `Items`. `Service.Items` is removed.
+- `event.Repository.List` is removed, in memory and in PostgreSQL. Tests use `pkg/event/eventtest.All`, which reads the pages.
+- `pkg/server` wires the store in `initInsightsStore` and in the hosted workspace views (`ForTenant`).
+
+**Tenant filter.** Every new query starts from `inbox.VisibleFrom(tenant)`. It has no exception. A test checks a hosted workspace and the console.
+
+**Database changes.** None. The queries use existing indexes.
+
+**Tests.**
+- `storeContract` on the memory store and on PostgreSQL (`-tags integration`). The answer of PostgreSQL equals `Analyze` over the same data, for each range and for a clock with a fraction of a microsecond. A hand count checks the reference.
+- A critical event with a stored `low` override stays `critical` in the totals, the open count, `Recent`, `ByIDs` and the activity feed.
+- A range with 2,500 events is counted in full.
+- Contract files do not change.
+
+**Differences from the plan.**
+- `DefaultListLimit` stays. It caps one `Page`, and the tuning replay sample uses it. The replay is a sample of the newest events, not a total. Feedback about older events is read by id.
+- The analytics run five statements, not one. A change between them can make the numbers differ by that change.
+
+**Latency.** See the table below. The measurement is on Docker `postgres:16` on the owner's machine, not on CI.
+
+| Operation | 1,000 events | 10,000 events | 100,000 events | Limit at 100,000 |
+|---|---|---|---|---|
+| Analytics, 30 days | 12 ms | 59 ms | 509 ms | 300 ms |
+| Analytics, 24 hours | 16 ms | 61 ms | 112 ms | 300 ms |
+| Activity rows (`Recent`, 200) | 4 ms | 4 ms | 4 ms | 100 ms |
+
+- p95 over 30 runs, on the owner's machine with other containers in operation. The events are spread over 11.5 days, so the 30-day range reads all of them.
+- **The 30-day analytics do not meet the 300 ms limit at 100,000 events.** The time grows with the range, because the five statements each read every event in the range. The activity rows are flat.
+- Open: reduce the scans (for example, one statement for the totals and the series) or accept the limit on CI hardware. This is an owner decision.
+
+**Not done.** `-race` did not run, because the machine has no cgo. CI runs it. The Java analytics (43g) are not part of this phase.
+
+## Review checklist (43e)
+- [ ] The contract and the equivalence cases pass in CI.
+- [ ] The 30-day analytics latency at 100,000 events (509 ms here) is accepted or reduced.
+- [ ] The tuning replay sample (`DefaultListLimit`) is accepted, or the owner asks to remove it.

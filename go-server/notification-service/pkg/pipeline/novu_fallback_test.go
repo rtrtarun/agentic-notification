@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -75,7 +76,7 @@ func TestCriticalEmailFallsBackToSMTPWhenNovuFails(t *testing.T) {
 			if novu.calls != 1 || smtp.calls != 1 {
 				t.Fatalf("calls before Handle returned: novu = %d, smtp = %d", novu.calls, smtp.calls)
 			}
-			saved, listErr := repo.List(context.Background())
+			saved, listErr := eventtest.All(context.Background(), repo)
 			if listErr != nil {
 				t.Fatal(listErr)
 			}
@@ -130,7 +131,7 @@ func TestCriticalEmailIsSentInlineWhenNovuDoesNotProcessTheTrigger(t *testing.T)
 	if _, err := p.Handle(context.Background(), prEvt("evt-2")); err == nil {
 		t.Fatal("a delivery that reached nobody must fail")
 	}
-	saved, err := repo.List(context.Background())
+	saved, err := eventtest.All(context.Background(), repo)
 	if err != nil || len(saved) != 0 {
 		t.Fatalf("saved = %d, err = %v", len(saved), err)
 	}

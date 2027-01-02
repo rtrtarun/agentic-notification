@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"sync"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestPostgresSaveExistsListRoundTrip(t *testing.T) {
 		t.Fatalf("Exists(nope) = %v, %v", ok, err)
 	}
 
-	stored, err := repo.List(ctx)
+	stored, err := eventtest.All(ctx, repo)
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("List = %d events, %v", len(stored), err)
 	}
@@ -56,7 +57,7 @@ func TestPostgresSaveExistsListRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPostgresListReturnsNewestOldestFirst(t *testing.T) {
+func TestPostgresPagesReadEveryEventOldestFirst(t *testing.T) {
 	conn := dbtest.OpenIsolated(t)
 	repo := event.NewPostgresRepository(conn)
 	ctx := context.Background()
@@ -69,15 +70,15 @@ func TestPostgresListReturnsNewestOldestFirst(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	stored, err := repo.List(ctx)
+	stored, err := eventtest.All(ctx, repo)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(stored) != event.DefaultListLimit {
-		t.Fatalf("expected %d events, got %d", event.DefaultListLimit, len(stored))
+	if len(stored) != total {
+		t.Fatalf("expected %d events, got %d", total, len(stored))
 	}
-	if stored[0].ID != "e00004" || stored[len(stored)-1].ID != fmt.Sprintf("e%05d", total) {
-		t.Fatalf("expected newest %d oldest-first, got %s..%s", event.DefaultListLimit, stored[0].ID, stored[len(stored)-1].ID)
+	if stored[0].ID != "e00001" || stored[len(stored)-1].ID != fmt.Sprintf("e%05d", total) {
+		t.Fatalf("expected every event oldest-first, got %s..%s", stored[0].ID, stored[len(stored)-1].ID)
 	}
 }
 
@@ -168,7 +169,7 @@ func TestPostgresListBreaksTimeTiesByID(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, `UPDATE events SET created_at = '2030-01-01T00:00:00Z' WHERE id LIKE 'tie-%'`); err != nil {
 		t.Fatalf("align times: %v", err)
 	}
-	list, err := repo.List(ctx)
+	list, err := eventtest.All(ctx, repo)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

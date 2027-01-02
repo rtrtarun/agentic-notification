@@ -31,6 +31,7 @@ func (s *Server) workspaceViewsFor(tenantID string) (*workspaceViews, error) {
 		events event.Repository
 		store  inbox.Store
 		state  inbox.Repository
+		stats  insights.Store
 	)
 	switch repo := s.eventRepo.(type) {
 	case *event.InMemoryRepository:
@@ -39,7 +40,8 @@ func (s *Server) workspaceViewsFor(tenantID string) (*workspaceViews, error) {
 			return nil, err
 		}
 		events, state = view, s.inboxState
-		store = inbox.NewMemoryStore(view, state)
+		memStore := inbox.NewMemoryStore(view, state)
+		store, stats = memStore, insights.NewMemoryStore(memStore)
 	case *event.PostgresRepository:
 		view, err := repo.ForTenant(tenantID)
 		if err != nil {
@@ -57,12 +59,16 @@ func (s *Server) workspaceViewsFor(tenantID string) (*workspaceViews, error) {
 		if err != nil {
 			return nil, err
 		}
-		events, state, store = view, scopedState, scopedStore
+		scopedStats, err := insights.NewPostgresStore(s.sqlDB).ForTenant(tenantID)
+		if err != nil {
+			return nil, err
+		}
+		events, state, store, stats = view, scopedState, scopedStore, scopedStats
 	default:
 		return nil, errNoWorkspaceViews
 	}
 	box := inbox.NewService(events, state, store)
-	return &workspaceViews{events: events, inbox: box, insights: insights.NewService(box)}, nil
+	return &workspaceViews{events: events, inbox: box, insights: insights.NewService(stats, box)}, nil
 }
 
 // viewsOf returns the workspace views of the caller, or nil for every principal that is not a

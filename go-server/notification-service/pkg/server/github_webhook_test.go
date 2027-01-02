@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -76,7 +77,7 @@ func TestGitHubWebhookHandlerRunsPipeline(t *testing.T) {
 		t.Fatalf("expected standard attention class, got %v", resp["attentionClass"])
 	}
 
-	stored, err := repo.List(context.Background())
+	stored, err := eventtest.All(context.Background(), repo)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
