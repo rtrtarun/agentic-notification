@@ -26,6 +26,7 @@ type Registry struct {
 	callbacksDead atomic.Uint64
 
 	in instruments
+	tm timings
 
 	mu     sync.Mutex
 	routes map[routeKey]*routeStats
@@ -44,7 +45,7 @@ type routeStats struct {
 
 // NewRegistry creates an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{routes: map[routeKey]*routeStats{}, in: newInstruments()}
+	return &Registry{routes: map[routeKey]*routeStats{}, in: newInstruments(), tm: newTimings()}
 }
 
 // ObserveRequest records one finished request. route must be a fixed route

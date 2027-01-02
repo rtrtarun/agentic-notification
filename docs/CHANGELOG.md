@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 48a: measure the queue and scale baseline (`chore/m48a-measure`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - New tool `cmd/loadgen`: an open-model load generator (`loadgen run`) and an SMTP sink with a set delay (`loadgen sink`). It refuses targets that are not local or private unless `-allow-remote` is set.
+  - New bench setup in `deploy/bench/`: one command, `run.sh`, starts PostgreSQL with `pg_stat_statements`, three Go replicas, one Java replica and the sink.
+  - New metrics: `delivery_queue_wait_seconds`, `delivery_send_seconds`, `delivery_claim_seconds`, `delivery_jobs_claimed_total` (see [metrics.md](metrics.md)). The pipeline and the critical path are not changed.
+  - The NATS gate (G1 to G7) is written in the milestone record for the owner to confirm. No baseline numbers are recorded yet.
 - Docs: the contract file count is correct (`docs/contract/README.md`, `docs/architecture.md`).
   - The contract has 38 files. The text said "18 files", which is the count for milestones 34 to 39 only.
   - The text in `docs/contract/README.md` is now in short sentences and lists.

@@ -4,10 +4,47 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 
 | Phase | Scope | Status |
 |---|---|---|
+| 48a | Measure: queue metrics, a load generator, the NATS gate (Go tools) | built, in review |
 | 48c | Configuration refresh across replicas (Go and Java) | merged (PR #93) |
 | 48c-2 | A local rule save cannot drop or weaken a locked rule (Go and Java) | built, in review |
 | 48d | One schedule per cluster (Go and Java) | built, in review |
 | 48f | Live updates across replicas (Go) | merged |
+
+## Phase 48a: what was built
+
+**Behaviour.** The service has new queue timing series. A new tool measures throughput and queue wait with one command. No pipeline or critical-path code changed.
+
+- `cmd/loadgen run`: an open-model load at a fixed arrival rate. It sends signed webhooks and `/api/events` calls, with chosen shares of critical, standard and background events, to several targets in turn. It reads `delivery_jobs` afterward and writes a JSON report. The report fails the run if a critical row that is not `direct` is in `delivery_jobs`.
+- `cmd/loadgen sink`: an SMTP server with a set delay.
+- `deploy/bench/`: `docker-compose.bench.yml`, `run.sh` and a README. PostgreSQL has `pg_stat_statements` in this Compose file only.
+- New metrics: `delivery_queue_wait_seconds`, `delivery_send_seconds`, `delivery_claim_seconds`, `delivery_jobs_claimed_total`. The dispatcher reports them through the optional `delivery.Timer` interface.
+- Not built: `attention_work_wait_seconds`. It needs a change in the attention worker, which is on the pipeline. It moves to a later phase, with the owner's approval.
+
+**Database changes.** None. **API changes.** None. **New settings.** None.
+
+**Baseline.** Not recorded yet. The benchmark was not run for this PR (no Docker run in the build session). Run `deploy/bench/run.sh` at 1 and 3 Go replicas plus 1 Java, and write the numbers and the hardware here.
+
+**The NATS gate (for the owner to confirm, D1 and D5).** Take all measures from a 15-minute steady run at the target load, with the sink delay at 100 ms.
+
+| Gate | Measure | NATS may be worth it when |
+|---|---|---|
+| G1 | Standard jobs' queue wait, due to claimed | p95 above 5 s or p99 above 15 s while send workers are not all busy |
+| G2 | Claim statement time | p99 above 50 ms |
+| G3 | Share of database time spent claiming and polling | above 25 % |
+| G4 | Idle polling cost, all replicas, no load | above 5 % CPU of the smallest supported database |
+| G5 | Dead rows in `delivery_jobs` or `events` | dead/live above 0.2 while autovacuum is continuously busy |
+| G6 | Scaling | a fourth replica adds less than half of one replica's sends per second, with the database not saturated |
+| G7 | Product need | events must reach a consumer other than this service (fan-out), or delivery must cross regions |
+
+Critical latency is not a reason for NATS: critical events are inline and never queued. Cheaper fixes come first: more send workers (48b), batch size and interval, the `delivery_jobs` index and autovacuum settings, then a `LISTEN/NOTIFY` wake-up.
+
+**Known limits.** `pg_stat_statements` gives a mean and a maximum for the claim statement, not a p99, so G2 needs the `delivery_claim_seconds` histogram from `/metrics`. The Java replica has no timing metrics; it is measured from the database.
+
+## Review checklist (48a)
+
+- [ ] The report of a run on your machine shows sends per second and queue wait.
+- [ ] The gates G1 to G7 are correct.
+- [ ] `attention_work_wait_seconds` can move to a later phase.
 
 ## Phase 48c: what was built
 

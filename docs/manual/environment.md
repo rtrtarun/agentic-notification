@@ -210,6 +210,14 @@ Rules:
 | `AGENTPULSE_URL` | none | The address of the Go or Java service. |
 | `AGENTPULSE_API_KEY` (**secret**) | none | The API key of that service. |
 
+## Benchmark tool (`cmd/loadgen`)
+
+| Variable | Effect |
+|---|---|
+| `LOADGEN_API_KEY` (**secret**) | The API key that `loadgen run` sends to `/api/events`. |
+| `LOADGEN_WEBHOOK_SECRET` (**secret**) | The secret that signs the webhooks that `loadgen run` sends. |
+| `LOADGEN_DATABASE_URL` (**secret**) | The PostgreSQL URL that `loadgen run` reads for the result. Use it only on a local benchmark database. |
+
 ## Tests only
 
 | Variable | Effect |
