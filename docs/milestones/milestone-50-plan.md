@@ -72,7 +72,7 @@ None. `events_tenant_idx (tenant_id, created_at DESC)` serves the read.
 ### 5. Folder changes
 - New `pkg/replay` (service; reader interface next to it), `pkg/delivery` (bulk retry), `pkg/server` (handlers).
 - `apps/web`: "Preview on past events" on the Rules screen; "Retry all failed" on the delivery queue.
-- Contract: `NN-replay.json`, marked Go-only.
+- Contract: `43-replay.json`, marked Go-only.
 - Docs: `architecture.md` (feature 42 built), `frontend.md`, record, CHANGELOG.
 
 ### 6. Risks
@@ -83,7 +83,7 @@ None. `events_tenant_idx (tenant_id, created_at DESC)` serves the read.
 ### 7. Tests
 - **Unit:** replay with the current and with proposed rules; locked rules first; `criticalLost`; caps; heuristic on and off.
 - **Integration:** keyset reads on PostgreSQL with tenant isolation (a tenant row is invisible).
-- **Contract:** `NN-replay.json`: success, every refusal, non-admin.
+- **Contract:** `43-replay.json`: success, every refusal, non-admin.
 - **Critical path:** a replay covering critical events causes no provider call, no event write and no model call (counted by fakes).
 
 ### 8. Acceptance criteria
@@ -364,7 +364,7 @@ CREATE INDEX IF NOT EXISTS tenant_webhooks_tenant_idx ON tenant_webhooks (tenant
 ### 7. Tests
 - **Unit:** seal, open and rotation; masked output; per-tenant target resolution; Slack OAuth with a fake Slack; webhook verification per workspace.
 - **Integration:** the stores on PostgreSQL with two-workspace isolation.
-- **Contract:** the existing files unchanged; `NN-workspace-channels.json`, Go-only.
+- **Contract:** the existing files unchanged; `44-workspace-channels.json`, Go-only.
 - **Critical path:** a hosted critical event goes to that workspace's channels only; with no channel, or an unopenable secret, the answer is a 5xx and nothing is recorded as sent.
 
 ### 8. Acceptance criteria
@@ -470,7 +470,7 @@ New `pkg/usage` (counter, flusher, limits), `pkg/orgs` (lifecycle, purge), `pkg/
 ### 7. Tests
 - **Unit:** invite flow; export contents; purge selection; counters; each soft limit.
 - **Integration:** purge on PostgreSQL with two organisations (only one affected); counter upserts from two replicas add up.
-- **Contract:** `NN-org-lifecycle.json`, Go-only.
+- **Contract:** `45-org-lifecycle.json`, Go-only.
 - **Critical path:** an organisation over every quota still gets its critical events delivered inline, and critical events are never held, dropped or sent to the heuristic for quota reasons.
 
 ### 8. Acceptance criteria

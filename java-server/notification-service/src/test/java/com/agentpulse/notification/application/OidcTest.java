@@ -316,4 +316,46 @@ class OidcTest {
         }
         slow.begin();
     }
+
+    @Test
+    void aStartWithACachedDiscoveryDocumentTakesNoPlaceButACallbackDoes() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch asked = new CountDownLatch(Oidc.MAX_CONCURRENT);
+        Oidc slow = Oidc.create(SETTINGS, new Oidc.Http() {
+            @Override public Reply get(String url) throws IOException {
+                return idp.get(url);
+            }
+
+            @Override public Reply postForm(String url, Map<String, String> form) throws IOException {
+                asked.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IOException("released");
+            }
+        }, clock);
+        Oidc.Transaction tx = slow.begin().transaction(); // caches the discovery document
+        List<Thread> waiting = new ArrayList<>();
+        for (int i = 0; i < Oidc.MAX_CONCURRENT; i++) {
+            Thread thread = new Thread(() -> {
+                try {
+                    slow.complete(tx, tx.state(), "code");
+                } catch (OidcException ignored) {
+                    // The provider call fails after the release.
+                }
+            });
+            thread.start();
+            waiting.add(thread);
+        }
+        assertTrue(asked.await(5, TimeUnit.SECONDS));
+        assertThrows(Oidc.BusyException.class, () -> slow.complete(tx, tx.state(), "code"),
+                "the fifth callback is refused at once");
+        slow.begin(); // a start needs no place when the document is cached
+        release.countDown();
+        for (Thread thread : waiting) {
+            thread.join(5000);
+        }
+    }
 }

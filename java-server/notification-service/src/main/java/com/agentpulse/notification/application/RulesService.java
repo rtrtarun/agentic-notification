@@ -93,8 +93,12 @@ public final class RulesService {
         this.newId = newId;
         synchronized (this) {
             List<Rule> stored = store.list();
-            List<Rule> merged = mergeSeed(stored, seed);
-            if (!sameOrder(merged, stored)) {
+            List<String> repaired = new ArrayList<>();
+            List<Rule> merged = mergeSeed(stored, seed, repaired);
+            for (String name : repaired) {
+                LOG.warn("a stored locked rule differs from the rules file; the rules file wins rule={}", name);
+            }
+            if (!repaired.isEmpty() || !sameOrder(merged, stored)) {
                 store.replace(merged);
             }
             apply(merged);
@@ -107,18 +111,38 @@ public final class RulesService {
         return HexFormat.of().formatHex(b);
     }
 
-    private List<Rule> mergeSeed(List<Rule> stored, List<Rule> seed) {
+    /**
+     * Returns the stored rules, or the seed when nothing is stored. The seed wins for locked rules: a missing locked
+     * seed rule is added, and a stored rule of the same name that is unlocked or differs in effect is replaced by
+     * the seed rule and keeps its id. The locked rules that the seed names follow the seed order. The names of the
+     * replaced rules go to {@code repaired}.
+     */
+    private List<Rule> mergeSeed(List<Rule> stored, List<Rule> seed, List<String> repaired) {
         List<Rule> list = new ArrayList<>();
         if (stored.isEmpty()) {
             list.addAll(seed);
         } else {
-            list.addAll(stored);
             Set<String> have = new HashSet<>();
             for (Rule r : stored) {
-                have.add(r.name().toLowerCase(Locale.ROOT));
+                boolean lockedName = seed.stream().anyMatch(s -> s.locked() && s.name().equalsIgnoreCase(r.name()));
+                if (!have.add(r.name().toLowerCase(Locale.ROOT)) && lockedName) {
+                    // A second rule with the name of a locked seed rule could demote a critical event.
+                    repaired.add(r.name());
+                    continue;
+                }
+                list.add(r);
+            }
+            for (int i = 0; i < list.size(); i++) {
+                Rule r = list.get(i);
+                Rule want = seed.stream().filter(s -> s.locked() && s.name().equalsIgnoreCase(r.name()))
+                        .findFirst().orElse(null);
+                if (want != null && !(r.locked() && effect(r).equals(effect(want)))) {
+                    list.set(i, want.withId(r.id()));
+                    repaired.add(want.name());
+                }
             }
             for (Rule r : seed) {
-                if (r.locked() && !have.contains(r.name().toLowerCase(Locale.ROOT))) {
+                if (r.locked() && have.add(r.name().toLowerCase(Locale.ROOT))) {
                     list.add(r);
                 }
             }
@@ -130,7 +154,27 @@ public final class RulesService {
             }
             used.add(list.get(i).id());
         }
-        return lockedFirst(list);
+        return seedOrder(lockedFirst(list), seed);
+    }
+
+    /** Sorts the locked rules by the position of their name among the locked seed rules; others keep their order after. */
+    private static List<Rule> seedOrder(List<Rule> list, List<Rule> seed) {
+        List<String> names = seed.stream().filter(Rule::locked).map(r -> r.name().toLowerCase(Locale.ROOT)).toList();
+        java.util.function.ToIntFunction<Rule> pos = r -> {
+            int i = names.indexOf(r.name().toLowerCase(Locale.ROOT));
+            return i < 0 ? names.size() : i;
+        };
+        List<Rule> out = new ArrayList<>(list);
+        int locked = 0;
+        while (locked < out.size() && out.get(locked).locked()) {
+            locked++;
+        }
+        List<Rule> head = new ArrayList<>(out.subList(0, locked));
+        head.sort(java.util.Comparator.comparingInt(pos));
+        for (int i = 0; i < locked; i++) {
+            out.set(i, head.get(i));
+        }
+        return out;
     }
 
     private static List<Rule> lockedFirst(List<Rule> list) {

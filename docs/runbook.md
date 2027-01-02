@@ -225,8 +225,8 @@ A change on one replica reaches the other replicas at their next reload (`CONFIG
     5. Restart a replica only after the repair, if a restart is still necessary.
 - While the stored rules are refused, each rule edit in the console answers `409` with `the stored rules drop or weaken a locked rule that is in force; repair the stored rules`. This includes create, update, delete, reorder and "apply suggestion". Nothing is saved. Repair `policy_rules` first, then do the edit again.
 - The "start over" step (`DELETE FROM policy_rules;`) also removes the locked rules. Thus each rule edit answers `409` until all replicas restart and seed the table again.
-- Alert on `max(rules_stored_list_refused) == 1` across all replicas. The gauge shows the state of one replica only.
-- A restart does not repair the table. At start, the service adds only a locked rule whose name is missing. It accepts a rule that is unlocked, disabled or changed.
+- The alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml` fires when `max(rules_stored_list_refused) == 1` for 5 minutes. The gauge shows the state of one replica only, so the alert uses `max` across all replicas.
+- A restart repairs the locked rules. At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the rule from the file. The rule keeps its ID. The service writes the warning `a stored locked rule differs from the rules file; the rules file wins`, with the key `rule`. The locked rules also follow the order of the file. A locked rule that the file does not name stays as stored.
 
 ### Live updates show "Reconnecting"
 The console reads `GET /api/stream` (server-sent events) and falls back to polling every 15 seconds, so nothing is lost while it reconnects. Behind a reverse proxy the stream needs response buffering off and a read timeout above 60 seconds (the service already sends `X-Accel-Buffering: no` and a heartbeat every 25 seconds). A wrong API key or a `503` makes the console retry slowly on purpose. The broker is in process: with several replicas a console hears about events handled by the replica it is connected to, and polling covers the rest. At most 100 streams are accepted per replica (`503` with `Retry-After` beyond that).
@@ -267,7 +267,11 @@ Register an app in Entra ID, add `PUBLIC_URL/api/auth/oidc/callback` as a web re
 
 A first sign-in needs `email_verified` set to `true` in the ID token. This applies to a link to an existing account and to a new account. Microsoft Entra ID normally does not send this claim, so a first sign-in with Entra ID is refused. The audit log then shows `email not verified by identity provider`. Identities that are already linked sign in as before.
 
-A `503` from `/api/auth/oidc/*` means that four sign-ins already wait for the provider. Examine the provider.
+A `503` from `/api/auth/oidc/callback` means that four sign-ins already wait for the provider. Examine the provider. A `503` from `/api/auth/oidc/start` is possible only before the service has the discovery document of the provider.
+
+A person who had a password and signs in with single sign-on for the first time loses the password. A disabled or pending account also loses its password at the link. The audit line is `sso.linked`. If a step of the link fails, the audit line is `sso.link_failed` and the person can sign in again with the password if it is still there.
+
+A password reset does not give the password back, because an account without a password cannot reset. This is also true when no mailer is set. To restore password sign-in, an admin sets a new password with `PATCH /api/users/{id}`.
 
 ### An event was not delivered because of an override
 Open the event: its decision reason names the override ("never notify override for github / star"). Preferences > Always and never notify lists every override with who chose it; remove it there. Critical events ignore overrides, so a missing critical alert is a different problem (see "Critical alerts are not arriving"). To stop members from creating overrides set `OVERRIDES_ADMIN_ONLY=true`.

@@ -1,6 +1,6 @@
 # 0014. Refuse a rule save that drops or weakens a locked rule in force
 
-Status: proposed.
+Status: accepted.
 
 ## Context
 
@@ -14,6 +14,7 @@ Locked rules protect critical routing (ADR 0001). Phase 48c added a guard to the
 - A save stores and applies `lockedFirst(next)`, as the reload and the start do. The service does not sort rules in another way (owner decision H7).
 - One gauge, `rules_stored_list_refused`, shows the refused state of one replica. `http_requests_total` already counts the `409` answers, so there is no second counter.
 - The service writes one warning for each different refused stored list, shared by the reload and the save (owner decision H8). It writes one information line when the stored rules are accepted again.
+- At start, the rules file wins for each locked rule. `NewService` (Go) and `RulesService` (Java) replace a stored rule of the same name that is unlocked, disabled or changed in effect with the seed rule. The replaced rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule` and no rule body. The locked rules follow the order of the rules file. A locked rule that the file does not name stays as stored.
 - Go and Java have the same behaviour, the same messages and the same `/metrics` bytes.
 
 ## Consequences
@@ -21,4 +22,5 @@ Locked rules protect critical routing (ADR 0001). Phase 48c added a guard to the
 - While the stored rules are refused, no person can change a rule until `policy_rules` is repaired. The runbook gives the steps.
 - The "start over" step of the runbook (`DELETE FROM policy_rules;`) makes each rule edit answer `409` until all replicas restart.
 - The guard does not check the order of the locked rules. That is follow-up 1 of phase 48c, still open.
-- A restart still accepts a weakened locked rule, because the start does not run the guard.
+- A restart repairs a weakened locked rule. A rules file that is weaker than the stored rule is also accepted, because the file is the owner of locked rules. The file is in the repository and is reviewed.
+- If replicas have different rules files, one replica repairs the table to its file. A replica with another file then refuses the reload, and the gauge `rules_stored_list_refused` shows it. The alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml` pages after 5 minutes.

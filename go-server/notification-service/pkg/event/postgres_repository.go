@@ -23,6 +23,9 @@ type PostgresRepository struct {
 	// tenant is the workspace that the console reads (List, Get, GetMany, Page and the
 	// ReportReader) see. NewPostgresRepository sets DefaultTenant.
 	tenant string
+	// beforeReserveCommit is a test hook that runs in Reserve after the INSERT and before the
+	// commit. It is nil in the service.
+	beforeReserveCommit func(tx *sql.Tx)
 }
 
 func NewPostgresRepository(queryer SQLExecutor) *PostgresRepository {

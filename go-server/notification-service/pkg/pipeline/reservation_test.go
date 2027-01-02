@@ -374,7 +374,12 @@ func TestCriticalReservationKeepsTheInvariant(t *testing.T) {
 	}
 }
 
-func wantState(t *testing.T, repo *event.InMemoryRepository, id string, want event.ReservationState) {
+// lookuper is the read side of a reservation store.
+type lookuper interface {
+	Lookup(ctx context.Context, id string) (event.ReservationState, error)
+}
+
+func wantState(t *testing.T, repo lookuper, id string, want event.ReservationState) {
 	t.Helper()
 	if got, err := repo.Lookup(context.Background(), id); err != nil || got != want {
 		t.Fatalf("state of %s = %v, %v; want %v", id, got, err, want)

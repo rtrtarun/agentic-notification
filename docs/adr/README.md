@@ -21,4 +21,4 @@ The records use ASD-STE100 Simplified Technical English. The [technical manual](
 | [0011](0011-standard-library-and-no-vendor-sdks.md) | Go standard library, and no vendor SDKs | Accepted |
 | [0012](0012-learning-needs-admin-approval.md) | Learning proposes; only an admin approves | Accepted |
 | [0013](0013-api-reference-embedded-and-off-by-default.md) | The API reference is embedded in the binary and off by default | Accepted |
-| [0014](0014-refuse-rule-saves-that-weaken-locked-rules.md) | Refuse a rule save that drops or weakens a locked rule in force | Proposed |
+| [0014](0014-refuse-rule-saves-that-weaken-locked-rules.md) | Refuse a rule save that drops or weakens a locked rule in force | Accepted |
