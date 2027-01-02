@@ -118,8 +118,11 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-84 | A route exists but is not in the API description. | CI fails. | `TestEveryRouteIsDocumented` |
 | EC-85 | The identity provider does not say that the email is verified. | No account is linked or made. A linked identity signs in. | `TestSingleSignOnNeedsAVerifiedEmail` |
 | EC-98 | A person signs in with single sign-on for the first time, and the account with that email has a password. | The service removes the password, ends all sessions of the account, links the identity and writes `sso.linked`. A password reset does not restore the password. An admin can set a new one. | `TestTheFirstLinkToAnAccountWithAPasswordRemovesThePasswordAndTheSessions` |
+| EC-99 | A person signs in with single sign-on for the first time, and the account is disabled, pending or rejected. | The service refuses the sign-in before any change. It keeps the password and the sessions and it does not link the identity (security fix S-1). | `TestALinkToADisabledAccountKeepsThePasswordAndTheSessionsAndDeniesTheLogin` |
 | EC-86 | Four callbacks wait for a slow identity provider, and one more callback arrives. | It gets `503` at once. A start with a cached discovery document still works. | `TestTheFifthWaitingCallbackGets503AtOnce` |
 | EC-87 | The discovery document gives an `http` token address. | The sign-in fails. | `TestTokenAndKeyAddressesMustBeHTTPS` |
+
+**Accepted risk S-2 (no test).** The three steps of the first single sign-on link are not one transaction: remove the password, end the sessions, link. A password sign-in that passed the hash check before the removal can create one session after the sessions end. The window is some milliseconds, and the holder of the old password must sign in at the same moment. The owner accepted this risk. The session ends at the next link or password change.
 
 ## How to add a case
 

@@ -686,7 +686,7 @@ func TestTheLinkEndsSessionsEvenWhenTheAccountHasNoPassword(t *testing.T) {
 	}
 }
 
-func TestALinkToADisabledAccountRemovesThePasswordAndDeniesTheLogin(t *testing.T) {
+func TestALinkToADisabledAccountKeepsThePasswordAndTheSessionsAndDeniesTheLogin(t *testing.T) {
 	store := NewMemoryStore()
 	svc := NewService(store, time.Hour)
 	u, err := svc.CreateUser(ctx, "system", "fay@corp.com", "Fay", RoleMember, goodPassword)
@@ -700,8 +700,11 @@ func TestALinkToADisabledAccountRemovesThePasswordAndDeniesTheLogin(t *testing.T
 	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-fay", "fay@corp.com", true, "", nil, "ip"); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("login = %v", err)
 	}
-	if stored, _ := store.UserByID(ctx, u.ID); stored.PasswordHash != "" {
-		t.Fatal("the password must be removed at the link")
+	if stored, _ := store.UserByID(ctx, u.ID); stored.PasswordHash == "" {
+		t.Fatal("a refused account must keep its password")
+	}
+	if _, err := store.UserByIdentity(ctx, "iss", "sub-fay"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a refused account must not be linked: %v", err)
 	}
 }
 

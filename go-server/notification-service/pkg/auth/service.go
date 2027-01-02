@@ -231,6 +231,11 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email str
 		} else if err != nil {
 			return "", Session{}, User{}, err
 		}
+		// A disabled, pending or rejected account is refused before any change: no link, no password removal.
+		if !u.Active() {
+			s.audit(ctx, u.Email, "login.denied", "", ip, "disabled or not approved")
+			return "", Session{}, User{}, ErrNotAllowed
+		}
 		// A password on the account can belong to a different person who used this address.
 		// The order is fixed: remove the password, end the sessions, then link. The sessions always end, also
 		// without a password: a stopped earlier link can have removed the password and not ended the sessions.

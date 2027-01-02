@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Fix: a single sign-on link to a disabled, pending or rejected account no longer removes its password (`fix/sso-link-active-check`; findings S-1 and S-2; record: [milestones/milestone-47.md](milestones/milestone-47.md)).
+  - Go and Java check that the account is active before the password removal, the session end and the link. The service refuses the sign-in and changes nothing.
+  - New contract file `41-sso-link-active-check.json`. Two tests change their expected result.
+  - `docs/EDGE_CASES.md` has EC-99 and a note for the accepted risk that the link is not one transaction (S-2).
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
   - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
   - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.
