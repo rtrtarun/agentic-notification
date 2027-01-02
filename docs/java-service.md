@@ -1,6 +1,6 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 39 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
+The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 40 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
 
 ## What it does today
 Each item works as in Go; the milestone and contract file that prove it are in brackets.
@@ -146,7 +146,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (31 cases): a purge that never ends and a collector that never answers do not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 39 files: 26 run and 13 are skipped.
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 40 files: 27 run and 13 are skipped.
   - Files marked `"goOnly": true` are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`). A Go-only file never fails Java's build, and it never goes unnoticed.
   - The skipped files are 19 to 27 (the `/v1` tenant API, milestone 40), 33 (rate limits, until milestone 45e), 34 and 35 (password reset, until phase 47b) and 37 (the agent registry, milestone 50b).
   - Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog).

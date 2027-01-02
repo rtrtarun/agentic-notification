@@ -199,6 +199,8 @@ None. Java writes to the table `user_identities` and the column `users.email_ver
 | L2 | The token address and the key address of the provider must use `https`. | Built, as in Go. |
 | S3 | The limit of four waiting sign-ins applies to the callback. A start takes a place only when it must fetch the discovery document. | Built, as in Go (see L1). |
 | S2 | The first link by email to an account that has a password removes the password, ends all sessions of the account, then links. The audit line is `sso.linked`. | Built, as in Go (`fix/sso-link-rules`). The contract file is `40-sso-link-removes-password.json`. Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset does not restore it. An admin can set a new password. |
+| S-1 | A disabled, pending or rejected account is refused before the link. | Built, as in Go (`fix/sso-link-active-check`). The check of `active()` runs before the password removal and the session end. The account keeps its password and its sessions and gets no link. The contract file is `41-sso-link-active-check.json`. |
+| S-2 | The three steps of the first link are not one transaction. | Accepted risk, not built. A window of some milliseconds lets a password sign-in create one session after the sessions end. See the note "Accepted risk S-2" in [../EDGE_CASES.md](../EDGE_CASES.md). |
 
 ### Tests
 - `OidcTest`: the refusals of the Go tests (`alg: none`, HS256 with the public key, issuer, audience, expiry, nonce, state, unknown key id).

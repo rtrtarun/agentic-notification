@@ -370,6 +370,11 @@ public final class Accounts {
                 store.createUser(user);
                 audit(email, "user.provisioned", user.id(), ip, "from identity provider");
             }
+            // A disabled, pending or rejected account is refused before any change: no link, no password removal.
+            if (!user.active()) {
+                audit(user.email(), "login.denied", "", ip, "disabled or not approved");
+                throw notAllowed();
+            }
             // A password on the account can belong to a different person who used this address.
             // The order is fixed: remove the password, end the sessions, then link. The sessions always end, also
             // without a password: a stopped earlier link can have removed the password and not ended the sessions.

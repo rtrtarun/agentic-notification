@@ -189,11 +189,12 @@ class FederatedLoginTest {
     }
 
     @Test
-    void aLinkToADisabledAccountRemovesThePasswordAndDeniesTheLogin() {
+    void aLinkToADisabledAccountKeepsThePasswordAndDeniesTheLogin() {
         Accounts.User fay = accounts.createUser("system", "fay@corp.com", "Fay", Accounts.ROLE_MEMBER, "a long test password");
         accounts.updateUser("system", fay.id(), Accounts.Patch.none().withDisabled(true));
         refused("sfay", "fay@corp.com", CORP);
-        assertEquals("", store.userById(fay.id()).orElseThrow().passwordHash());
+        assertFalse(store.userById(fay.id()).orElseThrow().passwordHash().isEmpty(), "a refused account keeps its password");
+        assertTrue(store.userByIdentity("https://idp", "sfay").isEmpty(), "a refused account is not linked");
     }
 
     @Test

@@ -2,7 +2,7 @@
 
 The files in this folder are the shared contract for the Go service and the Java service. Each service has a test that reads these files, starts itself, replays the requests and checks the answers. If a service disagrees with a file, that service's build fails, so "the two services behave the same" is checked by tests rather than by reading code.
 
-The contract has 39 files. Each file has a number.
+The contract has 40 files. Each file has a number.
 - Files 1 to 18 cover milestones 34 to 39. Both services pass them.
 - Files 28 to 31 cover milestones 41 and 42. Both services pass them.
 - Files 19 to 27 cover milestone 40. Only the Go service passes them.
@@ -53,7 +53,9 @@ Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 
 
 `40-sso-link-removes-password.json` (security fix S2) runs on both services. It signs up and approves an account with a password, links a verified single sign-on identity by email, and checks that the password no longer signs in. The last step checks that the audit trail has `sso.linked`. It is Go only, because Java has no `GET /api/audit`. Java proves the audit line in `FederatedLoginTest`.
 
-A new contract file takes the next number, 41.
+`41-sso-link-active-check.json` (security fix S-1) runs on both services. It disables an account with a password, sends a verified single sign-on identity for it, and checks the refusal. It then enables the account and checks that the password still signs in.
+
+A new contract file takes the next number, 42.
 
 ## Environment both services run with
 
