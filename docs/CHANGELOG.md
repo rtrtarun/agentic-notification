@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Docs: decision F1-6 on shared rate-limit buckets (`docs/f1-6-rate-limit-callers`; record: [milestones/milestone-45.md](milestones/milestone-45.md#phase-45d-inbound-rate-limits-go)).
+  - The limiter keeps one bucket for each credential. It does not key by agent or source, and it does not exempt critical routes. No code change.
+  - New runbook section [A caller gets 429](runbook.md#a-caller-gets-429): give each caller class its own workspace key, raise `RATE_LIMIT_PER_MINUTE`, and send a refused request again.
+  - Residual risk, accepted: on one shared key, a caller that sends too much can cause `429` for another caller of that key for up to one minute.
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
   - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
   - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.

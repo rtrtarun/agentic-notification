@@ -58,7 +58,24 @@ Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one ro
 - **Critical events:** a caller that is over its limit gets `429` for a critical event too. The sender must send it again.
 - **Several replicas:** each replica has its own count. The effective limit is higher.
 - **Python SDK:** it does not send a refused call again. With `raise_errors=False` (the default), it logs a warning and drops the call. Thus a critical agent step that gets `429` on `/api/events` is lost. Set `RATE_LIMIT_PER_MINUTE` so that each caller stays under the limit.
-- **Shared buckets:** all signed GitHub deliveries share one bucket. All callers of `/v1/notify` share the `service` bucket until milestone 50 adds a bucket for each tenant.
+- **Shared buckets:** all signed GitHub deliveries share one bucket. All callers of `/v1/notify` share the `service` bucket. For the steps, see [A caller gets 429](#a-caller-gets-429).
+
+### A caller gets 429
+A caller over its limit gets `429` with `Retry-After`. The service did not receive the request. It stored and sent nothing. The sender must send the request again after the wait.
+
+Each credential has its own bucket. Each API key and each workspace key has one bucket for each route group. Callers that use one credential share that bucket.
+
+Caution: do not set `RATE_LIMIT_PER_MINUTE` to `0` in production. The limit is then off for every caller.
+
+1. Find the route and the caller. Read `http_rate_limited_total{route}` and the log line `request rate limited`.
+2. Give each caller class its own workspace key. The owner of a hosted workspace creates keys at `/api/workspace/keys`.
+3. Raise `RATE_LIMIT_PER_MINUTE` above the total rate of the callers that share one key.
+4. Restart the service.
+5. Send the refused request again after `Retry-After`.
+
+A self-hosted deployment has only `API_KEY`. Its callers share one bucket for each route group, so use step 3. A workspace key reaches `/api/events` and the other routes that the API reference lists. `/v1/notify` does not accept a workspace key.
+
+**Residual risk (accepted).** On one shared key, a caller that sends too much can cause `429` for another caller of that key for up to one minute. The limit cannot separate callers that share a key. Step 2 removes this risk.
 
 ### People cannot sign in
 - **Wrong password:** the answer is the same for every cause (`incorrect email or password`). After five failures an account is locked for fifteen minutes (`429`); the sign-in log shows `login.locked`.
