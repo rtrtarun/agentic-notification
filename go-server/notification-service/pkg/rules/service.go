@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,8 +69,10 @@ type Service struct {
 	refusedList [sha256.Size]byte
 }
 
-// NewService loads the stored rules, seeds them from seed when the store is
-// empty, adds any locked seed rule that is missing, and hands the result to the engine.
+// NewService loads the stored rules, seeds them from seed when the store is empty, and hands the
+// result to the engine. For each locked seed rule, the seed wins: a missing rule is added, and a
+// stored rule of the same name that is unlocked or changed in effect is replaced. The locked rules
+// follow the order of the seed.
 func NewService(ctx context.Context, store Store, applier Applier, seed []policy.Rule) (*Service, error) {
 	s := &Service{store: store, applier: applier, newID: randomID, logger: slog.Default()}
 	s.mu.Lock()
@@ -79,8 +82,11 @@ func NewService(ctx context.Context, store Store, applier Applier, seed []policy
 	if err != nil {
 		return nil, fmt.Errorf("load rules: %w", err)
 	}
-	merged := mergeSeed(stored, seed, s.newID)
-	if len(merged) != len(stored) || !sameOrder(merged, stored) {
+	merged, repaired := mergeSeed(stored, seed, s.newID)
+	for _, name := range repaired {
+		s.logger.Warn("a stored locked rule differs from the rules file; the rules file wins", "rule", name)
+	}
+	if len(repaired) > 0 || len(merged) != len(stored) || !sameOrder(merged, stored) {
 		if err := store.Replace(ctx, merged); err != nil {
 			return nil, fmt.Errorf("seed rules: %w", err)
 		}
@@ -103,19 +109,43 @@ func randomID() string {
 	return hex.EncodeToString(b)
 }
 
-// mergeSeed returns the stored rules, or the seed when nothing is stored, with
-// IDs assigned, locked rules first, and any missing locked seed rule added.
-func mergeSeed(stored, seed []policy.Rule, newID func() string) []policy.Rule {
-	list := stored
+// mergeSeed returns the stored rules, or the seed when nothing is stored, with IDs assigned and
+// locked rules first. A locked seed rule that is missing is added. A stored rule of the same name
+// that is not locked, or that differs in effect, is replaced by the seed rule and keeps its ID.
+// The locked rules that the seed names follow the seed order; other locked rules come after them.
+// A second stored rule with the name of a locked seed rule is dropped. repaired holds the names of the changed rules.
+func mergeSeed(stored, seed []policy.Rule, newID func() string) (list []policy.Rule, repaired []string) {
+	list = stored
 	if len(list) == 0 {
 		list = append([]policy.Rule(nil), seed...)
 	} else {
+		list = append([]policy.Rule(nil), stored...)
 		have := map[string]bool{}
-		for _, r := range stored {
-			have[strings.ToLower(r.Name)] = true
+		kept := list[:0:0]
+		for i, r := range list {
+			key := strings.ToLower(r.Name)
+			if have[key] {
+				// A second rule with the name of a locked seed rule could demote a critical event.
+				if _, ok := lockedSeed(seed, r.Name); ok {
+					repaired = append(repaired, r.Name)
+					continue
+				}
+				kept = append(kept, r)
+				continue
+			}
+			have[key] = true
+			want, ok := lockedSeed(seed, r.Name)
+			if ok && !(r.Locked && sameEffect(want, r)) {
+				want.ID = r.ID
+				list[i] = want
+				repaired = append(repaired, want.Name)
+			}
+			kept = append(kept, list[i])
 		}
+		list = kept
 		for _, r := range seed {
 			if r.Locked && !have[strings.ToLower(r.Name)] {
+				have[strings.ToLower(r.Name)] = true
 				list = append(list, r)
 			}
 		}
@@ -127,7 +157,41 @@ func mergeSeed(stored, seed []policy.Rule, newID func() string) []policy.Rule {
 		}
 		used[list[i].ID] = true
 	}
-	return lockedFirst(list)
+	return seedOrder(lockedFirst(list), seed), repaired
+}
+
+// lockedSeed returns the locked seed rule with this name, ignoring case.
+func lockedSeed(seed []policy.Rule, name string) (policy.Rule, bool) {
+	for _, r := range seed {
+		if r.Locked && strings.EqualFold(r.Name, name) {
+			return r, true
+		}
+	}
+	return policy.Rule{}, false
+}
+
+// seedOrder sorts the locked rules at the start of list by the position of their name among the
+// locked seed rules. Locked rules that the seed does not name keep their order after the others.
+func seedOrder(list, seed []policy.Rule) []policy.Rule {
+	pos := func(r policy.Rule) int {
+		n := 0
+		for _, s := range seed {
+			if !s.Locked {
+				continue
+			}
+			if strings.EqualFold(s.Name, r.Name) {
+				return n
+			}
+			n++
+		}
+		return n
+	}
+	locked := 0
+	for locked < len(list) && list[locked].Locked {
+		locked++
+	}
+	sort.SliceStable(list[:locked], func(i, j int) bool { return pos(list[i]) < pos(list[j]) })
+	return list
 }
 
 // lockedFirst keeps relative order within each group.

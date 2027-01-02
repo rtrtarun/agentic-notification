@@ -4,10 +4,47 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 
 | Phase | Scope | Status |
 |---|---|---|
+| 48a | Measure: queue metrics, a load generator, the NATS gate (Go tools) | built, in review |
 | 48c | Configuration refresh across replicas (Go and Java) | merged (PR #93) |
 | 48c-2 | A local rule save cannot drop or weaken a locked rule (Go and Java) | built, in review |
 | 48d | One schedule per cluster (Go and Java) | built, in review |
 | 48f | Live updates across replicas (Go) | merged |
+
+## Phase 48a: what was built
+
+**Behaviour.** The service has new queue timing series. A new tool measures throughput and queue wait with one command. No pipeline or critical-path code changed.
+
+- `cmd/loadgen run`: an open-model load at a fixed arrival rate. It sends signed webhooks and `/api/events` calls, with chosen shares of critical, standard and background events, to several targets in turn. It reads `delivery_jobs` afterward and writes a JSON report. The report fails the run if a critical row that is not `direct` is in `delivery_jobs`.
+- `cmd/loadgen sink`: an SMTP server with a set delay.
+- `deploy/bench/`: `docker-compose.bench.yml`, `run.sh` and a README. PostgreSQL has `pg_stat_statements` in this Compose file only.
+- New metrics: `delivery_queue_wait_seconds`, `delivery_send_seconds`, `delivery_claim_seconds`, `delivery_jobs_claimed_total`. The dispatcher reports them through the optional `delivery.Timer` interface.
+- Not built: `attention_work_wait_seconds`. It needs a change in the attention worker, which is on the pipeline. It moves to a later phase, with the owner's approval.
+
+**Database changes.** None. **API changes.** None. **New settings.** None.
+
+**Baseline.** Not recorded yet. The benchmark was not run for this PR (no Docker run in the build session). Run `deploy/bench/run.sh` at 1 and 3 Go replicas plus 1 Java, and write the numbers and the hardware here.
+
+**The NATS gate (for the owner to confirm, D1 and D5).** Take all measures from a 15-minute steady run at the target load, with the sink delay at 100 ms.
+
+| Gate | Measure | NATS may be worth it when |
+|---|---|---|
+| G1 | Standard jobs' queue wait, due to claimed | p95 above 5 s or p99 above 15 s while send workers are not all busy |
+| G2 | Claim statement time | p99 above 50 ms |
+| G3 | Share of database time spent claiming and polling | above 25 % |
+| G4 | Idle polling cost, all replicas, no load | above 5 % CPU of the smallest supported database |
+| G5 | Dead rows in `delivery_jobs` or `events` | dead/live above 0.2 while autovacuum is continuously busy |
+| G6 | Scaling | a fourth replica adds less than half of one replica's sends per second, with the database not saturated |
+| G7 | Product need | events must reach a consumer other than this service (fan-out), or delivery must cross regions |
+
+Critical latency is not a reason for NATS: critical events are inline and never queued. Cheaper fixes come first: more send workers (48b), batch size and interval, the `delivery_jobs` index and autovacuum settings, then a `LISTEN/NOTIFY` wake-up.
+
+**Known limits.** `pg_stat_statements` gives a mean and a maximum for the claim statement, not a p99, so G2 needs the `delivery_claim_seconds` histogram from `/metrics`. The Java replica has no timing metrics; it is measured from the database.
+
+## Review checklist (48a)
+
+- [ ] The report of a run on your machine shows sends per second and queue wait.
+- [ ] The gates G1 to G7 are correct.
+- [ ] `attention_work_wait_seconds` can move to a later phase.
 
 ## Phase 48c: what was built
 
@@ -237,3 +274,32 @@ This phase closes follow-up 2 of phase 48c.
 - [ ] Two replicas do not make two digests in one interval.
 - [ ] A lease store failure does not affect ingestion or critical delivery.
 - [ ] The integration tests pass in CI.
+
+## Fix after 48: the rules file wins for locked rules at start (`fix/locked-rules-start-guard`)
+
+Questions R2, R3 and R4 of the security review.
+
+### Problem
+`mergeSeed` added a locked seed rule only when no stored rule had its name. A stored rule of that name counted as present, even when it was unlocked, disabled or changed. Thus a weakened locked rule went live after a restart.
+
+### Code
+- Go `pkg/rules/service.go` (`NewService`, `mergeSeed`) and Java `RulesService.java`: for each locked seed rule, a stored rule of the same name that is not locked, or that differs in effect, is replaced by the seed rule. The replaced rule keeps its ID. One warning for each replaced rule has the key `rule` and no rule body.
+- The locked rules at the start of the list follow the order of the seed. A locked rule that the seed does not name stays after them. A locked rule that is not in the file is not touched.
+- The service writes the store again when a rule was replaced. A second stored rule with the name of a locked seed rule is dropped (finding of the invariant guard).
+- No new route and no new field. The behaviour cannot be seen over HTTP, so there is no new contract file. Go and Java tests prove it.
+
+### Deploy
+- `deploy/prometheus/alerts.yml` holds the alert `LockedRulesRefused`: `max(rules_stored_list_refused) == 1` for 5 minutes. `deploy/prometheus/prometheus.yml` loads it with one `rule_files` line.
+- CI has no `promtool`. A Go test (`pkg/rules/alerts_file_test.go`) reads the file and checks the name, the expression and `for`.
+
+### Tests
+- Go: `TestAStartRepairsAWeakenedStoredLockedRule` (unlocked, disabled, weakened, narrowed), `TestAStartKeepsAnUnknownStoredLockedRule`, `TestAStartSetsTheLockedOrderFromTheSeed`, `TestAStartLogsTheRepairWithoutTheRuleBody`, `TestAStartWithAnIntactStoreWritesNothing`.
+- Invariant: `TestACriticalEventStaysCriticalAfterARestartOverAWeakenedLockedRule` in `pkg/pipeline`. After a restart over a weakened locked rule, a critical event is critical, is sent inline and is not merged, held or muted, with preferences, budget and async attention on.
+- Java: `aStartRepairsAWeakenedStoredLockedRuleAndKeepsItsId` and `aStartKeepsAnUnknownStoredLockedRuleAfterTheSeedRulesInSeedOrder`.
+
+### Decision
+ADR 0014 is accepted ([0014](../adr/0014-refuse-rule-saves-that-weaken-locked-rules.md)). The follow-up on the order of locked rules in the guard and in `Reorder` (question R1) is a separate PR.
+
+### Known limits
+- A rules file that is weaker than the stored rule is accepted at start. The file is in the repository and is reviewed.
+- Replicas with different rules files make one replica refuse the reload. The alert shows it.

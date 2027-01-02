@@ -81,19 +81,17 @@ func BuildIndexes(ctx context.Context, db *sql.DB) error {
 		db.SetMaxOpenConns(2)
 		defer db.SetMaxOpenConns(1)
 	}
-	// Read committed: an idle transaction then keeps no snapshot, so the builds do not wait for it.
-	guard, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	// The transaction of the guard holds the lock. Read committed: an idle transaction then keeps no
+	// snapshot, so the builds do not wait for it.
+	guard, err := acquireLock(ctx, db, tryMigrationLock, "begin index build")
 	if err != nil {
-		return fmt.Errorf("begin index build: %w", err)
+		return err
 	}
 	defer guard.Rollback() //nolint:errcheck // no-op after Commit
 
 	// A long build must not end the idle transaction that holds the lock.
 	if _, err := guard.ExecContext(ctx, `SET LOCAL idle_in_transaction_session_timeout = 0`); err != nil {
 		return fmt.Errorf("prepare index build: %w", err)
-	}
-	if err := pollLock(ctx, guard, tryMigrationLock); err != nil {
-		return err
 	}
 	// Read the state again: a different process can have built the indexes while this one waited.
 	if pending, err = pendingIndexes(ctx, db); err != nil {
@@ -144,21 +142,37 @@ func pendingIndexes(ctx context.Context, db *sql.DB) ([]pendingIndex, error) {
 	return pending, nil
 }
 
-// pollLock runs query, which tries the migration advisory lock in tx, until it answers true.
-func pollLock(ctx context.Context, tx *sql.Tx, query string) error {
+// acquireLock runs query, which tries the migration advisory lock, until it answers true. It returns
+// the transaction that holds the lock; the lock ends with that transaction. beginMessage names the
+// step in the error when the transaction cannot begin.
+//
+// Each try runs in a transaction of its own, and a try that fails ends its transaction before the
+// pause. A transaction that stays open while it waits would be a fault: CREATE INDEX CONCURRENTLY
+// waits for the end of every transaction that runs a statement when the build takes its snapshots,
+// and the waiting transaction waits for the lock that the build holds. Both would wait until the
+// context ends.
+func acquireLock(ctx context.Context, db Beginner, query, beginMessage string) (*sql.Tx, error) {
 	ticker := time.NewTicker(lockPollInterval)
 	defer ticker.Stop()
 	for {
-		var locked bool
-		if err := tx.QueryRowContext(ctx, query).Scan(&locked); err != nil {
-			return fmt.Errorf("acquire migration lock: %w", err)
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", beginMessage, err)
 		}
-		if locked {
-			return nil
+		var locked bool
+		err = tx.QueryRowContext(ctx, query).Scan(&locked)
+		if err == nil && locked {
+			return tx, nil
+		}
+		// The lock is not free, or the query failed. Either way this transaction ends here, which
+		// also gives back a lock that the query took when a build was running.
+		_ = tx.Rollback()
+		if err != nil {
+			return nil, fmt.Errorf("acquire migration lock: %w", err)
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("acquire migration lock: %w", ctx.Err())
+			return nil, fmt.Errorf("acquire migration lock: %w", ctx.Err())
 		case <-ticker.C:
 		}
 	}

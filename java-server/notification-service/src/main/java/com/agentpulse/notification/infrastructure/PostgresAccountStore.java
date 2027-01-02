@@ -140,6 +140,19 @@ public final class PostgresAccountStore implements Store {
     }
 
     @Override
+    public void clearPassword(String userId) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("UPDATE users SET password_hash = '' WHERE id = ?")) {
+            ps.setString(1, userId);
+            if (ps.executeUpdate() == 0) {
+                throw new AccountException(AccountException.Kind.NOT_FOUND, "not found");
+            }
+        } catch (SQLException e) {
+            throw new PortException("clear password: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
     public void updateUser(User u) {
         try (Connection c = dataSource.getConnection();
              PreparedStatement ps = c.prepareStatement(

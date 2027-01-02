@@ -14,6 +14,46 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - Go `TestCriticalEventInsideACappedTieIsNeverDigestedOnPostgres`: the same on PostgreSQL (integration build).
   - Java `DigestsTest.aCriticalEventInsideACappedTieIsNeverDigested`: the same with `Digests.MAX_EVENTS + 2` events at one instant.
   - Each test fails when the `critical` filter is removed. No production code changed.
+- Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
+  - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
+  - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.
+  - ADR 0014 is accepted.
+- Milestone 48a: measure the queue and scale baseline (`chore/m48a-measure`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - New tool `cmd/loadgen`: an open-model load generator (`loadgen run`) and an SMTP sink with a set delay (`loadgen sink`). It refuses targets that are not local or private unless `-allow-remote` is set.
+  - New bench setup in `deploy/bench/`: one command, `run.sh`, starts PostgreSQL with `pg_stat_statements`, three Go replicas, one Java replica and the sink.
+  - New metrics: `delivery_queue_wait_seconds`, `delivery_send_seconds`, `delivery_claim_seconds`, `delivery_jobs_claimed_total` (see [metrics.md](metrics.md)). The pipeline and the critical path are not changed.
+  - The NATS gate (G1 to G7) is written in the milestone record for the owner to confirm. No baseline numbers are recorded yet.
+- Docs: the milestone status table follows the merged pull requests (`docs/milestones/README.md`; record: [milestones/README.md](milestones/README.md)). No code change.
+  - Phases 43, 44, 45, 46, 47, 48, 49 and 50 show their merged and not started states. Phases 45c, 46c, 47c, 47d, 49a, 49b, 49c and 50b are merged.
+  - The contract file numbers of the plans for 43g, 43h, 47e, 50a, 50e-1 and 50g are corrected. The next free number is 40. Plans 43g, 43h, 50a, 50e-1 and 50g use 40, 41, 43, 44 and 45. Plan 47e names no contract file.
+  - The plan for 43 names the real numbers of the analytics file (`31-analytics.json`) and the inbox files (`40-inbox.json`, `41-inbox-actions.json`).
+- Fix: an abandoned critical reservation leaves no row, Go and Java (`fix/critical-reserve-commit-guard`; owner decisions A5, A6 and CG5; record: [milestones/milestone-45.md](milestones/milestone-45.md#fix-abandoned-reservation-owner-decisions-a5-a6-cg5)).
+  - Before, the service stopped its wait for `Reserve` after 5 seconds and sent the alert. The abandoned write could still commit later. It then left a `sending` row that no request owned.
+  - Now `Reserve` runs in a transaction that commits only while the caller waits. If the caller stopped, the transaction rolls back. Go checks the context before `Commit`. Java uses one atomic guard with the states `PENDING`, `COMMITTING` and `ABANDONED`.
+  - The transaction sets `idle_in_transaction_session_timeout` to 5 seconds, so a stopped caller never holds a lock on the row.
+  - The abandoned call reads a deep copy of the event (`Event.Clone` in Go, `Event.deepCopy` in Java), not the event that the send changes.
+  - Go: the new `boundedCall` in `pkg/pipeline` gives a hard limit of 5 seconds to the duplicate read and to `Reserve`, also for a driver that ignores its context. Go and Java now stop at the same time.
+  - New test `TestCriticalFailedLookupAndFailedReserveStillSends`: the read and the reservation both fail, and the critical event is sent once, inline.
+  - `Event.Clone` also copies typed slices and maps in a payload (`[]string`, `map[string]string`, `[]map[string]any`). More tests pin the window of a commit with no answer, a late reservation, both limits together, a panic in `Reserve` and the tenant path.
+  - A `COMMIT` that gets no answer can still succeed. The pipeline then sends the alert and finishes the row, as before.
+  - A critical event still bypasses AI and suppression and is still delivered inline. No schema change, no new setting and no route change. The shared contract does not change.
+- Fix: the first single sign-on link to an account with a password removes the password and ends its sessions (`fix/sso-link-rules`; owner decisions S2 and S3; record: [milestones/milestone-49.md](milestones/milestone-49.md#fix-after-49h-single-sign-on-link-rules-fixsso-link-rules-questions-s2-and-s3)).
+  - Before, a person could sign up with the address of another person and choose a password. After an admin approved the account, a later single sign-on with that address linked to it. Both persons then used one account.
+  - Now the first link by email to an account that has a password does these steps in this order: remove the password, end all sessions of the account, link the identity. The service writes the audit line `sso.linked`. If a step fails, the service does not link. This applies in Go and in Java.
+  - A link marks the account as verified, because it has no password after the link.
+  - Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset does NOT restore it, because an account without a password cannot reset (`canReset`). An admin can set a new password with `PATCH /api/users/{id}`. `AUTH_EMAIL_VERIFICATION` is `off` by default, so the rule covers every account with a password.
+  - `email_verified == true` from S1 is not changed. Contract file `40-sso-link-removes-password.json` runs on both services. Its audit step is Go only, because Java has no `GET /api/audit`.
+  - `/api/auth/oidc/start` takes a waiting place only when it must fetch the discovery document. Before, four slow requests stopped every new sign-in. The callback keeps the limit of four and the `503` answer.
+  - The service always ends the sessions at the first link to an existing account, and writes `sso.link_failed` when a step fails. An account without a password cannot use a password reset, so an admin sets a new password.
+  - No schema change, no new setting and no pipeline change. Critical events do not use these routes.
+- Test: the Java test `aCollectorThatHangsNeverDelaysACriticalEvent` no longer measures speed (`fix/flaky-ci`; owner question R6; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
+  - Before, it failed when 20 critical events took 2 seconds or more. A loaded machine could fail it.
+  - Now the collector waits on a latch until the events end, and the test waits for the events with a 30 second guard. The test still fails if a critical event waits for the collector (mutation check: a blocking `queue.put` in `OtlpExporter.export`).
+  - No production code changed.
+- Fix: a replica that waits for the migration lock no longer blocks the index build that holds it (`fix/flaky-ci`; owner question R6; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
+  - Before, `MigrateLocked` and `BuildIndexes` polled the advisory lock in one open transaction. `CREATE INDEX CONCURRENTLY` waited for that transaction to end, and the transaction waited for the lock that the build held. Both waited until the context ended. This made `TestPostgresStoreContract` (several packages) and `TestMigrateAllIsSafeUnderConcurrentStartup` fail in CI with `canceling statement due to user request` and `acquire migration lock: context deadline exceeded`.
+  - Now each poll runs in its own transaction, and a poll that fails ends its transaction (`acquireLock`). Only the holder of the lock keeps a transaction open. The schema, the lock key and the messages do not change.
+  - New test `TestAReplicaThatWaitsForTheLockKeepsNoTransactionOpen`. The limits of the tests are not changed.
 - Docs: the contract file count is correct (`docs/contract/README.md`, `docs/architecture.md`).
   - The contract has 38 files. The text said "18 files", which is the count for milestones 34 to 39 only.
   - The text in `docs/contract/README.md` is now in short sentences and lists.

@@ -772,7 +772,7 @@ func TestSingleSignOnNeedsAVerifiedEmail(t *testing.T) {
 	}
 }
 
-func TestTheFifthWaitingSignInGets503AtOnce(t *testing.T) {
+func TestTheFifthWaitingCallbackGets503AtOnce(t *testing.T) {
 	p := newIdP(t)
 	s := newSSOServer(t, p, []string{"corp.com"})
 	state, tx := startSSO(t, s, p)
@@ -792,13 +792,12 @@ func TestTheFifthWaitingSignInGets503AtOnce(t *testing.T) {
 	for range [auth.MaxWaitingSignIns]struct{}{} {
 		<-p.held
 	}
-	for name, rr := range map[string]*httptest.ResponseRecorder{
-		"callback": callback(),
-		"start":    call(s, http.MethodGet, "/api/auth/oidc/start", "", nil),
-	} {
-		if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") == "" || !strings.Contains(rr.Body.String(), errSignInBusy) {
-			t.Errorf("%s = %d %s", name, rr.Code, rr.Body.String())
-		}
+	if rr := callback(); rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") == "" || !strings.Contains(rr.Body.String(), errSignInBusy) {
+		t.Errorf("callback = %d %s", rr.Code, rr.Body.String())
+	}
+	// The discovery document is cached, so a start needs no place and still works.
+	if rr := call(s, http.MethodGet, "/api/auth/oidc/start", "", nil); rr.Code != http.StatusFound {
+		t.Errorf("start = %d %s", rr.Code, rr.Body.String())
 	}
 	close(p.release)
 	wg.Wait()

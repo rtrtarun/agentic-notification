@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentpulse/notification-service/pkg/dedup"
 	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/overrides"
 	"github.com/agentpulse/notification-service/pkg/policy"
@@ -206,5 +207,36 @@ func mustSendInlineAsync(t *testing.T, p *Pipeline, provider *recordingProvider)
 	res, err := p.Handle(context.Background(), reloadAdvisory)
 	if err != nil || res.DecisionState.Status != event.DecisionSent || len(provider.sent) != 1 {
 		t.Errorf("status %s sent %d err %v", res.DecisionState.Status, len(provider.sent), err)
+	}
+}
+
+// TestACriticalEventStaysCriticalAfterARestartOverAWeakenedLockedRule proves the sacred invariant
+// across a start: the stored locked rule is weakened, the rules file wins, and the critical event
+// still gets class critical, is delivered inline and is not held, merged or muted.
+func TestACriticalEventStaysCriticalAfterARestartOverAWeakenedLockedRule(t *testing.T) {
+	p, repo, _, provider := routedPipeline(standardToSlack)
+	p.WithDeduper(dedup.NewMemoryDeduper(time.Minute)).
+		WithPreferences(stubPrefs{preferences.Adjustment{AttentionClass: "background", Status: event.DecisionDigest, Reason: "muted"}}).
+		WithBudget(&spyBudget{refuse: true}).
+		WithAsyncAttention()
+	weak := policy.DefaultRules()
+	weak[0].Locked = false
+	weak[0].Then.AttentionClass = event.AttentionBackground
+	store := rules.NewMemoryStore()
+	if err := store.Replace(context.Background(), weak); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rules.NewService(context.Background(), store, p.policyEngine, policy.DefaultRules()); err != nil {
+		t.Fatal(err)
+	}
+	res, err := p.Handle(context.Background(), event.Event{ID: "sec", Source: "github", EventType: "security_advisory", Repository: "octo/repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.AttentionClass != event.AttentionCritical || res.DecisionState.Status != event.DecisionSent || res.MergedInto != "" {
+		t.Fatalf("critical event: class %s, %+v, merged into %q", res.AttentionClass, res.DecisionState, res.MergedInto)
+	}
+	if len(provider.sent) != 1 || stored(t, repo, "sec").AttentionPending {
+		t.Fatalf("critical event not delivered inline: %d sends", len(provider.sent))
 	}
 }
