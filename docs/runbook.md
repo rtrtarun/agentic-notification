@@ -18,6 +18,25 @@ Page on burn rate, not raw thresholds:
 - Latency: P99 `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))` above 8s on `/webhooks/github`. GitHub stops after 10 seconds and records a failed delivery. It does not redeliver it automatically ([redeliver a failed GitHub webhook](#redeliver-a-failed-github-webhook)).
 - Target SLOs (adjust to your contract): webhook availability 99.5%, P99 under 5s.
 
+## SLO alerts
+
+The alerts are in `deploy/prometheus/alerts.yml`. The targets are in [slo.md](slo.md).
+
+- **`IngestAvailabilityFastBurn`, `IngestAvailabilitySlowBurn`:**
+  1. Find the route with 5xx answers: `sum by (route) (rate(http_requests_total{code="5xx"}[5m]))`.
+  2. Read the logs of the service for that `request_id`.
+  3. Check PostgreSQL and Redis. Then follow the section for the symptom.
+- **`CriticalDeliveryFailed`:**
+  1. Find the failed delivery in the console, on the delivery log page.
+  2. Fix the provider or the contact address.
+  3. Retry the delivery. The failed delivery stays counted until a person retries it.
+- **`QueueWaitFastBurn`:**
+  1. Check `max(delivery_queue_jobs{status="pending"})`.
+  2. Check that the dispatcher runs (`DISPATCHER_ENABLED=true`) and that the provider answers.
+  3. Scale the dispatcher replicas if the queue grows.
+- **`RateLimitedCritical`:** see [Callers get 429](#callers-get-429-rate-limit-exceeded-milestone-45d). Find the caller, then raise `RATE_LIMIT_PER_MINUTE` or reduce its traffic. The sender must send the refused event again.
+- **`ReadLatencyP95High`:** check the database load and the slow queries. This alert makes a ticket, not a page.
+
 ## The console
 
 The web console (`apps/web`) reads `GET /events` and posts to `/feedback`. Its own error screens say what to do; the matching service-side causes:

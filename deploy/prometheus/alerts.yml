@@ -12,3 +12,88 @@ groups:
         annotations:
           summary: A replica refuses the stored rules because they weaken a locked rule
           description: The replica keeps the rules in force. Repair policy_rules, see the runbook section "Rules edits do not seem to apply" in docs/runbook.md.
+
+  # Phase 49e: SLO recording rules. Every expression uses a metric in docs/metrics.md.
+  - name: attention-slo-recording
+    rules:
+      # Share of answers that are 5xx on the three ingest routes.
+      - record: attention:ingest_errors:ratio_rate5m
+        expr: |
+          sum(rate(http_requests_total{code="5xx",route=~"/webhooks/github|/api/events|/v1/notify"}[5m]))
+          / sum(rate(http_requests_total{route=~"/webhooks/github|/api/events|/v1/notify"}[5m]))
+      - record: attention:ingest_errors:ratio_rate30m
+        expr: |
+          sum(rate(http_requests_total{code="5xx",route=~"/webhooks/github|/api/events|/v1/notify"}[30m]))
+          / sum(rate(http_requests_total{route=~"/webhooks/github|/api/events|/v1/notify"}[30m]))
+      - record: attention:ingest_errors:ratio_rate1h
+        expr: |
+          sum(rate(http_requests_total{code="5xx",route=~"/webhooks/github|/api/events|/v1/notify"}[1h]))
+          / sum(rate(http_requests_total{route=~"/webhooks/github|/api/events|/v1/notify"}[1h]))
+      - record: attention:ingest_errors:ratio_rate6h
+        expr: |
+          sum(rate(http_requests_total{code="5xx",route=~"/webhooks/github|/api/events|/v1/notify"}[6h]))
+          / sum(rate(http_requests_total{route=~"/webhooks/github|/api/events|/v1/notify"}[6h]))
+      # Share of queued jobs that waited more than 60 s. Go only: Java has no queue timing series.
+      - record: attention:queue_wait_slow:ratio_rate5m
+        expr: |
+          1 - (sum(rate(delivery_queue_wait_seconds_bucket{le="60"}[5m]))
+          / sum(rate(delivery_queue_wait_seconds_count[5m])))
+      - record: attention:queue_wait_slow:ratio_rate1h
+        expr: |
+          1 - (sum(rate(delivery_queue_wait_seconds_bucket{le="60"}[1h]))
+          / sum(rate(delivery_queue_wait_seconds_count[1h])))
+      # p95 latency of the two read routes.
+      - record: attention:read_latency_p95:seconds_rate5m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{route=~"/api/notifications|/events"}[5m])))
+
+  - name: attention-slo-alerts
+    rules:
+      # Burn rate 14.4 on the 99.9 % target is an error ratio of 1.44 %. Both windows must agree.
+      - alert: IngestAvailabilityFastBurn
+        expr: attention:ingest_errors:ratio_rate1h > (14.4 * 0.001) and attention:ingest_errors:ratio_rate5m > (14.4 * 0.001)
+        labels:
+          severity: page
+        annotations:
+          summary: The ingest routes burn the 30-day error budget at 14.4 times the allowed rate
+          description: See the runbook section "SLO alerts" in docs/runbook.md.
+      - alert: IngestAvailabilitySlowBurn
+        expr: attention:ingest_errors:ratio_rate6h > (6 * 0.001) and attention:ingest_errors:ratio_rate30m > (6 * 0.001)
+        labels:
+          severity: page
+        annotations:
+          summary: The ingest routes burn the 30-day error budget at 6 times the allowed rate
+          description: See the runbook section "SLO alerts" in docs/runbook.md.
+      # Burn rate 14.4 on the 99 % target is a slow share of 14.4 %.
+      - alert: QueueWaitFastBurn
+        expr: attention:queue_wait_slow:ratio_rate1h > (14.4 * 0.01) and attention:queue_wait_slow:ratio_rate5m > (14.4 * 0.01)
+        labels:
+          severity: page
+        annotations:
+          summary: Queued jobs wait more than 60 seconds at 14.4 times the allowed rate
+          description: See the runbook section "SLO alerts" in docs/runbook.md.
+      - alert: ReadLatencyP95High
+        expr: attention:read_latency_p95:seconds_rate5m > 0.5
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The p95 latency of /api/notifications and /events is over 500 ms
+          description: See the runbook section "SLO alerts" in docs/runbook.md.
+      # A failed critical delivery pages at once. It has no burn-rate window.
+      - alert: CriticalDeliveryFailed
+        expr: sum(increase(delivery_inline_total{result="failed"}[5m])) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: An inline delivery of a critical event failed
+          description: See the runbook section "SLO alerts" in docs/runbook.md.
+      # The rate limit refuses critical events too. The sender must send them again. Go only:
+      # the Java service has no http_rate_limited_total.
+      - alert: RateLimitedCritical
+        expr: sum(increase(http_rate_limited_total{route="/api/events"}[5m])) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: The rate limit refused requests on /api/events, and a refused critical event is lost if the sender does not retry
+          description: See the runbook section "Callers get 429 rate limit exceeded" in docs/runbook.md.

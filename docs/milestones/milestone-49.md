@@ -14,12 +14,25 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 | 49b | Language models: Ollama and Claude | check tools built, awaiting review; real runs are owner actions |
 | 49c | Delivery providers: SMTP, Novu, SNS | built, awaiting review; real checks not run |
 | 49d | OpenID providers: Keycloak and one hosted provider | not started |
-| 49e | SLOs, alert rules and dashboard | not started |
+| 49e | SLOs, alert rules and dashboard | rules, SLO page and runbook built, awaiting review; no Compose profile, no new metric |
 | 49f | Load tests against the SLOs | not started |
 | 49g | Backup and restore drills (self-hosted) | merged (PR #72) |
 | 49h | Security review and scanning | merged (PR #81) |
 | 49i | AWS deployment templates and guide | not started |
 | 49j | AWS deployment, drills and smoke checks (owner-run) | not started |
+
+## Phase 49e: SLOs and alerts
+
+### What was built
+- Recording rules and burn-rate alerts in `deploy/prometheus/alerts.yml`. The page [slo.md](../slo.md) lists the SLOs.
+- Runbook section "SLO alerts".
+- Go test `TestTheSLOAlertsAreDefined` in `pkg/rules/alerts_file_test.go`.
+
+### Not built
+- The `critical_delivery_seconds` histogram. The 10-second SLO has no measure.
+- The digest SLO. No metric exists.
+- The Compose `observability` profile with Prometheus and Grafana. It needs decision D2.
+- `promtool test rules` fixtures. CI has no `promtool`.
 
 ## Phase 49a: managed PostgreSQL and Redis
 
