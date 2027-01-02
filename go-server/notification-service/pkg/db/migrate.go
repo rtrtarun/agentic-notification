@@ -51,19 +51,17 @@ type Beginner interface {
 // instead of leaving a half-applied schema (Postgres DDL is transactional).
 //
 // It also waits until no index build runs in this database. A schema statement queued behind
-// a concurrent index build would block every new write to that table. The wait polls: a
-// statement that blocks on the lock keeps a snapshot, and the index build would wait for it.
+// a concurrent index build would block every new write to that table. The wait polls, and no
+// transaction stays open between two polls: a transaction that waits for the lock would be waited
+// for by the index build, which holds the lock (see acquireLock).
 // The advisory lock is transaction scoped, so a transaction-mode connection pooler allows it.
 func MigrateLocked(ctx context.Context, db Beginner) error {
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	tx, err := acquireLock(ctx, db, tryMigrationLockNoBuild, "begin migration")
 	if err != nil {
-		return fmt.Errorf("begin migration: %w", err)
+		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
-	if err := pollLock(ctx, tx, tryMigrationLockNoBuild); err != nil {
-		return err
-	}
 	if err := Migrate(ctx, tx); err != nil {
 		return err
 	}

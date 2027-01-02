@@ -161,3 +161,60 @@ func TestCriticalWritesContinueDuringAnIndexBuild(t *testing.T) {
 		t.Errorf("exists=%v valid=%v", exists, valid)
 	}
 }
+
+// A replica that waits for the migration lock must not stay in a transaction while it waits. The
+// build of an index waits for the end of each transaction that runs a statement when the build
+// takes its snapshots, and the waiting replica waits for the lock that the build holds: a flake
+// that ended only when the context ended. Here a holder keeps the lock, a replica waits, and the
+// transaction of the replica must stay short while the test watches it.
+func TestAReplicaThatWaitsForTheLockKeepsNoTransactionOpen(t *testing.T) {
+	conn, url := dbtest.OpenIsolatedURL(t)
+	ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
+	defer cancel()
+
+	holder, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer holder.Rollback() //nolint:errcheck // no-op after Commit
+	// 727274 is the key of the migration lock (migrationLockID in package db).
+	if _, err := holder.ExecContext(ctx, `SELECT pg_advisory_xact_lock(727274)`); err != nil {
+		t.Fatalf("take the lock: %v", err)
+	}
+
+	replica, err := db.Connect(ctx, url, db.PoolConfig{MaxOpenConns: 1})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = replica.Close() })
+	waitCtx, stopWaiting := context.WithCancel(ctx)
+	waited := make(chan error, 1)
+	go func() { waited <- db.MigrateLocked(waitCtx, replica) }()
+	defer func() {
+		stopWaiting()
+		<-waited
+	}()
+
+	const (
+		watchFor   = 3 * time.Second
+		oldestOpen = 2 * time.Second
+	)
+	polls := 0
+	for end := time.Now().Add(watchFor); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		var seen int
+		var age float64
+		err := conn.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(EXTRACT(EPOCH FROM now() - xact_start)), 0)
+			FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE '%pg_try_advisory_xact_lock%'`).Scan(&seen, &age)
+		if err != nil {
+			t.Fatalf("watch the replica: %v", err)
+		}
+		polls += seen
+		if age > oldestOpen.Seconds() {
+			t.Fatalf("the waiting replica kept a transaction open for %.1f s", age)
+		}
+	}
+	if polls == 0 {
+		t.Fatal("the replica never tried the lock, so the test watched nothing")
+	}
+}
