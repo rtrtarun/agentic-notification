@@ -57,6 +57,24 @@ class PostgresAccountStoreTest {
     }
 
     @Test
+    void clearPasswordChangesNothingElse() {
+        PostgresAccountStore store = new PostgresAccountStore(source);
+        User ann = user("clear", Accounts.STATUS_ACTIVE);
+        store.createUser(ann);
+        store.setEmailVerified(ann.id());
+        store.clearPassword(ann.id());
+        User read = store.userById(ann.id()).orElseThrow();
+        assertEquals("", read.passwordHash());
+        assertEquals(ann.email(), read.email());
+        assertEquals(ann.name(), read.name());
+        assertEquals(ann.role(), read.role());
+        assertEquals(ann.status(), read.status());
+        assertEquals(ann.disabled(), read.disabled());
+        assertTrue(read.emailVerified());
+        assertThrows(AccountException.class, () -> store.clearPassword("java-" + RUN + "-missing"));
+    }
+
+    @Test
     void usersKeepTheirStatusAndApprovalPersists() {
         PostgresAccountStore store = new PostgresAccountStore(source);
         User pending = user("pending", Accounts.STATUS_PENDING);

@@ -13,6 +13,23 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - `Event.Clone` also copies typed slices and maps in a payload (`[]string`, `map[string]string`, `[]map[string]any`). More tests pin the window of a commit with no answer, a late reservation, both limits together, a panic in `Reserve` and the tenant path.
   - A `COMMIT` that gets no answer can still succeed. The pipeline then sends the alert and finishes the row, as before.
   - A critical event still bypasses AI and suppression and is still delivered inline. No schema change, no new setting and no route change. The shared contract does not change.
+- Fix: the first single sign-on link to an account with a password removes the password and ends its sessions (`fix/sso-link-rules`; owner decisions S2 and S3; record: [milestones/milestone-49.md](milestones/milestone-49.md#fix-after-49h-single-sign-on-link-rules-fixsso-link-rules-questions-s2-and-s3)).
+  - Before, a person could sign up with the address of another person and choose a password. After an admin approved the account, a later single sign-on with that address linked to it. Both persons then used one account.
+  - Now the first link by email to an account that has a password does these steps in this order: remove the password, end all sessions of the account, link the identity. The service writes the audit line `sso.linked`. If a step fails, the service does not link. This applies in Go and in Java.
+  - A link marks the account as verified, because it has no password after the link.
+  - Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset does NOT restore it, because an account without a password cannot reset (`canReset`). An admin can set a new password with `PATCH /api/users/{id}`. `AUTH_EMAIL_VERIFICATION` is `off` by default, so the rule covers every account with a password.
+  - `email_verified == true` from S1 is not changed. Contract file `40-sso-link-removes-password.json` runs on both services. Its audit step is Go only, because Java has no `GET /api/audit`.
+  - `/api/auth/oidc/start` takes a waiting place only when it must fetch the discovery document. Before, four slow requests stopped every new sign-in. The callback keeps the limit of four and the `503` answer.
+  - The service always ends the sessions at the first link to an existing account, and writes `sso.link_failed` when a step fails. An account without a password cannot use a password reset, so an admin sets a new password.
+  - No schema change, no new setting and no pipeline change. Critical events do not use these routes.
+- Test: the Java test `aCollectorThatHangsNeverDelaysACriticalEvent` no longer measures speed (`fix/flaky-ci`; owner question R6; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
+  - Before, it failed when 20 critical events took 2 seconds or more. A loaded machine could fail it.
+  - Now the collector waits on a latch until the events end, and the test waits for the events with a 30 second guard. The test still fails if a critical event waits for the collector (mutation check: a blocking `queue.put` in `OtlpExporter.export`).
+  - No production code changed.
+- Fix: a replica that waits for the migration lock no longer blocks the index build that holds it (`fix/flaky-ci`; owner question R6; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
+  - Before, `MigrateLocked` and `BuildIndexes` polled the advisory lock in one open transaction. `CREATE INDEX CONCURRENTLY` waited for that transaction to end, and the transaction waited for the lock that the build held. Both waited until the context ended. This made `TestPostgresStoreContract` (several packages) and `TestMigrateAllIsSafeUnderConcurrentStartup` fail in CI with `canceling statement due to user request` and `acquire migration lock: context deadline exceeded`.
+  - Now each poll runs in its own transaction, and a poll that fails ends its transaction (`acquireLock`). Only the holder of the lock keeps a transaction open. The schema, the lock key and the messages do not change.
+  - New test `TestAReplicaThatWaitsForTheLockKeepsNoTransactionOpen`. The limits of the tests are not changed.
 - Docs: the contract file count is correct (`docs/contract/README.md`, `docs/architecture.md`).
   - The contract has 38 files. The text said "18 files", which is the count for milestones 34 to 39 only.
   - The text in `docs/contract/README.md` is now in short sentences and lists.
