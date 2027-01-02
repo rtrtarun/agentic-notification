@@ -312,11 +312,14 @@ The first matching rule decides the class of an event. A custom rules file can h
 ### Code
 - `Reorder` (Go) and `reorder` (Java) refuse a request that changes the relative order of the locked rules. The answer is `400` with `locked rules must keep their order`. Nothing is written.
 - The guard (`firstSuspectLocked`) also checks that the locked rules in force keep their relative order in the new list. A violation is `ErrSuspectRules` (`409`). It applies to each save and to `Refresh`. The refused gauge and the one-time warning work as before.
-- The start is not changed. It sets the locked order from the rules file, so a valid store is not refused after an upgrade.
+- The guard also refuses a list that puts a new locked rule (not in force) before a locked rule in force, and a list with a duplicate rule name (ignoring case), wherever the duplicate sits.
+- At start, `NewService` writes one warning (`the rules file puts a locked rule that is not critical before a locked critical rule`, key `rule`, no rule body) for a bad seed order. It does not refuse the start: the rules file is in the repository and is reviewed.
+- The start sets the locked order from the rules file, so a valid store is not refused after an upgrade.
 
 ### Tests
 - Go (`pkg/rules/order_guard_test.go`): `TestReorderRefusesASwapOfLockedRules`, `TestReorderKeepsTheSameLockedOrder`, `TestGuardRefusesAStoredListWithLockedRulesInAnotherOrder` (reload and save), `TestACriticalEventKeepsItsClassWithABroadLockedStandardRule`.
-- Java (`RulesOrderGuardTest`): the same four cases.
+- Go, added after the invariant review: `TestGuardRefusesANewLockedRuleAboveACriticalLockedRule`, `TestReorderRefusesALockedRuleAfterAnUnlockedRule`, `TestGuardRefusesADuplicateRuleNameInAReloadedList`, `TestAStartWarnsWhenTheFilePutsALockedRuleBeforeACriticalOne`, and in `pkg/server` `TestCriticalEventStaysCriticalAfterARefusedRulesReorder` (a swap gives `400`, then a security advisory is critical and sent inline, with a custom rules file that has a broad locked standard rule).
+- Java (`RulesOrderGuardTest`): the same four cases, plus `aNewLockedRuleAboveTheCriticalRuleIsRefusedOnReload` and `aDuplicateRuleNameIsRefusedOnReloadWhereverItSits`. The Java seed warning has no test.
 - Contract: step `locked rules must keep their order` in `docs/contract/08-rules.json` (`400` on both services).
 
 ### Known limits

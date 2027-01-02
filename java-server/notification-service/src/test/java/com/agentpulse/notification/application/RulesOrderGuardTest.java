@@ -80,4 +80,29 @@ class RulesOrderGuardTest {
         assertEquals("critical", classOf("security_advisory"));
         assertEquals("standard", classOf("push"));
     }
+
+    @Test
+    void aNewLockedRuleAboveTheCriticalRuleIsRefusedOnReload() {
+        Rule newBroad = locked("new-broad", "", "standard").withId("nb");
+        store.replace(List.of(newBroad, crit, broad));
+        assertThrows(RulesService.SuspectRulesException.class, service::refresh);
+        assertTrue(service.refused());
+        assertEquals("critical", classOf("security_advisory"));
+
+        store.replace(List.of(crit, broad, newBroad));
+        service.refresh();
+        assertFalse(service.refused());
+    }
+
+    @Test
+    void aDuplicateRuleNameIsRefusedOnReloadWhereverItSits() {
+        Rule dup = new Rule("d1", "CRIT", "", new Rule.Condition("ci", "", ""),
+                new Rule.Outcome("background", "r", false), false, false);
+        for (List<Rule> list : List.of(List.of(crit, broad, dup), List.of(crit, dup, broad))) {
+            store.replace(list);
+            assertThrows(RulesService.SuspectRulesException.class, service::refresh);
+            assertTrue(service.refused());
+            assertEquals("critical", classOf("security_advisory"));
+        }
+    }
 }

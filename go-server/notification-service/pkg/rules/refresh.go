@@ -120,12 +120,49 @@ func firstSuspectLocked(inForce, next []policy.Rule) string {
 	if name := firstMissingLocked(inForce, next); name != "" {
 		return name
 	}
+	if name := firstDuplicateName(next); name != "" {
+		return name
+	}
 	return firstMisorderedLocked(inForce, next)
 }
 
+// firstDuplicateName names the first rule in list whose name an earlier rule has, ignoring case,
+// or returns "". A second rule with the name of a locked rule could hide it.
+func firstDuplicateName(list []policy.Rule) string {
+	seen := make(map[string]bool, len(list))
+	for _, r := range list {
+		key := strings.ToLower(r.Name)
+		if seen[key] {
+			return r.Name
+		}
+		seen[key] = true
+	}
+	return ""
+}
+
 // firstMisorderedLocked names the first locked rule in force that next puts before a locked rule
-// that was before it in force, or returns "". Call it when no locked rule is missing.
+// that was before it in force, or a new locked rule that next puts before a locked rule in force,
+// or returns "". Call it when no locked rule is missing.
 func firstMisorderedLocked(inForce, next []policy.Rule) string {
+	inForceNames := make(map[string]bool, len(inForce))
+	for _, r := range inForce {
+		if r.Locked {
+			inForceNames[strings.ToLower(r.Name)] = true
+		}
+	}
+	newLocked := ""
+	for _, r := range next {
+		switch {
+		case !r.Locked:
+		case !inForceNames[strings.ToLower(r.Name)]:
+			if newLocked == "" {
+				newLocked = r.Name
+			}
+		case newLocked != "":
+			// A new locked rule above a locked rule in force could match first and demote a critical event.
+			return newLocked
+		}
+	}
 	var want []string
 	for _, r := range inForce {
 		if r.Locked {

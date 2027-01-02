@@ -82,6 +82,9 @@ func NewService(ctx context.Context, store Store, applier Applier, seed []policy
 	if err != nil {
 		return nil, fmt.Errorf("load rules: %w", err)
 	}
+	if name := firstLockedBeforeCritical(seed); name != "" {
+		s.logger.Warn("the rules file puts a locked rule that is not critical before a locked critical rule", "rule", name)
+	}
 	merged, repaired := mergeSeed(stored, seed, s.newID)
 	for _, name := range repaired {
 		s.logger.Warn("a stored locked rule differs from the rules file; the rules file wins", "rule", name)
@@ -93,6 +96,24 @@ func NewService(ctx context.Context, store Store, applier Applier, seed []policy
 	}
 	s.apply(merged)
 	return s, nil
+}
+
+// firstLockedBeforeCritical names the first locked rule in seed that is not critical and comes before
+// a locked critical rule, or returns "". Such a rule can match first and demote a critical event.
+func firstLockedBeforeCritical(seed []policy.Rule) string {
+	name := ""
+	for _, r := range seed {
+		switch {
+		case !r.Locked:
+		case r.Then.AttentionClass == event.AttentionCritical:
+			if name != "" {
+				return name
+			}
+		case name == "":
+			name = r.Name
+		}
+	}
+	return ""
 }
 
 // WithIDGenerator replaces the ID source; for tests.
