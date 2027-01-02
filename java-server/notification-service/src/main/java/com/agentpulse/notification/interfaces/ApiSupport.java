@@ -2,12 +2,15 @@ package com.agentpulse.notification.interfaces;
 
 import com.agentpulse.notification.application.Accounts;
 import com.agentpulse.notification.application.Pipeline;
+import com.agentpulse.notification.application.RateLimiter;
 import com.agentpulse.notification.infrastructure.Config;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,6 +19,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.util.Map;
 import java.util.Optional;
 
@@ -39,11 +43,30 @@ final class ApiSupport {
         }
     }
 
+    /** The route groups. Each group has its own bucket for each caller, so a flood on one cannot use up another. */
+    static final String GROUP_WEBHOOK = "webhook";
+    static final String GROUP_EVENTS = "events";
+    static final String GROUP_NOTIFY = "notify";
+    static final String GROUP_MCP = "mcp";
+    static final String GROUP_TRACES = "traces";
+    /** The answer to a caller that used up its bucket. It is the same text as in Go. */
+    static final String RATE_LIMITED = "rate limit exceeded";
+
+    private static final Logger LOG = LoggerFactory.getLogger(ApiSupport.class);
+
     private final Config config;
     private volatile Accounts.Service accounts;
+    private volatile RateLimiter limiter;
 
     ApiSupport(Config config) {
         this.config = config;
+        this.limiter = config.rateLimitPerMinute() > 0 ? new RateLimiter(config.rateLimitPerMinute(), Clock.systemUTC()) : null;
+    }
+
+    /** Uses {@code clock} for the inbound rate limits. With RATE_LIMIT_PER_MINUTE=0 there is no limit. */
+    ApiSupport withClock(Clock clock) {
+        this.limiter = config.rateLimitPerMinute() > 0 ? new RateLimiter(config.rateLimitPerMinute(), clock) : null;
+        return this;
     }
 
     /** Lets signed-in people use the protected endpoints. Without it only the API key works. */
@@ -155,6 +178,41 @@ final class ApiSupport {
             }
         }
         return authorisedByKey(x) ? new Principal(true, null, null) : null;
+    }
+
+    /**
+     * Takes one token of the bucket of {@code group} for the caller {@code who}. Call it after authentication and
+     * before the body is read. It never reads the body, so it cannot treat a critical event differently. When the
+     * bucket is empty, it answers 429 with {@code Retry-After} and returns false. The request was never received:
+     * the sender sends it again. A webhook has no principal: its signature was checked before. Pass null.
+     */
+    boolean allowed(HttpExchange x, Principal who, String group) throws IOException {
+        RateLimiter current = limiter;
+        if (current == null) {
+            return true;
+        }
+        String kind = kind(group, who);
+        RateLimiter.Result res = current.allow(group + "|" + (who != null && !who.service() ? "user:" + who.user().id() : kind));
+        if (res.allowed()) {
+            return true;
+        }
+        if (res.report()) {
+            LOG.info("request rate limited route={} principal_kind={}", group, kind);
+        }
+        x.getResponseHeaders().set("Retry-After", Long.toString(res.retryAfterSeconds()));
+        error(x, 429, RATE_LIMITED);
+        return false;
+    }
+
+    /** The kind of the caller. It is the only part of a caller that is logged. */
+    private String kind(String group, Principal who) {
+        if (GROUP_WEBHOOK.equals(group) || who == null) {
+            return "github";
+        }
+        if (!who.service()) {
+            return "user";
+        }
+        return config.apiKey().isEmpty() ? "anonymous" : "service";
     }
 
     /** Like {@link #authorised} but also requires an admin: the API key, or a signed-in admin. */

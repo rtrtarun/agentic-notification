@@ -376,8 +376,12 @@ class ContractTest {
         }
         for (Iterator<Map.Entry<String, JsonNode>> it = expect.path("headers").fields(); it.hasNext(); ) {
             Map.Entry<String, JsonNode> h = it.next();
-            assertEquals(h.getValue().asText(), response.headers().firstValue(h.getKey()).orElse(""),
-                    step + ": header " + h.getKey());
+            String got = response.headers().firstValue(h.getKey()).orElse("");
+            if ("*".equals(h.getValue().asText())) {
+                assertFalse(got.isEmpty(), step + ": header " + h.getKey() + " must be present");
+            } else {
+                assertEquals(h.getValue().asText(), got, step + ": header " + h.getKey());
+            }
         }
         // For bodies that are not JSON, as in the Go runner: each entry is one whole line.
         for (JsonNode want : expect.path("textContains")) {

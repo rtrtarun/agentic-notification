@@ -103,6 +103,43 @@ class SacredInvariantTest {
         }
     }
 
+    /**
+     * Milestone 45e: a flood on {@code /api/events} is answered with 429, and the critical webhook, which has its own
+     * bucket, is still delivered inline during the request. The limiter reads only the caller, never the body.
+     */
+    @Test
+    void aFloodOnAgentEventsDoesNotStopACriticalWebhook() throws Exception {
+        Config config = Config.load(Map.of("API_KEY", "k", "ALLOW_UNSIGNED_WEBHOOKS", "true", "RATE_LIMIT_PER_MINUTE", "2"));
+        HttpServer server = new HttpApi(config, armed(), repository, new Notify.Service(config.notifyLimits(), provider),
+                new RulesService(new MemoryStores.Rules(), Fakes.engine(), List.of()), new MemoryStores.Deliveries(),
+                Clock.systemUTC()).start(0);
+        try {
+            HttpClient client = HttpClient.newHttpClient();
+            String base = "http://localhost:" + server.getAddress().getPort();
+            int limited = 0;
+            for (int i = 0; i < 6; i++) {
+                HttpRequest flood = HttpRequest.newBuilder(URI.create(base + "/api/events")).header("X-API-Key", "k")
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"id\":\"flood-" + i + "\",\"eventType\":\"tool.call.failed\"}")).build();
+                if (client.send(flood, HttpResponse.BodyHandlers.ofString()).statusCode() == 429) {
+                    limited++;
+                }
+            }
+            assertEquals(4, limited, "the flood is limited");
+            int sentBefore = provider.sent.size();
+            int classifiedBefore = classifier.calls;
+            HttpRequest webhook = HttpRequest.newBuilder(URI.create(base + "/webhooks/github"))
+                    .header("X-GitHub-Event", "security_advisory").header("X-GitHub-Delivery", "flood-crit-1")
+                    .timeout(HANG_GUARD).POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+            HttpResponse<String> answer = client.send(webhook, HttpResponse.BodyHandlers.ofString());
+            assertEquals(202, answer.statusCode());
+            assertTrue(answer.body().contains("\"critical\""), answer.body());
+            assertEquals(sentBefore + 1, provider.sent.size(), "delivered inline, during the request");
+            assertEquals(classifiedBefore, classifier.calls, "a critical event never reaches the classifier");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     /** Milestone 42b: counters count, they never decide. */
     @Test
     void aCriticalEventIsDeliveredAndStoredTheSameWithAndWithoutMetrics() {

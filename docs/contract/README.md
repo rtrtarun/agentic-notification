@@ -45,7 +45,7 @@ Files 28 to 31 (milestones 41 and 42) run on both services:
 
 `37-agents.json` (milestone 50b) is **Go only**. It checks the agent registry: discovery without registration, registration, the statuses and the errors.
 
-`33-rate-limits.json` (milestone 45d) is **Go only** until milestone 45e. It sets `RATE_LIMIT_PER_MINUTE=2`. It checks `429` with `Retry-After` on each limited route group, `401` before `429`, no limit on `/health`, and a critical webhook that is `sent` while `/api/events` is over its limit.
+`33-rate-limits.json` (milestone 45d, Java in 45e) runs in both services. It sets `RATE_LIMIT_PER_MINUTE=2`. It checks `429` with `Retry-After` on each limited route group, `401` before `429`, no limit on `/health`, and a critical webhook that is `sent` while `/api/events` is over its limit.
 
 Milestone 40 is complete. The plans of milestones 42 and 43 keep the numbers 31 and 32. Files `34-password-reset.json` and `35-password-reset-off.json` (milestone 47a) are **Go only** until phase 47b. They check the refusals, the same `202` answer for each email, the `503` answers and the new `status` fields. Each service tests the successful path with a false mailer.
 
@@ -109,7 +109,7 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 ```
 
 - `goOnly: true` (top level, optional) marks a file that only the Go service passes yet. See [Go-only files](#go-only-files).
-- `goOnly: true` (in a step, optional) marks one step that needs a feature the Java service does not have. Go replays it. Java does not send it, and reports one skipped test with the step name. Put such a step at the end of its file, because a later step must not depend on it. Today: the console preferences step in `13-attention.json`.
+- `goOnly: true` (in a step, optional) marks one step that needs a feature the Java service does not have. Go replays it. Java does not send it, and reports one skipped test with the step name. Put such a step at the end of its file, because a later step must not depend on it. Today: the console preferences step in `13-attention.json`, and the seven `/v1` steps at the end of `33-rate-limits.json`.
 - `env` (top level, optional) is a map of settings applied to that file's fresh service on top of the table above. Go's runner applies it today (`23-tenant-actions.json` sets `ACTIONS_CALLBACK_ALLOWED_HOSTS=callbacks.contract.test` and an `ACTIONS_CALLBACK_SECRET` of at least 32 bytes). Java's runner applies it too (since milestone 41a): a file with `env` builds the same delivery side the service builds, and is skipped under `CONTRACT_BASE_URL`, because a running service cannot be given settings. `providers/` holds fixtures that unit tests in both services read: `providers/sms-http.json` (HTTP body bytes, text folding, masking) and `providers/novu-trigger.json` (since milestone 41b: the Novu trigger request, one per recipient, the reply status to outcome table, multi-recipient and fallback rules). Go and Java both read `providers/sns-publish.json`, which holds the SNS request, the SigV4 signing, the status table, the settings and the `get-vanilla` vector. `providers/oidc-transaction.json` (milestone 47c) holds the single sign-on transaction cookie that both services make and open. The HTTP runners ignore that folder.
 - `sign: true` adds `X-Hub-Signature-256`, the HMAC-SHA256 of the exact body bytes with `contract-secret`.
 - `json` is a **subset** match: every key written must be present and equal; extra keys in the answer are fine. Arrays must have the same length, and each element is a subset match of the same position.
@@ -118,7 +118,7 @@ A file may add settings of its own with a top-level `env` object (see below). Ev
 - `{{fakeIssuer}}` in a file is the address of a fake identity provider that the runner starts. See [Fake identity provider](#fake-identity-provider).
 - `textJson` parses the MCP tool result text, `result.content[0].text`, as JSON and subset-matches it like `json` (the text holds timestamps, and Go escapes `< > &` in it, so it is not compared as a string).
 - `traceparent` checks the response's W3C header: `present` (false means no header at all), and when present a valid header with `traceId`, not `notTraceId`, a span other than `notSpanId`, and `sampled`.
-- `headers` checks response headers. Each value must match exactly. The value `"*"` means that the header is present with any value (Go runner only until milestone 45e). Header names can use any letter case.
+- `headers` checks response headers. Each value must match exactly. The value `"*"` means that the header is present with any value (both runners). Header names can use any letter case.
 - `textContains` lists lines that the body must hold exactly. Each entry is one whole line. `textAbsent` lists text that must appear nowhere in the body. Use both for bodies that are not JSON, such as `/metrics`. Both runners apply `headers`, `textContains` and `textAbsent`.
 - A `path` may be an absolute URL (for example an action link saved from an earlier answer); Go's runner sends its path and query, since the in-process service has no host.
 - `save` keeps a value of the answer by dotted path (`"rules.0.id"`; a number selects an array element); later `path` values and request bodies may use `{{variable}}`.
@@ -131,7 +131,7 @@ Milestone 40 is Go only by the owner's decision, so its contract files cannot pa
 - Go's `TestContract` ignores the key and replays the file.
 - Java's `ContractTest` aborts the file's test with `Assumptions.abort("Go only until a Java parity milestone")`, so it shows as **skipped** in the Maven report (the report of `ContractTest` gives the number), never as passed and never silently absent.
 
-Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. `33-rate-limits.json` is also Go only, until milestone 45e. `34-password-reset.json` and `35-password-reset-off.json` are Go only until phase 47b. `37-agents.json` is also Go only. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
+Go-only files today: `19-tenant-basics.json`, `20-tenant-rules.json`, `21-tenant-notify.json`, `22-tenant-feedback.json`, `23-tenant-actions.json`, `24-tenant-action-links.json`, `25-tenant-analytics.json`, `26-tenant-learning.json`, `27-tenant-feed.json`. `34-password-reset.json` and `35-password-reset-off.json` are Go only until phase 47b. `37-agents.json` is also Go only. The milestone 40 files are the target for Java parity for `/v1`, if that parity is ever scheduled (a post-40 backlog item in [../roadmap.md](../roadmap.md)). Remove `goOnly` from a file when Java passes it.
 
 ## Fake identity provider
 

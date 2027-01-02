@@ -48,7 +48,7 @@ The message names the setting. It never shows the value.
 A warning about a published local default or a short `API_KEY` does not stop the service. Set a long random value: `openssl rand -hex 32`. To rotate a secret, see [the table](deployment.md#secrets-and-variables).
 
 ### Callers get 429 `rate limit exceeded` (milestone 45d)
-Go only. The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one route group. The answer has `Retry-After`, in seconds. The service did not receive the request. It stored and sent nothing.
+The caller used all of `RATE_LIMIT_PER_MINUTE` (default 600) for one route group. The answer has `Retry-After`, in seconds. The service did not receive the request. It stored and sent nothing.
 
 - **Find the route:** read `http_rate_limited_total{route}` or the log line `request rate limited`. The line has `route` and `principal_kind`. The service writes one line each minute for each bucket.
 - **Route groups:** `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp`, `/api/traces`, `POST /v1/notify`, and all other `/v1/` writes. Each group has its own count. `GET` requests of `/v1/` have no limit.

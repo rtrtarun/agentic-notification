@@ -46,7 +46,8 @@ final class McpApi {
 
     /** {@code span} is the request's span context; an event a tool publishes becomes its child. */
     void handle(HttpExchange x, Telemetry.SpanContext span) throws IOException {
-        if (!api.authorised(x)) {
+        ApiSupport.Principal who = api.authenticate(x);
+        if (who == null || !api.allowed(x, who, ApiSupport.GROUP_MCP)) {
             return;
         }
         if (!"POST".equals(x.getRequestMethod())) {

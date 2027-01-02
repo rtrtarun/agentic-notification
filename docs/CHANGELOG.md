@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45, phase 45e: the Java service has inbound rate limits (`feature/m45e-java-rate-limits`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
+  - Java reads `RATE_LIMIT_PER_MINUTE` (default 600, `0` turns it off). A caller that uses its bucket gets `429` with `Retry-After` and `{"error":"rate limit exceeded"}`, as in Go.
+  - The limit covers `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp` and `/api/traces`. Each group has its own bucket. A wrong key is still `401`.
+  - Contract file `33-rate-limits.json` now runs in both services. Its seven `/v1` steps are marked `goOnly`, because Java has no `/v1/`. The Java runner supports the header value `"*"`.
+  - `critical` events: the limiter reads only the caller, so it does not change a critical event. A test proves that a flood on `/api/events` does not stop a critical webhook.
+  - Gaps: Java has no `/v1/` groups and no `http_rate_limited_total` metric. No schema change.
 - Docs: the contract file count is correct (`docs/contract/README.md`, `docs/architecture.md`).
   - The contract has 38 files. The text said "18 files", which is the count for milestones 34 to 39 only.
   - The text in `docs/contract/README.md` is now in short sentences and lists.
