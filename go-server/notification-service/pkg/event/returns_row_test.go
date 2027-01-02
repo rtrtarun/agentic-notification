@@ -47,7 +47,7 @@ func TestReturnsRowReportsAnErrorThatFollowsTheRow(t *testing.T) {
 		written     bool
 	}{{after: errLate, want: errLate}, {after: io.EOF, written: true}} {
 		conn := sql.OpenDB(lateErrorDriver{after: tc.after})
-		written, err := NewPostgresRepository(conn).returnsRow(context.Background(), "INSERT")
+		written, err := returnsRow(context.Background(), conn, "INSERT")
 		if !errors.Is(err, tc.want) || written != tc.written {
 			t.Errorf("after %v: written %v, err %v", tc.after, written, err)
 		}

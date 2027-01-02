@@ -69,6 +69,13 @@ public final class MemoryAccountStore implements Store {
         users.put(userId, verified(existing(userId), true));
     }
 
+    @Override
+    public synchronized void clearPassword(String userId) {
+        User u = existing(userId);
+        users.put(userId, new User(u.id(), u.email(), u.name(), u.role(), "", u.disabled(), u.status(),
+                u.createdAt(), u.emailVerified()));
+    }
+
     private User existing(String id) {
         User user = users.get(id);
         if (user == null) {

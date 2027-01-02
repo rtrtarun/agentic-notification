@@ -24,6 +24,10 @@ Counters are kept in memory for each process. They start at zero. Every series o
 | `delivery_inline_total` | counter | `result` | Finished inline deliveries of critical events | pipeline |
 | `delivery_jobs_total` | counter | `channel`, `result` | Finished dispatcher attempts | dispatcher |
 | `delivery_capped_total` | counter | `channel` | Jobs dead-lettered by the daily cap | dispatcher |
+| `delivery_queue_wait_seconds` | histogram | `channel` | Time from due to claimed, first attempt only. Buckets from 5 ms to 120 s | dispatcher |
+| `delivery_send_seconds` | histogram | `channel` | Time to send one job | dispatcher |
+| `delivery_claim_seconds` | histogram | none | Time of one claim statement | dispatcher |
+| `delivery_jobs_claimed_total` | counter | none | Jobs returned by claim statements | dispatcher |
 | `rules_stored_list_refused` | gauge | none | 1 while the last check refused the stored rules, else 0. See [the runbook](runbook.md) | rules service, read at scrape time |
 | `span_export_spans_total` | counter | `result` | Spans of the OTLP exporter. All values are zero when export is off | exporter, read at scrape time |
 | `delivery_queue_jobs` | gauge | `status` | Jobs in the queue that are not sent | delivery store, read at scrape time |
@@ -66,6 +70,7 @@ Counters are kept in memory for each process. They start at zero. Every series o
 Except for `http_rate_limited_total`, the names, help texts, labels, buckets and order are the same. A shared fixture proves it: `docs/contract/providers/metrics-render.txt`. The Java values differ in these cases:
 
 - The Java service has no rate limit and no `http_rate_limited_total` until milestone 45e.
+- The Java service has no queue timing series (`delivery_queue_wait_seconds`, `delivery_send_seconds`, `delivery_claim_seconds`, `delivery_jobs_claimed_total`). The Go service shows them after the first claim. Java is measured from the database (milestone 48a).
 - `callbacks_dead_total` is always zero. The Java service sends no tenant callbacks.
 - `delivery_inline_total` counts only console critical events. The Java service has no `/v1` API.
 - `attention_budget_checks_total` counts only the pipeline. The Java service has no attention worker.

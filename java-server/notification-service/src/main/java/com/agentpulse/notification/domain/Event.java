@@ -40,6 +40,36 @@ public final class Event {
         return withText(source, eventType, repository, agentName, payload);
     }
 
+    /** A copy that shares nothing with this event, not even the payload. An abandoned call reads such a copy. */
+    public Event deepCopy() {
+        return withText(source, eventType, repository, agentName, deepCopyMap(payload));
+    }
+
+    private static Map<String, Object> deepCopyMap(Map<String, Object> in) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        in.forEach((k, v) -> out.put(k, deepCopyValue(v)));
+        return out;
+    }
+
+    /**
+     * Copies the shapes a payload holds: {@code Map} and {@code List}. A payload comes from Jackson (webhook and API
+     * bodies) or from the service itself ({@code LinkedHashMap} metadata), so it holds only maps, lists and scalars.
+     * A raw array or a typed collection cannot reach it, and a scalar is immutable. Thus no reflection is needed, as
+     * it is in Go, where a payload can hold typed slices.
+     */
+    @SuppressWarnings("unchecked")
+    private static Object deepCopyValue(Object v) {
+        if (v instanceof Map<?, ?> m) {
+            return deepCopyMap((Map<String, Object>) m);
+        }
+        if (v instanceof List<?> l) {
+            List<Object> out = new java.util.ArrayList<>(l.size());
+            l.forEach(item -> out.add(deepCopyValue(item)));
+            return out;
+        }
+        return v;
+    }
+
     /** A copy with the given text in place of this event's; everything else, identifiers included, is kept. */
     Event withText(String source, String eventType, String repository, String agentName, Map<String, Object> payload) {
         Event c = new Event(id, source, eventType, repository, payload);

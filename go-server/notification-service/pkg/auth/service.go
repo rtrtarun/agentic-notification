@@ -231,11 +231,31 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email str
 		} else if err != nil {
 			return "", Session{}, User{}, err
 		}
+		// A password on the account can belong to a different person who used this address.
+		// The order is fixed: remove the password, end the sessions, then link. The sessions always end, also
+		// without a password: a stopped earlier link can have removed the password and not ended the sessions.
+		hadPassword := u.PasswordHash != ""
+		if hadPassword {
+			if err = s.store.SetPassword(ctx, u.ID, ""); err != nil {
+				s.audit(ctx, u.Email, "sso.link_failed", u.ID, ip, "password removal failed")
+				return "", Session{}, User{}, fmt.Errorf("remove password before link: %w", err)
+			}
+			u.PasswordHash = ""
+		}
+		if err = s.store.DeleteUserSessions(ctx, u.ID); err != nil {
+			s.audit(ctx, u.Email, "sso.link_failed", u.ID, ip, "session end failed")
+			return "", Session{}, User{}, fmt.Errorf("end sessions before link: %w", err)
+		}
 		if err = s.store.LinkIdentity(ctx, u.ID, issuer, subject); err != nil {
+			s.audit(ctx, u.Email, "sso.link_failed", u.ID, ip, "link failed")
 			return "", Session{}, User{}, err
 		}
-		// The provider verified the address. An unverified account that has a password stays
-		// unverified: another person can have set that password with this address.
+		detail := "identity provider linked; sessions ended"
+		if hadPassword {
+			detail = "identity provider linked; password removed and sessions ended"
+		}
+		s.audit(ctx, u.Email, "sso.linked", u.ID, ip, detail)
+		// The provider verified the address. The account has no password after a link, so it is verified.
 		if !u.EmailVerified && u.PasswordHash == "" {
 			if err = s.store.SetEmailVerified(ctx, u.ID); err != nil {
 				return "", Session{}, User{}, err

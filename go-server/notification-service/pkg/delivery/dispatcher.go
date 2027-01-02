@@ -43,6 +43,16 @@ const (
 	resultDead  = "dead"
 )
 
+// Timer is an optional part of a Recorder. If the recorder has it, the dispatcher reports the
+// timing of each claim and each send. *metrics.Registry implements it. Its methods must not block.
+type Timer interface {
+	// DeliveryClaimed reports one claim statement: its duration and the number of jobs.
+	DeliveryClaimed(took time.Duration, jobs int)
+	// DeliveryTimed reports the queue wait (due to claimed) and the send time of one job.
+	// firstAttempt is false for a retry, whose wait includes the back-off.
+	DeliveryTimed(channel string, queueWait, send time.Duration, firstAttempt bool)
+}
+
 type noRecorder struct{}
 
 func (noRecorder) DeliveryAttempted(string, string) {}
@@ -71,6 +81,7 @@ type Dispatcher struct {
 	tenantSlack Provider
 	links       ActionLinker
 	recorder    Recorder
+	timer       Timer // nil unless the recorder also times
 }
 
 // ActionLinker builds the link buttons of a queued tenant Slack message when it is sent (milestone
@@ -123,6 +134,7 @@ func NewDispatcher(store Store, targets Targets, providers map[string]Provider, 
 func (d *Dispatcher) WithRecorder(r Recorder) *Dispatcher {
 	if r != nil {
 		d.recorder = r
+		d.timer, _ = r.(Timer)
 	}
 	return d
 }
@@ -236,30 +248,39 @@ func (d *Dispatcher) Run(ctx context.Context) {
 
 // RunOnce claims and sends the jobs that are due, and returns how many it handled.
 func (d *Dispatcher) RunOnce(ctx context.Context) (int, error) {
-	jobs, err := d.store.Claim(ctx, d.now(), leaseDuration, batchSize)
+	claimedAt := d.now()
+	jobs, err := d.store.Claim(ctx, claimedAt, leaseDuration, batchSize)
+	if d.timer != nil {
+		d.timer.DeliveryClaimed(d.now().Sub(claimedAt), len(jobs))
+	}
 	if err != nil {
 		return 0, fmt.Errorf("claim deliveries: %w", err)
 	}
 	handled := len(jobs)
 	for _, j := range jobs {
-		d.process(ctx, j)
+		d.process(ctx, j, claimedAt)
 	}
 	if d.recipients == nil {
 		return handled, nil
 	}
-	tenantJobs, err := d.store.ClaimTenant(ctx, d.now(), leaseDuration, tenantBatchSize)
+	tenantClaimedAt := d.now()
+	tenantJobs, err := d.store.ClaimTenant(ctx, tenantClaimedAt, leaseDuration, tenantBatchSize)
 	if err != nil {
 		return handled, fmt.Errorf("claim tenant deliveries: %w", err)
 	}
 	for _, j := range tenantJobs {
-		d.process(ctx, j)
+		d.process(ctx, j, tenantClaimedAt)
 	}
 	return handled + len(tenantJobs), nil
 }
 
-func (d *Dispatcher) process(ctx context.Context, j Job) {
+func (d *Dispatcher) process(ctx context.Context, j Job, claimedAt time.Time) {
+	sendStart := d.now()
 	err := d.send(ctx, j)
 	now := d.now()
+	if d.timer != nil {
+		d.timer.DeliveryTimed(j.Channel, claimedAt.Sub(j.NextAttemptAt), now.Sub(sendStart), j.Attempts <= 1)
+	}
 	switch {
 	case err == nil:
 		d.recorder.DeliveryAttempted(j.Channel, resultSent)
