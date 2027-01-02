@@ -82,6 +82,9 @@ func NewService(ctx context.Context, store Store, applier Applier, seed []policy
 	if err != nil {
 		return nil, fmt.Errorf("load rules: %w", err)
 	}
+	if name := firstLockedBeforeCritical(seed); name != "" {
+		s.logger.Warn("the rules file puts a locked rule that is not critical before a locked critical rule", "rule", name)
+	}
 	merged, repaired := mergeSeed(stored, seed, s.newID)
 	for _, name := range repaired {
 		s.logger.Warn("a stored locked rule differs from the rules file; the rules file wins", "rule", name)
@@ -93,6 +96,24 @@ func NewService(ctx context.Context, store Store, applier Applier, seed []policy
 	}
 	s.apply(merged)
 	return s, nil
+}
+
+// firstLockedBeforeCritical names the first locked rule in seed that is not critical and comes before
+// a locked critical rule, or returns "". Such a rule can match first and demote a critical event.
+func firstLockedBeforeCritical(seed []policy.Rule) string {
+	name := ""
+	for _, r := range seed {
+		switch {
+		case !r.Locked:
+		case r.Then.AttentionClass == event.AttentionCritical:
+			if name != "" {
+				return name
+			}
+		case name == "":
+			name = r.Name
+		}
+	}
+	return ""
 }
 
 // WithIDGenerator replaces the ID source; for tests.
@@ -296,7 +317,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 }
 
 // Reorder sets the evaluation order. ids must name every rule exactly once and
-// every locked rule must come before every unlocked one.
+// every locked rule must come before every unlocked one, in the order the locked rules have now.
 func (s *Service) Reorder(ctx context.Context, ids []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -313,6 +334,12 @@ func (s *Service) Reorder(ctx context.Context, ids []string) error {
 	}
 	out := make([]policy.Rule, 0, len(list))
 	seenUnlocked := false
+	var lockedNow, lockedAsked []string
+	for _, r := range list {
+		if r.Locked {
+			lockedNow = append(lockedNow, r.ID)
+		}
+	}
 	for _, id := range ids {
 		r, ok := byID[id]
 		if !ok {
@@ -323,7 +350,14 @@ func (s *Service) Reorder(ctx context.Context, ids []string) error {
 			return fmt.Errorf("%w: locked rules must stay above all other rules", ErrInvalid)
 		}
 		seenUnlocked = seenUnlocked || !r.Locked
+		if r.Locked {
+			lockedAsked = append(lockedAsked, r.ID)
+		}
 		out = append(out, r)
+	}
+	// The first matching rule decides the class of an event, so a swap of locked rules is refused.
+	if !slices.Equal(lockedNow, lockedAsked) {
+		return fmt.Errorf("%w: locked rules must keep their order", ErrInvalid)
 	}
 	return s.save(ctx, list, out)
 }

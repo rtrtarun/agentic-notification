@@ -89,7 +89,7 @@ func (s *Service) apply(list []policy.Rule) {
 // On a refusal it sets the refused state and warns one time for each different stored list.
 // On a pass it clears the state and logs one information line if the state was set. The caller holds mu.
 func (s *Service) guard(stored, next []policy.Rule) error {
-	if missing := firstMissingLocked(s.applied, next); missing != "" {
+	if missing := firstSuspectLocked(s.applied, next); missing != "" {
 		s.refused.Store(true)
 		if hash := contentHash(stored); hash != s.refusedList {
 			s.refusedList = hash
@@ -110,7 +110,87 @@ func (s *Service) Refused() bool { return s.refused.Load() }
 
 // keepsLocked reports whether every locked rule in force is still in next, locked and unchanged in effect.
 func keepsLocked(inForce, next []policy.Rule) bool {
-	return firstMissingLocked(inForce, next) == ""
+	return firstSuspectLocked(inForce, next) == ""
+}
+
+// firstSuspectLocked names the first locked rule in force that next drops, unlocks, changes in
+// effect or puts in another relative order, or returns "". The first match decides the class of
+// an event, so a swap of two locked rules can demote a critical event.
+func firstSuspectLocked(inForce, next []policy.Rule) string {
+	if name := firstMissingLocked(inForce, next); name != "" {
+		return name
+	}
+	if name := firstDuplicateName(next); name != "" {
+		return name
+	}
+	return firstMisorderedLocked(inForce, next)
+}
+
+// firstDuplicateName names the first rule in list whose name an earlier rule has, ignoring case,
+// or returns "". A second rule with the name of a locked rule could hide it.
+func firstDuplicateName(list []policy.Rule) string {
+	seen := make(map[string]bool, len(list))
+	for _, r := range list {
+		key := strings.ToLower(r.Name)
+		if seen[key] {
+			return r.Name
+		}
+		seen[key] = true
+	}
+	return ""
+}
+
+// firstMisorderedLocked names the first locked rule in force that next puts before a locked rule
+// that was before it in force, or a new locked rule that next puts before a locked rule in force,
+// or returns "". Call it when no locked rule is missing.
+func firstMisorderedLocked(inForce, next []policy.Rule) string {
+	inForceNames := make(map[string]bool, len(inForce))
+	for _, r := range inForce {
+		if r.Locked {
+			inForceNames[strings.ToLower(r.Name)] = true
+		}
+	}
+	newLocked := ""
+	for _, r := range next {
+		switch {
+		case !r.Locked:
+		case !inForceNames[strings.ToLower(r.Name)]:
+			if newLocked == "" {
+				newLocked = r.Name
+			}
+		case newLocked != "":
+			// A new locked rule above a locked rule in force could match first and demote a critical event.
+			return newLocked
+		}
+	}
+	var want []string
+	for _, r := range inForce {
+		if r.Locked {
+			want = append(want, strings.ToLower(r.Name))
+		}
+	}
+	var got []string
+	for _, r := range next {
+		if r.Locked && slices.Contains(want, strings.ToLower(r.Name)) {
+			got = append(got, strings.ToLower(r.Name))
+		}
+	}
+	for i := range want {
+		if i >= len(got) || want[i] != got[i] {
+			return inForce[indexOfName(inForce, want[i])].Name
+		}
+	}
+	return ""
+}
+
+// indexOfName returns the index of the first rule with this lower-case name, or 0.
+func indexOfName(list []policy.Rule, lower string) int {
+	for i, r := range list {
+		if strings.ToLower(r.Name) == lower {
+			return i
+		}
+	}
+	return 0
 }
 
 // firstMissingLocked names the first locked rule in force that next drops, unlocks or changes in

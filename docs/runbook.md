@@ -220,7 +220,7 @@ A change on one replica reaches the other replicas at their next reload (`CONFIG
 - `the stored rules are refused; keeping the rules in force`, with the key `rule` (the name of the locked rule that fails). A person or a script changed `policy_rules` directly, or the replicas have different rules files. The replica that writes this warning still uses the protected rules. The gauge `rules_stored_list_refused` is `1` on that replica. The service writes the warning one time for each different stored list, so one line is enough to act. Do these steps:
     1. Do not restart a replica.
     2. Compare `policy_rules` with the rules file.
-    3. Repair `policy_rules`. Make each locked rule locked, enabled and equal to the rule in the file.
+    3. Repair `policy_rules`. Make each locked rule locked, enabled and equal to the rule in the file. Put the locked rules in the same order as the file.
     4. Make sure that each replica writes `the stored rules are accepted again` and that the gauge is `0`.
     5. Restart a replica only after the repair, if a restart is still necessary.
 - While the stored rules are refused, each rule edit in the console answers `409` with `the stored rules drop or weaken a locked rule that is in force; repair the stored rules`. This includes create, update, delete, reorder and "apply suggestion". Nothing is saved. Repair `policy_rules` first, then do the edit again.

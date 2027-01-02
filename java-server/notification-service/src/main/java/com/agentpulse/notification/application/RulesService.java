@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Lets people manage the Layer 1 rules while the service runs: list, create, edit, delete, reorder and dry-run
@@ -93,6 +94,11 @@ public final class RulesService {
         this.newId = newId;
         synchronized (this) {
             List<Rule> stored = store.list();
+            String early = firstLockedBeforeCritical(seed);
+            if (early != null) {
+                LOG.warn("the rules file puts a locked rule that is not critical before a locked critical rule rule={}",
+                        early);
+            }
             List<String> repaired = new ArrayList<>();
             List<Rule> merged = mergeSeed(stored, seed, repaired);
             for (String name : repaired) {
@@ -103,6 +109,27 @@ public final class RulesService {
             }
             apply(merged);
         }
+    }
+
+    /**
+     * The name of the first locked rule in {@code seed} that is not critical and comes before a locked critical
+     * rule, or null. Such a rule can match first and demote a critical event.
+     */
+    private static String firstLockedBeforeCritical(List<Rule> seed) {
+        String name = null;
+        for (Rule r : seed) {
+            if (!r.locked()) {
+                continue;
+            }
+            if ("critical".equals(r.then().attentionClass())) {
+                if (name != null) {
+                    return name;
+                }
+            } else if (name == null) {
+                name = r.name();
+            }
+        }
+        return null;
     }
 
     private static String randomId() {
@@ -254,7 +281,10 @@ public final class RulesService {
         save(stored, list);
     }
 
-    /** Sets the evaluation order: every rule exactly once, and every locked rule before every unlocked one. */
+    /**
+     * Sets the evaluation order: every rule exactly once, every locked rule before every unlocked one, and the
+     * locked rules in the order they have now. The first matching rule decides the class of an event.
+     */
     public synchronized void reorder(List<String> ids) {
         List<Rule> list = store.list();
         if (ids.size() != list.size()) {
@@ -264,6 +294,8 @@ public final class RulesService {
         list.forEach(r -> byId.put(r.id(), r));
         List<Rule> out = new ArrayList<>();
         boolean seenUnlocked = false;
+        List<String> lockedNow = list.stream().filter(Rule::locked).map(Rule::id).toList();
+        List<String> lockedAsked = new ArrayList<>();
         for (String id : ids) {
             Rule r = byId.remove(id);
             if (r == null) {
@@ -273,7 +305,13 @@ public final class RulesService {
                 throw new InvalidException("locked rules must stay above all other rules");
             }
             seenUnlocked = seenUnlocked || !r.locked();
+            if (r.locked()) {
+                lockedAsked.add(r.id());
+            }
             out.add(r);
+        }
+        if (!lockedNow.equals(lockedAsked)) {
+            throw new InvalidException("locked rules must keep their order");
         }
         save(list, out);
     }
@@ -295,7 +333,7 @@ public final class RulesService {
      * state and logs one information line if the state was set. The caller holds the lock.
      */
     private void guard(List<Rule> stored, List<Rule> next) {
-        String missing = firstMissingLocked(applied, next);
+        String missing = firstSuspectLocked(applied, next);
         if (missing != null) {
             refused.set(true);
             if (!stored.equals(refusedStored)) {
@@ -332,6 +370,51 @@ public final class RulesService {
         }
         apply(next);
         return true;
+    }
+
+    /**
+     * The name of the first locked rule in force that {@code next} drops, unlocks, changes in effect or puts in
+     * another relative order, or null. The first matching rule decides the class of an event, so a swap of two
+     * locked rules can demote a critical event.
+     */
+    private static String firstSuspectLocked(List<Rule> inForce, List<Rule> next) {
+        String missing = firstMissingLocked(inForce, next);
+        if (missing != null) {
+            return missing;
+        }
+        Set<String> names = new HashSet<>();
+        for (Rule r : next) {
+            // A second rule with the name of a locked rule could hide it.
+            if (!names.add(r.name().toLowerCase(java.util.Locale.ROOT))) {
+                return r.name();
+            }
+        }
+        Set<String> inForceNames = inForce.stream().filter(Rule::locked)
+                .map(r -> r.name().toLowerCase(java.util.Locale.ROOT)).collect(Collectors.toSet());
+        String newLocked = null;
+        for (Rule r : next) {
+            if (!r.locked()) {
+                continue;
+            }
+            if (!inForceNames.contains(r.name().toLowerCase(java.util.Locale.ROOT))) {
+                if (newLocked == null) {
+                    newLocked = r.name();
+                }
+            } else if (newLocked != null) {
+                // A new locked rule above a locked rule in force could match first and demote a critical event.
+                return newLocked;
+            }
+        }
+        List<Rule> want = inForce.stream().filter(Rule::locked).toList();
+        List<String> wantNames = want.stream().map(r -> r.name().toLowerCase(java.util.Locale.ROOT)).toList();
+        List<String> got = next.stream().filter(Rule::locked)
+                .map(r -> r.name().toLowerCase(java.util.Locale.ROOT)).filter(wantNames::contains).toList();
+        for (int i = 0; i < wantNames.size(); i++) {
+            if (i >= got.size() || !wantNames.get(i).equals(got.get(i))) {
+                return want.get(i).name();
+            }
+        }
+        return null;
     }
 
     /**

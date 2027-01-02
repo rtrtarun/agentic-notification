@@ -21,6 +21,6 @@ Locked rules protect critical routing (ADR 0001). Phase 48c added a guard to the
 
 - While the stored rules are refused, no person can change a rule until `policy_rules` is repaired. The runbook gives the steps.
 - The "start over" step of the runbook (`DELETE FROM policy_rules;`) makes each rule edit answer `409` until all replicas restart.
-- The guard does not check the order of the locked rules. That is follow-up 1 of phase 48c, still open.
+- The guard also checks the relative order of the locked rules in force. A list with another order is refused like a weakened rule (`409`). `POST /api/rules/reorder` answers `400` for a swap of locked rules. The first matching rule decides the class of an event, so the order of the locked rules is part of the invariant. To change the order, change the rules file and restart: the file order wins at start.
 - A restart repairs a weakened locked rule. A rules file that is weaker than the stored rule is also accepted, because the file is the owner of locked rules. The file is in the repository and is reviewed.
 - If replicas have different rules files, one replica repairs the table to its file. A replica with another file then refuses the reload, and the gauge `rules_stored_list_refused` shows it. The alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml` pages after 5 minutes.

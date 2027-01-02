@@ -98,7 +98,7 @@ What the web console reads and changes.
 | `GET /events`, `GET /api/events` | key | Recent events, newest first; `?limit=`, `?cursor=`, `?traceId=` (`/api/events`) |
 | `GET /api/notifications` and `/api/notifications/{id}` and actions | key | The inbox: filters, sort, `?cursor=` or `page`, state changes, bulk actions |
 | `GET /api/analytics`, `GET /api/activity` | key | Overview, analytics and activity data |
-| `/api/rules` (list, create, update, delete, `reorder`, `test`), `GET /api/policies` | key to read, admin to change | Rules, with payload predicates and per-rule channels; dry runs accept a sample payload. Create, update, delete and `reorder` answer `409` for a locked rule, and also when the stored rules drop or weaken a locked rule that is in force (phase 48c-2). Then nothing is saved: repair `policy_rules` first |
+| `/api/rules` (list, create, update, delete, `reorder`, `test`), `GET /api/policies` | key to read, admin to change | Rules, with payload predicates and per-rule channels; dry runs accept a sample payload. `reorder` answers `400` when the request swaps locked rules. Create, update, delete and `reorder` answer `409` for a locked rule, and also when the stored rules put the locked rules in another order, or when the stored rules drop or weaken a locked rule that is in force (phase 48c-2). Then nothing is saved: repair `policy_rules` first |
 | `GET /api/channels`, `POST /api/channels/{id}/test`, `GET /api/integrations` | key, admin to test | Channel and integration status; rate-limited test sends |
 | `GET /api/deliveries`, `POST /api/deliveries/{id}/retry` | key, admin to retry | The delivery queue and dead letters |
 | `GET`/`PUT /api/preferences` | key to read, admin to change | Workspace quiet hours and mutes |
