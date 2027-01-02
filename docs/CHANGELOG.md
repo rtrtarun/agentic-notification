@@ -12,6 +12,9 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - `/api/auth/oidc/start` takes a waiting place only when it must fetch the discovery document. Before, four slow requests stopped every new sign-in. The callback keeps the limit of four and the `503` answer.
   - The service always ends the sessions at the first link to an existing account, and writes `sso.link_failed` when a step fails. An account without a password cannot use a password reset, so an admin sets a new password.
   - No schema change, no new setting and no pipeline change. Critical events do not use these routes.
+- Docs: the contract file count is correct (`docs/contract/README.md`, `docs/architecture.md`).
+  - The contract has 38 files. The text said "18 files", which is the count for milestones 34 to 39 only.
+  - The text in `docs/contract/README.md` is now in short sentences and lists.
 - Fix: a slow Novu no longer stops the SMTP fallback of a critical email (`fix/novu-smtp-budget`; questions CG1 and CG4; record: [milestones/milestone-49.md](milestones/milestone-49.md#fix-after-49c-the-smtp-reserve-fixnovu-smtp-budget-questions-cg1-and-cg4)).
   - `FallbackProvider` keeps 15 seconds of the request deadline for SMTP. All Novu recipients share the rest. Before, 6 or more recipients and a hanging Novu used all 60 seconds.
   - The comments in Go (`FallbackProvider`, `server.go`) and Java (`Providers.java`) said that a recipient never gets two emails. This was false. After a partial Novu failure, SMTP sends to all recipients, and a recipient that Novu accepted gets a second email. No alert is lost. The comments are corrected.
