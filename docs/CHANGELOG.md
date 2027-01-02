@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Docs: the milestone status table follows the merged pull requests (`docs/milestones/README.md`; record: [milestones/README.md](milestones/README.md)). No code change.
+  - Phases 43, 44, 45, 46, 47, 48, 49 and 50 show their merged and not started states. Phases 45c, 46c, 47c, 47d, 49a, 49b, 49c and 50b are merged.
+  - The contract file numbers of the plans for 43g, 43h, 47e, 50a, 50e-1 and 50g are corrected. The next free number is 40. Plans 43g, 43h, 50a, 50e-1 and 50g use 40, 41, 43, 44 and 45. Plan 47e names no contract file.
+  - The plan for 43 names the real numbers of the analytics file (`31-analytics.json`) and the inbox files (`40-inbox.json`, `41-inbox-actions.json`).
 - Fix: an abandoned critical reservation leaves no row, Go and Java (`fix/critical-reserve-commit-guard`; owner decisions A5, A6 and CG5; record: [milestones/milestone-45.md](milestones/milestone-45.md#fix-abandoned-reservation-owner-decisions-a5-a6-cg5)).
   - Before, the service stopped its wait for `Reserve` after 5 seconds and sent the alert. The abandoned write could still commit later. It then left a `sending` row that no request owned.
   - Now `Reserve` runs in a transaction that commits only while the caller waits. If the caller stopped, the transaction rolls back. Go checks the context before `Commit`. Java uses one atomic guard with the states `PENDING`, `COMMITTING` and `ABANDONED`.
