@@ -34,3 +34,28 @@ Tests cover classification, determinism, the guard, summaries, explanations, dig
 
 ## Tenant-keyed adjustments (milestone 40c-2)
 `Adjustment` has a `TenantID` and a `Version`. A tenant's adjustment is stored under the key `t`, `\x1e`, the tenant (compared with case), `\x1e`, source and event type (no repository), and `lookup` uses it only for an event whose `TenantID` is not the default: **a tenant event never meets a workspace adjustment, a workspace event never meets a tenant's, and one tenant never meets another's.** A tenant's tuned label carries its own version, the highest `Version` among that tenant's adjustments. Offsets are clamped to ±`MaxTuningDelta` for tenants as for the workspace, and the heuristic never answers `critical` (a critical event is refused with `ErrCritical` before any adjustment is looked up), so no adjustment can make or unmake `critical`. The pipeline gives the tenant heuristic the same snapshot through `pipeline.Tenants.Tuning`.
+
+## Personal digests on a schedule (milestone 47e)
+`PersonalRunner` makes each console person's digest at the time that the person chose (`preferences.DigestSchedule`), and queues it for the chosen channels.
+
+- `ScheduleStore` keeps the due times in the table `digest_schedules`: `MemoryScheduleStore` and `PostgresScheduleStore`. Both run one contract (`digest_schedule_contract_test.go`; the PostgreSQL run needs `-tags integration`). Every statement filters `tenant_id = 'default'`.
+- `Claim` takes the due rows with `FOR UPDATE SKIP LOCKED` and sets a lease of 5 minutes. Two replicas never get the same row. `Complete` sets the next due time and ends the lease. `Retry` counts a failure and sets a later time.
+- `Run` looks at the table every 30 seconds. `Tick` claims 10 rows at a time until none is due. A digest that is late is never dropped.
+- For each row the runner reads the preferences and the account. It calls `Generator.GenerateFor` with the mutes and the "never" choices of the person, and then `DigestSender.Send`. An empty digest sends nothing, and the schedule still advances.
+- `DigestSender.Available` returns `ErrDeliveryOff` when personal delivery is off or the service has no dispatcher. The runner then makes no digest and advances the schedule. The held events wait for the next digest.
+- After the fifth failed run the runner skips to the next due time.
+- `Sync` makes the row agree with saved preferences: an active schedule gets a row, an off schedule loses it.
+- **The critical invariant:** the runner never calls the pipeline. A personal digest holds no critical event (`Generator.held` refuses one).
+
+### Table `digest_schedules`
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id` | `TEXT NOT NULL DEFAULT 'default'` | part of the primary key. Only `default` is served until phase 47f |
+| `user_id` | `TEXT NOT NULL` | part of the primary key |
+| `next_due_at` | `TIMESTAMPTZ NOT NULL` | indexed for the claim |
+| `lease_until` | `TIMESTAMPTZ` | set by `Claim` |
+| `last_digest_at` | `TIMESTAMPTZ` | set by `Complete` when a digest was made |
+| `attempts` | `INT NOT NULL DEFAULT 0` | failed runs since the last good run |
+| `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | |
+
+The migration is in `pkg/db/migrate.go`. The migration also adds the index `digests_person_idx` for `ListFor`.

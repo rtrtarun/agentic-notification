@@ -23,5 +23,8 @@ This package finds the addresses of one person at the time of sending (milestone
 - A test writes no event and uses no attention budget. The event ID of the job starts with `personal-test-`.
 - Each person can send one test in 10 seconds. The limit is in the process. Thus each replica has its own limit.
 
+- `SendDigest` (milestone 47e) queues a stored personal digest for each wanted channel that reaches the person. The job has the class `digest`, the event `personal-digest-<digest id>` and the group `personal-digest`. The queue keeps one job for each event and channel, so a repeat queues nothing new. `Available` tells if personal delivery is on and the dispatcher is enabled.
+- `ReserveDigest` allows one digest that a person asks to send now, for each person in each minute. The limit is in the process.
+
 ## Tests
 `recipients_test.go` covers the account states, no Slack bot, a failed lookup, the end of the cache time, the switch and the masking. It uses fakes and a clock that the test controls.

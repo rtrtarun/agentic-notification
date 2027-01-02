@@ -9,6 +9,14 @@ What a person asked for: quiet hours and muted sources and repositories. Determi
 - `KeepFresh` calls `Refresh` at each `CONFIG_REFRESH_INTERVAL`. A change from a different replica thus applies here (milestone 48c). A failed read keeps the cached value.
 - Stores: `MemoryStore`, `PostgresStore` (single row in `preferences`).
 
+## Digest schedule (milestone 47e)
+`Preferences.Digest` (`DigestSchedule`) tells when a person's own digest arrives and where: `every` (`off`, `daily`, `weekdays`, `weekly`), `at` (`HH:MM`), `weekday` (`mon` to `sun`, needed for `weekly`) and `channels` (`email`, `slack`). The default is off. A body with no `digest` means off.
+
+- `Normalise` validates it. The error names the field: `digest.every`, `digest.at`, `digest.weekday` or `digest.channels`. An active schedule needs at least one channel.
+- `Preferences.NextDue(after)` gives the first time after `after` at which a digest is due. The time is `at` in the zone of the quiet hours. It follows a summer time change, and a time that does not exist on a day moves forward with the clock. A time inside the quiet hours moves to the end of the window.
+- Only personal preferences use the schedule. `Service.Update` (the workspace) always stores an off schedule.
+- The schedule never applies to a critical event: a digest holds no critical event.
+
 ## Tenant preferences (milestone 40a-4a)
 
 One person's choices inside an app integration (such as Taskify), per tenant and user. They are separate from the workspace preferences above: workspace preferences never apply to tenant events, and tenant preferences never apply to the console workspace. **Nothing in the pipeline evaluates them yet** (that arrives in 40a-4c).

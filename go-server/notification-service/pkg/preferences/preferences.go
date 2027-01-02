@@ -43,9 +43,11 @@ type QuietHours struct {
 type Preferences struct {
 	QuietHours QuietHours `json:"quietHours"`
 	// MutedSources are source names such as "github"; MutedRepositories accept * wildcards.
-	MutedSources      []string  `json:"mutedSources"`
-	MutedRepositories []string  `json:"mutedRepositories"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	MutedSources      []string `json:"mutedSources"`
+	MutedRepositories []string `json:"mutedRepositories"`
+	// Digest is the schedule of a person's own digest. Only personal preferences use it.
+	Digest    DigestSchedule `json:"digest"`
+	UpdatedAt time.Time      `json:"updatedAt"`
 }
 
 // Default returns the preferences before anyone changes them: nothing muted, quiet hours off.
@@ -54,6 +56,7 @@ func Default() Preferences {
 		QuietHours:        QuietHours{Start: "22:00", End: "07:00", Timezone: "UTC"},
 		MutedSources:      []string{},
 		MutedRepositories: []string{},
+		Digest:            DefaultDigestSchedule(),
 	}
 }
 
@@ -89,6 +92,9 @@ func Normalise(p Preferences) (Preferences, error) {
 		return p, err2
 	}
 	if out.MutedRepositories, err2 = tidy(out.MutedRepositories, false, "repository"); err2 != nil {
+		return p, err2
+	}
+	if out.Digest, err2 = normaliseDigest(out.Digest); err2 != nil {
 		return p, err2
 	}
 	return out, nil
@@ -256,6 +262,8 @@ func (s *Service) Update(ctx context.Context, in Preferences) (Preferences, erro
 	if err != nil {
 		return Preferences{}, err
 	}
+	// A digest schedule belongs to one person. The workspace has none.
+	next.Digest = DefaultDigestSchedule()
 	next.UpdatedAt = s.now()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
