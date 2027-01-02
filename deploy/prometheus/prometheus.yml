@@ -1,4 +1,4 @@
-# Example Prometheus configuration for the two notification services. No container ships with it.
+# Example Prometheus configuration for the two notification services. The Compose profile `observability` uses `prometheus.compose.yml`.
 # /metrics needs the API key: put the key, alone, in the file named by credentials_file and keep
 # that file out of version control. Metric names are listed in docs/metrics.md.
 global:

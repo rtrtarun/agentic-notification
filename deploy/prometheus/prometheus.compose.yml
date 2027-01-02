@@ -1,0 +1,25 @@
+# Scrape configuration for the optional `observability` Compose profile. It reaches the two
+# services by their Compose names. The profile writes the API key to /tmp/attention-api-key at
+# start, so the key is in no file of the repository. Metric names: docs/metrics.md.
+global:
+  scrape_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: attention-go
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /tmp/attention-api-key
+    static_configs:
+      - targets: ["go-notification-service:8080"]
+
+  - job_name: attention-java
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /tmp/attention-api-key
+    static_configs:
+      - targets: ["java-notification-service:8080"]

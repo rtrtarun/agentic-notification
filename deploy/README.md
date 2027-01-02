@@ -19,4 +19,6 @@ The Compose files have published secret defaults for local development only. Set
 
 ## Metrics
 
-`prometheus/prometheus.yml` is an example scrape configuration. `grafana/attention-overview.json` is a dashboard to import. No Prometheus or Grafana container ships with the project. See [docs/metrics.md](../docs/metrics.md).
+`prometheus/prometheus.yml` is an example scrape configuration. `grafana/attention-overview.json` is a dashboard to import.
+
+The optional Compose profile `observability` runs Prometheus and Grafana with these files. `prometheus/prometheus.compose.yml` is the scrape configuration for the profile. `grafana/provisioning/` sets the data source and loads the dashboard. Run `docker compose --profile observability up -d`. The profile is off by default. See [docs/deployment.md](../docs/deployment.md) and [docs/metrics.md](../docs/metrics.md).

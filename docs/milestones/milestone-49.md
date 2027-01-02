@@ -466,3 +466,17 @@ None.
 - **F2, open.** A password login that runs at the same moment as the link can start a session after the session end. The steps run as separate calls, not in one SQL transaction. The window is small. The next first-link retry and the next sign-in do not close it. A later change can put the three steps in one transaction.
 - **F3, open (owner decision).** The audit line holds the full email address as the actor, like the existing `login` lines. It is not changed here.
 - Tests added: `TestAFailedSessionEndAfterPasswordRemovalStillEndsSessionsOnTheRetry`, `TestTheLinkEndsSessionsEvenWhenTheAccountHasNoPassword`, `TestALinkToADisabledAccountRemovesThePasswordAndDeniesTheLogin`, `TestTheAuditLineOfALinkHasNoTokenOrPassword` (Go and Java), and `TestAResetAfterTheLinkDoesNotRestorePasswordSignIn` (Go). `OidcTest.aSlowProviderCannotHoldEveryServerThread` already proves that a start without a discovery document gets `503` when the places are full.
+
+## Phase 49e-2: Prometheus and Grafana in the `observability` profile (`chore/m49e2-observability-profile`, workshop decision D2)
+
+### Why
+The example Prometheus file and the dashboard had no container. The owner had to install both.
+
+### What was built
+- `docker-compose.yml`: services `prometheus` (`prom/prometheus:v3.5.0`) and `grafana` (`grafana/grafana:12.1.0`) in the profile `observability`. Both ports bind to `127.0.0.1`. Config files mount read-only.
+- `deploy/prometheus/prometheus.compose.yml`: scrapes `go-notification-service:8080` and `java-notification-service:8080`. The start command of Prometheus writes `API_KEY` to `/tmp/attention-api-key`.
+- `deploy/grafana/provisioning/`: the data source `Prometheus` and a provider that loads `attention-overview.json`.
+- The variable `GRAFANA_ADMIN_PASSWORD` (default `admin`, local development only).
+
+### Database changes
+None.
