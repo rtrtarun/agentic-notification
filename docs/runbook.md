@@ -34,6 +34,7 @@ The alerts are in `deploy/prometheus/alerts.yml`. The targets are in [slo.md](sl
   1. Check `max(delivery_queue_jobs{status="pending"})`.
   2. Check that the dispatcher runs (`DISPATCHER_ENABLED=true`) and that the provider answers.
   3. Scale the dispatcher replicas if the queue grows.
+- **`RateLimitedCritical`:** see [Callers get 429](#callers-get-429-rate-limit-exceeded-milestone-45d). Find the caller, then raise `RATE_LIMIT_PER_MINUTE` or reduce its traffic. The sender must send the refused event again.
 - **`ReadLatencyP95High`:** check the database load and the slow queries. This alert makes a ticket, not a page.
 
 ## The console

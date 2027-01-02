@@ -88,3 +88,12 @@ groups:
         annotations:
           summary: An inline delivery of a critical event failed
           description: See the runbook section "SLO alerts" in docs/runbook.md.
+      # The rate limit refuses critical events too. The sender must send them again. Go only:
+      # the Java service has no http_rate_limited_total.
+      - alert: RateLimitedCritical
+        expr: sum(increase(http_rate_limited_total{route="/api/events"}[5m])) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: The rate limit refused requests on /api/events, and a refused critical event is lost if the sender does not retry
+          description: See the runbook section "Callers get 429 rate limit exceeded" in docs/runbook.md.

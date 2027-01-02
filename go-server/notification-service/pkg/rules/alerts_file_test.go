@@ -93,7 +93,7 @@ func TestTheSLOAlertsAreDefined(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"IngestAvailabilityFastBurn", "IngestAvailabilitySlowBurn", "QueueWaitFastBurn", "ReadLatencyP95High", "CriticalDeliveryFailed"} {
+	for _, name := range []string{"IngestAvailabilityFastBurn", "IngestAvailabilitySlowBurn", "QueueWaitFastBurn", "ReadLatencyP95High", "CriticalDeliveryFailed", "RateLimitedCritical"} {
 		if _, ok := alerts[name]; !ok {
 			t.Fatalf("alert %s is missing", name)
 		}
@@ -105,6 +105,9 @@ func TestTheSLOAlertsAreDefined(t *testing.T) {
 	}
 	if !strings.Contains(alerts["CriticalDeliveryFailed"], `delivery_inline_total{result="failed"}`) {
 		t.Fatalf("critical alert: %q", alerts["CriticalDeliveryFailed"])
+	}
+	if !strings.Contains(alerts["RateLimitedCritical"], `http_rate_limited_total{route="/api/events"}`) {
+		t.Fatalf("rate limit alert: %q", alerts["RateLimitedCritical"])
 	}
 	// Every recorded series that an alert reads must exist.
 	for _, name := range []string{"attention:ingest_errors:ratio_rate5m", "attention:ingest_errors:ratio_rate1h", "attention:ingest_errors:ratio_rate30m", "attention:ingest_errors:ratio_rate6h", "attention:queue_wait_slow:ratio_rate5m", "attention:queue_wait_slow:ratio_rate1h", "attention:read_latency_p95:seconds_rate5m"} {

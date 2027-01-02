@@ -9,12 +9,14 @@ This page gives the SLOs of the notification services and the alerts that guard 
 | Answers of `/webhooks/github`, `/api/events` and `/v1/notify` that are not 5xx | 99.9 % | `http_requests_total` | `IngestAvailabilityFastBurn`, `IngestAvailabilitySlowBurn` |
 | Critical events delivered inline | No failure | `delivery_inline_total{result="failed"}` | `CriticalDeliveryFailed` |
 | Queued jobs sent within 60 s of being due | 99 % | `delivery_queue_wait_seconds` (Go only) | `QueueWaitFastBurn` |
+| Requests on `/api/events` refused by the rate limit | None | `http_rate_limited_total` (Go only) | `RateLimitedCritical` |
 | p95 latency of `/api/notifications` and `/events` | Under 500 ms | `http_request_duration_seconds` | `ReadLatencyP95High` |
 
 ## Burn-rate alerts
 
 - A fast alert needs two windows, 1 hour and 5 minutes, both above 14.4 times the allowed error ratio.
 - A slow alert needs two windows, 6 hours and 30 minutes, both above 6 times the allowed error ratio.
+- `RateLimitedCritical` has no window. Any refused request (`429`) on `/api/events` pages, because the request can carry a critical event. The Java service has no rate limit, so it has no such series.
 - `CriticalDeliveryFailed` has no window. Any failed inline critical delivery pages.
 
 ## Not measured yet

@@ -6,6 +6,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
 - Milestone 49e: SLOs and alerts (`chore/m49e-slo-alerts`; record: [milestones/milestone-49.md](milestones/milestone-49.md)).
   - New page [slo.md](slo.md) with four SLOs.
   - `deploy/prometheus/alerts.yml` gains recording rules and multi-window burn-rate alerts. All metrics already exist. No metric is new.
+  - New alert `RateLimitedCritical` on `http_rate_limited_total{route="/api/events"}`. Go only.
   - New runbook section "SLO alerts".
   - Not done: the `critical_delivery_seconds` histogram, the digest SLO and the Compose profile (owner decision D2).
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
