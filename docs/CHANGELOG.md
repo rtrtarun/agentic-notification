@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Docs: the milestone status table follows the merged pull requests (`docs/milestones/README.md`; record: [milestones/README.md](milestones/README.md)). No code change.
+  - Phases 43, 44, 45, 46, 47, 48, 49 and 50 show their merged and not started states. Phases 45c, 46c, 47c, 47d, 49a, 49b, 49c and 50b are merged.
+  - The contract file numbers of the plans for 43g, 43h, 47e, 50a, 50e-1 and 50g are corrected. The next free number is 40. Plans 43g, 43h, 50a, 50e-1 and 50g use 40, 41, 43, 44 and 45. Plan 47e names no contract file.
+  - The plan for 43 names the real numbers of the analytics file (`31-analytics.json`) and the inbox files (`40-inbox.json`, `41-inbox-actions.json`).
 - Docs: the contract file count is correct (`docs/contract/README.md`, `docs/architecture.md`).
   - The contract has 38 files. The text said "18 files", which is the count for milestones 34 to 39 only.
   - The text in `docs/contract/README.md` is now in short sentences and lists.
