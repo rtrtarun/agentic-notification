@@ -24,9 +24,13 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 
 **Baseline.** Not recorded yet. The benchmark was not run for this PR (no Docker run in the build session). Run `deploy/bench/run.sh` at 1 and 3 Go replicas plus 1 Java, and write the numbers and the hardware here.
 
-**The NATS gate (for the owner to confirm, D1 and D5).** Take all measures from a 15-minute steady run at the target load, with the sink delay at 100 ms.
+**The NATS gate (accepted on 2027-01-02).** The owner accepted gates G1 to G7 below. Three clarifications apply.
 
-| Gate | Measure | NATS may be worth it when |
+1. **Smallest supported database.** This is the D1 reference set-up: 2 vCPU and 4 GB of memory. G4 uses this database.
+2. **Median of three runs.** Each run is a 15-minute steady run at the target load, with the sink delay at 100 ms. For each measure, the gate uses the median of three runs. One run does not decide a gate.
+3. **Burst recovery (G1).** The load has a 60-second burst of 500 events/s. Within 60 seconds after the burst ends, the p95 and p99 of the standard queue wait return below the G1 limits. If they do not, G1 is crossed.
+
+| Gate | Measure | NATS is a candidate when |
 |---|---|---|
 | G1 | Standard jobs' queue wait, due to claimed | p95 above 5 s or p99 above 15 s while send workers are not all busy |
 | G2 | Claim statement time | p99 above 50 ms |
@@ -36,14 +40,14 @@ Plan: [milestone-48-plan.md](milestone-48-plan.md) (approved 2026-12-05). One PR
 | G6 | Scaling | a fourth replica adds less than half of one replica's sends per second, with the database not saturated |
 | G7 | Product need | events must reach a consumer other than this service (fan-out), or delivery must cross regions |
 
-Critical latency is not a reason for NATS: critical events are inline and never queued. Cheaper fixes come first: more send workers (48b), batch size and interval, the `delivery_jobs` index and autovacuum settings, then a `LISTEN/NOTIFY` wake-up.
+Critical events are outside the gates. They stay inline and are never queued. No gate measures them, and no gate result moves them to a queue. Cheaper fixes come first: more send workers (48b), batch size and interval, the `delivery_jobs` index and autovacuum settings, then a `LISTEN/NOTIFY` wake-up.
 
 **Known limits.** `pg_stat_statements` gives a mean and a maximum for the claim statement, not a p99, so G2 needs the `delivery_claim_seconds` histogram from `/metrics`. The Java replica has no timing metrics; it is measured from the database.
 
 ## Review checklist (48a)
 
 - [ ] The report of a run on your machine shows sends per second and queue wait.
-- [ ] The gates G1 to G7 are correct.
+- [x] The gates G1 to G7 are accepted, with the three clarifications (2027-01-02).
 - [ ] `attention_work_wait_seconds` can move to a later phase.
 
 ## Phase 48c: what was built
