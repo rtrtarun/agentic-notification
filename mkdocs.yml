@@ -153,6 +153,7 @@ nav:
       - Deployment: deployment.md
       - Runbook: runbook.md
       - Metrics: metrics.md
+      - Service level objectives: slo.md
   - API reference: api-reference.md
   - Privacy policy: privacy.md
   - Changelog: CHANGELOG.md
