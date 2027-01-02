@@ -11,7 +11,7 @@ Manage the Layer 1 policy rules while the service runs. No AI here.
 - A save stores and applies the rules with the locked rules first, as `Refresh` and `NewService` do. No other sort is done.
 - `Refused` reports whether the last check (a reload or a save) refused the stored rules. The gauge `rules_stored_list_refused` reads it. The guard writes one warning for each different refused stored list, and one information line when the stored rules are accepted again.
 - **Locked rules** (set by the built-in defaults or `locked: true` in the rules file) cannot be edited, disabled or removed, always run first, and cannot be forged through the API.
-- On start-up the store is seeded from the rules file or defaults. After that the stored rules win; a locked rule that is in the file but missing from the store is added back.
+- On start-up the store is seeded from the rules file or defaults. After that the stored rules win, except locked rules: the rules file wins for those. A locked rule that is missing is added back. A stored rule of the same name that is unlocked, disabled or changed is replaced and keeps its ID. A second stored rule of that name is dropped. The locked rules follow the file order, and the service logs one warning with the key `rule` for each change.
 
 ## Tenant rules (milestone 40a-2)
 
