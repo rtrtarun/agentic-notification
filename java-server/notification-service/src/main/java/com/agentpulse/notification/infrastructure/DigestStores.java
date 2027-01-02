@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -38,17 +39,15 @@ public final class DigestStores {
 
         @Override
         public synchronized List<Digests.Digest> list(int limit) {
+            // Newest first; digests with one creation time go by id, largest first, as PostgreSQL does.
             List<Digests.Digest> out = new ArrayList<>();
-            for (int i = list.size() - 1; i >= 0; i--) {
-                if (!list.get(i).userId().isEmpty()) {
-                    continue;
-                }
-                out.add(list.get(i));
-                if (limit > 0 && out.size() >= limit) {
-                    break;
+            for (Digests.Digest d : list) {
+                if (d.userId().isEmpty()) {
+                    out.add(d);
                 }
             }
-            return out;
+            out.sort(Comparator.comparing(Digests.Digest::createdAt).thenComparing(Digests.Digest::id).reversed());
+            return limit > 0 && out.size() > limit ? new ArrayList<>(out.subList(0, limit)) : out;
         }
 
         @Override
@@ -82,7 +81,7 @@ public final class DigestStores {
 
         @Override
         public List<Digests.Digest> list(int limit) {
-            String sql = "SELECT body FROM digests WHERE tenant_id = 'default' AND COALESCE(body->>'userId','') = '' ORDER BY created_at DESC LIMIT ?";
+            String sql = "SELECT body FROM digests WHERE tenant_id = 'default' AND COALESCE(body->>'userId','') = '' ORDER BY created_at DESC, id COLLATE \"C\" DESC LIMIT ?";
             try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setInt(1, limit > 0 ? limit : 100);
                 try (ResultSet rs = ps.executeQuery()) {

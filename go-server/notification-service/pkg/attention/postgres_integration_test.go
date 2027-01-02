@@ -43,3 +43,30 @@ func TestDigestCursorOnPostgres(t *testing.T) {
 func TestPostgresDigestStoreBinaryParameters(t *testing.T) {
 	digestStoreContract(t, NewPostgresDigestStore(dbtest.OpenBinary(t)))
 }
+
+// TestCriticalEventInsideACappedTieIsNeverDigestedOnPostgres runs the tie test against the
+// PostgreSQL event store, where the held query leaves critical and merged events out.
+func TestCriticalEventInsideACappedTieIsNeverDigestedOnPostgres(t *testing.T) {
+	conn := dbtest.OpenIsolated(t)
+	repo := event.NewPostgresRepository(conn)
+	at := t0.Add(time.Hour)
+	plain := maxDigestEvents + 2
+	all := tied(plain, at, func(i int) string { return fmt.Sprintf("e%04d", i) })
+	crit := held("e0100-critical", "security_advisory", at, event.DecisionDigest, nil)
+	crit.AttentionClass = event.AttentionCritical
+	merged := held("e0200-merged", "push", at, event.DecisionDigest, nil)
+	merged.MergedInto = "e0000"
+	all = append(all, crit, merged)
+	for _, e := range all {
+		if err := repo.Save(ctx, e); err != nil {
+			t.Fatalf("save %s: %v", e.ID, err)
+		}
+	}
+	h := NewHeuristic()
+	g := NewGenerator(repo, NewPostgresDigestStore(conn), h, h, nil, nil)
+	tickingClock(g)
+	_, seen := runDigests(t, g, maxDigestEvents, 2)
+	if seen[crit.ID] || seen[merged.ID] || len(seen) != plain {
+		t.Fatalf("covered %d events, critical %v, merged %v; want %d and neither", len(seen), seen[crit.ID], seen[merged.ID], plain)
+	}
+}

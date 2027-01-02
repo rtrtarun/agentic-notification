@@ -32,7 +32,7 @@ func (p *PostgresDigestStore) Add(ctx context.Context, d Digest) error {
 
 // List implements DigestStore: workspace digests only, newest first.
 func (p *PostgresDigestStore) List(ctx context.Context, limit int) ([]Digest, error) {
-	return p.query(ctx, `SELECT body FROM digests WHERE tenant_id = 'default' AND COALESCE(body->>'userId','') = '' ORDER BY created_at DESC LIMIT $1`, normaliseLimit(limit))
+	return p.query(ctx, `SELECT body FROM digests WHERE tenant_id = 'default' AND COALESCE(body->>'userId','') = '' ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT $1`, normaliseLimit(limit))
 }
 
 // ListFor implements DigestStore.
@@ -40,7 +40,7 @@ func (p *PostgresDigestStore) ListFor(ctx context.Context, userID string, limit 
 	if userID == "" {
 		return nil, errors.New("a person is required")
 	}
-	return p.query(ctx, `SELECT body FROM digests WHERE tenant_id = 'default' AND body->>'userId' = $2 ORDER BY created_at DESC LIMIT $1`, normaliseLimit(limit), userID)
+	return p.query(ctx, `SELECT body FROM digests WHERE tenant_id = 'default' AND body->>'userId' = $2 ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT $1`, normaliseLimit(limit), userID)
 }
 
 func normaliseLimit(limit int) int {

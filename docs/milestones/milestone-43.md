@@ -197,7 +197,13 @@ The migration builds them in its transaction. On a test machine, the three build
 - Go `reportContract`: six cursor cases inside one timestamp, on memory and on PostgreSQL. The `critical` and merged events at that time are never returned.
 - Go `TestPostgresReportQueriesUseTheirIndexes`: the held query with and without a cursor id uses `events_held_idx`.
 - Go `TestDigestCursorOnPostgres`: 503 tied events give digests of 500 and 3 on PostgreSQL.
+- Go `digestStoreContract` (owner question R9): digests with the same `created_at` are listed by id in byte order, largest first, for `List` and `ListFor`. Java `PostgresDigestStoresTest` checks the same.
+
 - Java `DigestsTest`: the same ties, a cursor that Go stored, ids in byte order at the boundary, and the JSON shape. `PostgresDigestStoresTest`: a non-empty `toId` round-trips.
+- Go `TestCriticalEventInsideACappedTieIsNeverDigested` (test PR `test/digest-critical-tie`, owner question R5): a tie of 502 events with a `critical` event and a merged event inside the first 500 in id order. It runs on a store that filters and on a store that does not. It also runs on PostgreSQL (`...OnPostgres`). No digest holds the two events, and the digests cover the other 502.
+- Java `DigestsTest.aCriticalEventInsideACappedTieIsNeverDigested`: the same with `Digests.MAX_EVENTS + 2` events at one instant.
+
+**Digest list order (owner question R9).** The digest lists (`List` and `ListFor` in Go, `list` in Java) sort by `created_at` newest first, then by `id` in byte order, largest first (`ORDER BY created_at DESC, id COLLATE "C" DESC`). There is no schema change. The query still uses `digests_created_idx` and sorts the rows of one time in memory (an incremental sort). A test that makes several digests with one clock must advance the clock, because the latest digest of a tie is the largest id.
 
 **Upgrade.** During a rolling upgrade, an old Go replica ignores `toId`. It can skip one tie group one time. The digest lease limits this to one run.
 

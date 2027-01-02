@@ -406,18 +406,25 @@ func (m *MemoryDigestStore) ListFor(_ context.Context, userID string, limit int)
 	return m.newest(userID, limit), nil
 }
 
+// newest lists digests by creation time, newest first. Digests with the same time go by id in
+// byte order, largest first, as the PostgreSQL store does.
 func (m *MemoryDigestStore) newest(userID string, limit int) []Digest {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]Digest, 0, len(m.list))
-	for i := len(m.list) - 1; i >= 0; i-- {
-		if m.list[i].UserID != userID {
-			continue
+	for _, d := range m.list {
+		if d.UserID == userID {
+			out = append(out, d)
 		}
-		out = append(out, m.list[i])
-		if limit > 0 && len(out) >= limit {
-			break
+	}
+	sort.SliceStable(out, func(a, b int) bool {
+		if !out[a].CreatedAt.Equal(out[b].CreatedAt) {
+			return out[a].CreatedAt.After(out[b].CreatedAt)
 		}
+		return out[a].ID > out[b].ID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
 	return out
 }

@@ -27,6 +27,10 @@ A digest window ends at a cursor: a creation time (`To`) and an event id (`ToID`
 
 A model is provided by `pkg/attention/llm` (Ollama or Claude, milestone 26): it implements these interfaces, is wrapped by `Guarded`, and falls back to `Heuristic` on any failure. `SourcedExplainer` and `SourceOf` let an API say whether the heuristic or a model wrote something.
 
+Digest lists are newest first by creation time. Digests with one creation time go by id in byte order, largest first, in the memory store and in PostgreSQL (`ORDER BY created_at DESC, id COLLATE "C" DESC`). The query still uses the index `digests_created_idx`.
+
+A `critical` event inside a tie above the 500-event cap is never in a digest. `TestCriticalEventInsideACappedTieIsNeverDigested` proves it with a store that filters and with a store that does not.
+
 Tests cover classification, determinism, the guard, summaries, explanations, digest selection and windows, bounds and the scheduler.
 
 ## Learned score adjustments (milestone 38b)
