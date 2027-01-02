@@ -1,0 +1,9 @@
+# Loads the dashboards in /var/lib/grafana/dashboards for the `observability` Compose profile.
+apiVersion: 1
+providers:
+  - name: attention
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

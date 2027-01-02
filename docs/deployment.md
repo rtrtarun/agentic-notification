@@ -492,7 +492,7 @@ A `dead` personal job stays in the queue. An older release lets a person retry i
 ### Metrics (milestone 42a)
 - `GET /metrics` needs the API key or a signed-in session. No setting is added. [metrics.md](metrics.md) describes each series and what it means.
 - Prometheus sends the key as a Bearer token. The token is read from a file: `authorization: {type: Bearer, credentials_file: ...}`. `deploy/prometheus/prometheus.yml` is a complete example. Keep the key file out of version control. The Java service serves the same names (milestone 42b).
-- `deploy/grafana/attention-overview.json` is a dashboard. Import it into Grafana and choose your Prometheus data source. No Prometheus or Grafana container ships with the project.
+- `deploy/grafana/attention-overview.json` is a dashboard. Import it into Grafana and choose your Prometheus data source. The optional `observability` profile runs both (see "Seeing metrics locally").
 - With several replicas, each replica reloads the rules, the overrides and the workspace preferences at each `CONFIG_REFRESH_INTERVAL` (default 10 seconds). Thus a new `critical` rule reaches the other replicas in one interval or less.
 - With several replicas, set `REDIS_URL`. Live updates then reach the consoles of every Go replica through the channel `stream:default`. A proxy must not buffer `GET /api/stream`.
 - With several replicas, sum the counters across them. Use `max` for `delivery_queue_jobs`, because every replica reads the same database.
@@ -506,6 +506,19 @@ python scripts/verify_jaeger.py            # --go and --java if the services are
 ```
 
 The script sends a step to each service with a `traceparent`, then reads the traces back from Jaeger's query API and checks what Jaeger stored: service names, the span tree, times, kinds, attribute types, the attribute allow-list, and that the payload is not exported. In the Jaeger UI pick `notification-service` or `notification-service-java`. A root span's parent shows as missing when the caller does not export its own span; that is expected.
+
+### Seeing metrics locally (milestone 49e-2)
+The `observability` profile also starts Prometheus v3.5.0 and Grafana 12.1.0. The profile is off by default. Both ports bind to `127.0.0.1` only.
+
+```sh
+docker compose --profile observability up -d --build
+```
+
+1. Open Prometheus at http://localhost:9090. Open the page Status, then Targets. The jobs `attention-go` and `attention-java` must show `UP`.
+2. Open Grafana at http://localhost:3000. Log in as `admin` with `GRAFANA_ADMIN_PASSWORD`. The local default is `admin`. Set your own value in your shell when other people can reach your machine.
+3. Open the dashboard "Attention overview". The data source `Prometheus` is set for you.
+
+Prometheus reads the API key from `API_KEY` (the local default is `local-dev-key`). The start command writes it to a file inside the container, so no key is in the repository. Prometheus and Grafana keep no data after you remove the containers.
 
 ### MCP clients (built in milestone 31, checked with real clients in slice 39d)
 Build the MCP server once with `go build -o bin/mcp-server ./cmd/mcp-server` in `go-server/notification-service`. The same tools are also served over HTTP at `POST /api/mcp` by both services; `AGENTPULSE_URL` may point at either. Checked on 2026-11-21 with Claude Code 2.1.328 and the MCP Inspector 2.16.0 against both services (protocol `2024-11-05`; both clients propose `2025-11-25` and accept it).

@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 49e-2: Prometheus and Grafana in the `observability` Compose profile (`chore/m49e2-observability-profile`; record: [milestones/milestone-49.md](milestones/milestone-49.md); workshop decision D2).
+  - New services `prometheus` (v3.5.0) and `grafana` (12.1.0), off by default, bound to `127.0.0.1`. Files are mounted read-only.
+  - New files `deploy/prometheus/prometheus.compose.yml` and `deploy/grafana/provisioning/`. The Prometheus start command writes `API_KEY` to a file in the container. No secret is in a file.
+  - New variable `GRAFANA_ADMIN_PASSWORD` (local default `admin`). No code change.
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
   - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
   - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.

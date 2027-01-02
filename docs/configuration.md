@@ -190,6 +190,14 @@ These are for the [tenant API](app-integration.md). Each secret is at least 32 b
 | `OTEL_EXPORT_BATCH` | `100` | Spans per export request (at most `1000`) |
 | `OTEL_EXPORT_BUFFER` | `2048` | Spans waiting; when full, new spans are dropped, never waited for |
 
+## Local observability profile
+
+These variables apply only to `docker compose --profile observability` (see [deployment.md](deployment.md)).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GRAFANA_ADMIN_PASSWORD` | `admin` (local development only) | Password of the Grafana user `admin`. Grafana listens on `127.0.0.1:3000` only. Prometheus reads `API_KEY` to scrape `/metrics` |
+
 ## MCP server (`cmd/mcp-server`)
 
 The stdio MCP server is a separate binary that calls the service over HTTP.
