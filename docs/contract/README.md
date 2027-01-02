@@ -2,7 +2,22 @@
 
 The files in this folder are the shared contract for the Go service and the Java service. Each service has a test that reads these files, starts itself, replays the requests and checks the answers. If a service disagrees with a file, that service's build fails, so "the two services behave the same" is checked by tests rather than by reading code.
 
-The contract covers milestones 34 to 39 (18 files that both services pass), milestones 41 and 42 (files 28 to 31, which both services pass) and milestone 40 (files 19 to 27, Go only): `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries`, and accounts (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). Rule `payloadMatch` and `channels` are in `11-rule-predicates.json`; feedback and overrides in `12-feedback.json`; digests, the heuristic's highlights and explanations in `13-attention.json`; learning suggestions in `14-learning-suggestions.json`; offline score tuning (runs, proposals, approval, the heuristic's learned score) in `15-learning-adjustments.json`; agent steps and traces (`/api/events`, `/api/traces`) in `16-agent-events.json`; the MCP server (`/api/mcp`) in `17-mcp.json`; the W3C `traceparent` on every response (continued, sampled flag kept, malformed refused, none on `/health`) in `18-traceparent.json`. It grows with each parity milestone.
+The contract has 38 files. Each file has a number.
+- Files 1 to 18 cover milestones 34 to 39. Both services pass them.
+- Files 28 to 31 cover milestones 41 and 42. Both services pass them.
+- Files 19 to 27 cover milestone 40. Only the Go service passes them.
+
+The files cover these routes: `/health`, `/webhooks/github`, `/events`, `/notify`, `/api/rules`, `/api/policies`, `/api/deliveries` and the account routes (`/api/auth/status`, `/api/auth/signup`, `/api/auth/login`, `/api/users`). More files cover these topics:
+- `11-rule-predicates.json`: the rule `payloadMatch` and `channels`.
+- `12-feedback.json`: feedback and overrides.
+- `13-attention.json`: digests, the highlights of the heuristic and explanations.
+- `14-learning-suggestions.json`: learning suggestions.
+- `15-learning-adjustments.json`: offline score tuning (runs, proposals, approval and the learned score of the heuristic).
+- `16-agent-events.json`: agent steps and traces (`/api/events`, `/api/traces`).
+- `17-mcp.json`: the MCP server (`/api/mcp`).
+- `18-traceparent.json`: the W3C `traceparent` on every response. A continued header and the sampled flag are kept. A malformed header is refused. `/health` has no header.
+
+The contract grows with each parity milestone.
 
 Files 38 and 39 (milestone 47c) run on both services:
 - `38-sso.json`: single sign-on with `AUTH_SECRET` and a fake identity provider. It checks the status, the parameters of the redirect to the provider, and each refused callback. It uses sealed transaction cookies that are written in the file.
