@@ -400,8 +400,9 @@ func TestOnlyFourSignInsWaitForTheProvider(t *testing.T) {
 	if _, err := o.Complete(context.Background(), tx, tx.State, "code"); !errors.Is(err, ErrOIDCBusy) {
 		t.Errorf("fifth callback = %v", err)
 	}
-	if _, _, err := o.Begin(context.Background()); !errors.Is(err, ErrOIDCBusy) {
-		t.Errorf("fifth start = %v", err)
+	// The discovery document is cached, so a start needs no place and is never refused.
+	if _, _, err := o.Begin(context.Background()); err != nil {
+		t.Errorf("start with a cached discovery document = %v", err)
 	}
 	// A forged callback is refused for its state and takes no place.
 	if _, err := o.Complete(context.Background(), tx, "forged", "code"); !errors.Is(err, ErrOIDCState) {
@@ -411,5 +412,24 @@ func TestOnlyFourSignInsWaitForTheProvider(t *testing.T) {
 	wg.Wait()
 	if _, _, err := o.Begin(context.Background()); err != nil {
 		t.Fatalf("the places must be free again: %v", err)
+	}
+}
+
+func TestAStartWithoutADiscoveryDocumentTakesAPlace(t *testing.T) {
+	_, o := newIdP(t)
+	for range [MaxWaitingSignIns]struct{}{} {
+		o.waiting <- struct{}{}
+	}
+	if _, _, err := o.Begin(context.Background()); !errors.Is(err, ErrOIDCBusy) {
+		t.Fatalf("start that must fetch discovery = %v", err)
+	}
+	for range [MaxWaitingSignIns]struct{}{} {
+		<-o.waiting
+	}
+	if _, _, err := o.Begin(context.Background()); err != nil {
+		t.Fatalf("the places must be free again: %v", err)
+	}
+	if len(o.waiting) != 0 {
+		t.Fatalf("places in use = %d", len(o.waiting))
 	}
 }

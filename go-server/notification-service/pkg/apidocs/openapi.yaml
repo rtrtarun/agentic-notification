@@ -1300,14 +1300,14 @@ paths:
       responses:
         '302': {description: Go to the identity provider.}
         '404': {description: Single sign-on is not configured.}
-        '503': {description: Four sign-ins already wait for the identity provider.}
+        '503': {description: Four sign-ins already wait for the identity provider. This happens only when the service must fetch the discovery document.}
   /api/auth/oidc/callback:
     get:
       tags: [Accounts]
       summary: The identity provider returns here (Go only)
       security: []
       responses:
-        '302': {description: 'Signed in, or refused: the console address then has signin=denied, failed, closed (hosted sign-up is full) or throttled (too many sign-ups from one address).'}
+        '302': {description: 'Signed in, or refused: the console address then has signin=denied, failed, closed (hosted sign-up is full) or throttled (too many sign-ups from one address). The first link by email to an account with a password removes the password and ends its sessions.'}
         '400': {description: The sign-in state is not correct.}
         '503': {description: Four sign-ins already wait for the identity provider.}
   /api/auth/logout:
