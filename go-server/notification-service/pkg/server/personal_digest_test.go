@@ -13,8 +13,9 @@ const dailyDigestPrefs = `{"quietHours":{"enabled":false,"start":"22:00","end":"
 	`"digest":{"every":"daily","at":"09:00","channels":["email","slack"]}}`
 
 // A saved schedule gives a next due time. At that time the runner makes the digest and queues one
-// email and one Slack message for the person. A critical event from the same time is sent inline
-// and is not in the digest.
+// email and one Slack message for the person. A critical event from the same time is not in the
+// digest. (Inline delivery of a critical event is proved by
+// TestPersonalDigestRunDoesNotDelayInlineCritical.)
 func TestAPersonalDigestIsDeliveredOnScheduleByEmailAndSlack(t *testing.T) {
 	slack := newPersonalSlack(t)
 	e, person := personalEnv(t, slack, true)

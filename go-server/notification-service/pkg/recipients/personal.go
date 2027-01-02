@@ -53,7 +53,7 @@ type TooSoonError struct {
 }
 
 // Error implements error.
-func (e *TooSoonError) Error() string { return "a test was sent a moment ago; try again shortly" }
+func (e *TooSoonError) Error() string { return "a message was sent a moment ago; try again shortly" }
 
 // Queue accepts a delivery job. delivery.Store implements it.
 type Queue interface {

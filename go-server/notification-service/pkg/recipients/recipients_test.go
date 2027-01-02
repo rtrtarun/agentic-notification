@@ -375,6 +375,9 @@ func TestReserveDigestAllowsOneInAMinuteForEachPerson(t *testing.T) {
 	if err := p.ReserveDigest("a"); !errors.As(err, &tooSoon) || tooSoon.RetryAfterSeconds != 40 {
 		t.Fatalf("second = %v", err)
 	}
+	if msg := tooSoon.Error(); !strings.Contains(msg, "a message was sent") || strings.Contains(msg, "test") {
+		t.Fatalf("the text must cover digests as well as tests: %q", msg)
+	}
 	if err := p.ReserveDigest("b"); err != nil {
 		t.Fatalf("another person: %v", err)
 	}

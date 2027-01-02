@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentpulse/notification-service/pkg/auth"
 	"github.com/agentpulse/notification-service/pkg/event"
+	"github.com/agentpulse/notification-service/pkg/overrides"
 	"github.com/agentpulse/notification-service/pkg/preferences"
 )
 
@@ -310,5 +311,55 @@ func TestACriticalEventIsNeverInAPersonalDigest(t *testing.T) {
 	}
 	if list, _ := rig.digests.ListFor(ctx, "alice", 5); len(list) != 0 {
 		t.Fatal("no personal digest may hold a critical event")
+	}
+}
+
+// hostile answers yes to everything. It stands for a "never" choice that matches every event.
+func hostile(string, event.Event) bool { return true }
+
+// TestPersonalDigestIgnoresMuteAndNeverForCritical: a person mutes the source and chooses "never"
+// for the type. A critical event in the window is still not in the digest, and neither choice
+// applies to it in the runner path.
+func TestPersonalDigestIgnoresMuteAndNeverForCritical(t *testing.T) {
+	crit := held("crit", "security_advisory", t0.Add(time.Hour), event.DecisionDigest, nil)
+	crit.AttentionClass = event.AttentionCritical
+	keep := held("keep", "star", t0.Add(2*time.Hour), event.DecisionDigest, nil)
+	rig := newRig(t, []event.Event{crit, keep})
+	rig.runner.never = hostile
+	p := dailyAt("09:00", "email")
+	p.MutedSources = []string{"github"}
+	rig.save(t, "alice", p)
+
+	saved, _, _ := rig.prefs.GetFor(ctx, "alice")
+	if saved.Muted(crit) {
+		t.Fatal("a mute must not apply to a critical event")
+	}
+	if !saved.Muted(keep) {
+		t.Fatal("the mute must apply to a standard event of the same source")
+	}
+	ov, err := overrides.NewService(ctx, overrides.NewMemoryStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ov.Upsert(ctx, overrides.Override{Source: "github", EventType: "security_advisory", Mode: overrides.ModeNever, CreatedBy: "alice@corp.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if ov.NeverFor("alice@corp.com", crit) {
+		t.Fatal("a never choice must not apply to a critical event")
+	}
+
+	rig.now = time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	if err := rig.runner.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := rig.digests.ListFor(ctx, "alice", 5)
+	for _, d := range mine {
+		for _, grp := range d.Groups {
+			for _, id := range grp.EventIDs {
+				if id == "crit" {
+					t.Fatal("a critical event must not be in a personal digest")
+				}
+			}
+		}
 	}
 }

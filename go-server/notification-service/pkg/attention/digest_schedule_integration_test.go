@@ -32,9 +32,18 @@ func TestPostgresScheduleStoreIgnoresOtherTenants(t *testing.T) {
 	if got, err := store.Claim(ctx, sched0.Add(time.Hour), time.Minute, 10); err != nil || len(got) != 0 {
 		t.Fatalf("claim must not take another tenant: %v %v", got, err)
 	}
+	if err := store.Put(ctx, "ann", sched0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok, _ := store.Get(ctx, "ann"); !ok || !e.NextDueAt.Equal(sched0.Add(2*time.Hour)) {
+		t.Fatalf("put makes a separate row for the console: %+v %v", e, ok)
+	}
 	_ = store.Complete(ctx, "ann", sched0.Add(time.Hour), sched0)
 	_ = store.Retry(ctx, "ann", sched0.Add(time.Hour))
 	_ = store.Delete(ctx, "ann")
+	if _, ok, _ := store.Get(ctx, "ann"); ok {
+		t.Fatal("delete must remove the console row")
+	}
 	var due time.Time
 	var attempts int
 	if err := conn.QueryRowContext(ctx, `SELECT next_due_at, attempts FROM digest_schedules WHERE tenant_id = 'acme' AND user_id = 'ann'`).Scan(&due, &attempts); err != nil {
