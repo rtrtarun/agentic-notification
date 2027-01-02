@@ -2,6 +2,7 @@ package insights_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -251,6 +252,53 @@ func storeContract(t *testing.T, newFixture func(t *testing.T) fixture) {
 		}
 		if none, err := f.store.ByIDs(ctx, nil); err != nil || len(none) != 0 {
 			t.Errorf("no ids = %v, %v", none, err)
+		}
+	})
+
+	t.Run("ties in a top list break by the bytes of the name, and the list keeps five", func(t *testing.T) {
+		tie := newFixture(t)
+		// Seven sources with two events each, and one with three. Uppercase sorts before lowercase.
+		names := []string{"zeta", "Beta", "alpha", "gamma", "Alpha", "beta", "delta"}
+		for i, name := range names {
+			for j := 0; j < 2; j++ {
+				id := fmt.Sprintf("tie-%d-%d", i, j)
+				if err := tie.events.Save(ctx, sent(id, event.AttentionStandard, name, "", "push", ago(time.Duration(i+j+1)*time.Minute))); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := tie.events.Save(ctx, sent("tie-top", event.AttentionStandard, "zeta", "", "push", ago(time.Minute))); err != nil {
+			t.Fatal(err)
+		}
+		got, err := tie.store.Analytics(ctx, insights.Range24h, storeNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []insights.Ranked{{Name: "zeta", Count: 3}, {Name: "Alpha", Count: 2}, {Name: "Beta", Count: 2},
+			{Name: "alpha", Count: 2}, {Name: "beta", Count: 2}}
+		if !reflect.DeepEqual(got.TopSources, want) {
+			t.Errorf("top sources = %+v, want %+v", got.TopSources, want)
+		}
+	})
+
+	t.Run("an event at the end of the range is in the last bucket", func(t *testing.T) {
+		edge := newFixture(t)
+		for _, e := range []event.Event{
+			sent("edge-end", event.AttentionCritical, "github", "", "push", storeNow),
+			sent("edge-after", event.AttentionCritical, "github", "", "push", storeNow.Add(time.Microsecond)),
+			sent("edge-start", event.AttentionStandard, "github", "", "push", ago(24*time.Hour)),
+			sent("edge-before", event.AttentionStandard, "github", "", "push", ago(24*time.Hour+time.Microsecond)),
+		} {
+			if err := edge.events.Save(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := edge.store.Analytics(ctx, insights.Range24h, storeNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Totals.Events != 2 || got.Series[23].Critical != 1 || got.Series[0].High != 1 {
+			t.Errorf("totals = %+v, first = %+v, last = %+v", got.Totals, got.Series[0], got.Series[23])
 		}
 	})
 

@@ -6,6 +6,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
 - Go: analytics and the activity feed read all retained events (milestone 43, phase 43e; finding F10; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43e-what-was-built)).
   - `GET /api/analytics` now uses SQL aggregates over the whole range. Before, it counted only the newest 1,000 events. Response shapes do not change.
   - `GET /api/activity` reads the newest rows and the events of the newest actions. It no longer reads a fixed window.
+  - The PostgreSQL analytics run in one statement over a materialized CTE.
   - New `insights.Store` (`MemoryStore`, `PostgresStore`). `event.Repository.List` is removed. No database change.
   - Critical events keep the class `critical` in every count. A stored override cannot lower it.
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
