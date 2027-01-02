@@ -37,8 +37,8 @@ Status: **approved by the owner 2026-12-05.** Roadmap entry: "Inbox and read-pat
 | 43d | Go | F10, part 3: the inbox in SQL |
 | 43e | Go | F10, part 4: analytics and activity as SQL aggregates; `List` removed; benchmarks |
 | 43f | Java | F10 for every existing Java reader |
-| 43g | Java | Inbox reads (`/api/notifications`, detail) and analytics on SQL (`31-inbox.json`) |
-| 43h | Java | Inbox actions (`32-inbox-actions.json`) |
+| 43g | Java | Inbox reads (`/api/notifications`, detail) and analytics on SQL (`40-inbox.json`) |
+| 43h | Java | Inbox actions (`41-inbox-actions.json`) |
 
 ---
 
@@ -309,7 +309,7 @@ No change:
 ### 7. Tests
 - **Unit:** the store contract on memory.
 - **Integration (`-tags integration`):** PostgreSQL contract; equivalence with `Analyze`; a 30-day range beyond 1000 events; isolation; benchmarks.
-- **Contract:** files unchanged (including `30-analytics.json`).
+- **Contract:** files unchanged (including `31-analytics.json`).
 - **Critical path:** `openCritical` and the critical totals ignore overrides; read-only.
 
 ### 8. Acceptance criteria
@@ -374,7 +374,7 @@ None beyond the milestone-level ordering question.
   - Query parsing copies Go's quirks: `strconv.ParseBool`'s accepted words (`1`, `t`, `T`, `TRUE`, `true`, `True` and the false forms), RFC 3339 as Go's `time.Parse` accepts it, and comma lists trimmed.
 - **`interfaces/InboxApi`** is the router for the paths below; it decodes, calls one method and encodes.
 - **No live stream:** Java has no `/api/stream`.
-- **Contract:** `31-inbox.json` is written and run against Go first. Java can't write state yet, so it uses events only.
+- **Contract:** `40-inbox.json` is written and run against Go first. Java can't write state yet, so it uses events only.
 
 ### 3. Database changes
 None. **Java:** reads `notification_state` and `event_trail` (Go-owned).
@@ -391,7 +391,7 @@ None. **Java:** reads `notification_state` and `event_trail` (Go-owned).
 
 ### 5. Folder changes
 - **Java:** new `application/Inbox.java`, `infrastructure/InboxStores.java`, `interfaces/InboxApi.java`; changes to `application/Insights.java`, `Ports.java`, `HttpApi.java`, `Main.java`; `listRecent` removed; tests.
-- **Contract:** `docs/contract/31-inbox.json`.
+- **Contract:** `docs/contract/40-inbox.json`.
 - **Docs:** `java-service.md`, `implementation-sync.md`, `CHANGELOG.md`.
 
 ### 6. Risks
@@ -401,11 +401,11 @@ None. **Java:** reads `notification_state` and `event_trail` (Go-owned).
 ### 7. Tests
 - **Unit:** Go's `inbox/service_test` read cases ported; query parsing table; level and outcome.
 - **Integration (Java PostgreSQL):** the store contract; Go's equivalence fixtures; isolation (a tenant id gives 404); a state row written by Go shows in Java's list.
-- **Contract:** `31-inbox.json` covers every list filter, sort, page and cursor case, every 400 message, detail, 404, 405 with `Allow`, and auth. It passes in both runners; all other files unchanged.
+- **Contract:** `40-inbox.json` covers every list filter, sort, page and cursor case, every 400 message, detail, 404, 405 with `Allow`, and auth. It passes in both runners; all other files unchanged.
 - **Critical path:** a critical event with a stored override lists as critical and first (read-only).
 
 ### 8. Acceptance criteria
-- [ ] `31-inbox.json` passes in both; Java's analytics answers are unchanged (file 30) on the SQL source.
+- [ ] `40-inbox.json` passes in both; Java's analytics answers are unchanged (file 31) on the SQL source.
 - [ ] No fixed window remains in Java.
 - [ ] Coverage at least 80 percent; docs updated.
 
@@ -450,7 +450,7 @@ None. **Java:** writes `notification_state` and `event_trail`, which Go owns and
 
 ### 5. Folder changes
 - **Java:** `application/Inbox.java`, `infrastructure/InboxStores.java` (writes), `interfaces/InboxApi.java`, `Main.java`; tests.
-- **Contract:** `docs/contract/32-inbox-actions.json`.
+- **Contract:** `docs/contract/41-inbox-actions.json`.
 - **Docs:** `java-service.md` (inbox moves to "what it does"), `implementation-sync.md` (inbox and retention rows: Java yes; F10 closed), `roadmap.md` status, `milestone-43.md`, `CHANGELOG.md`.
 
 ### 6. Risks
@@ -461,11 +461,11 @@ None. **Java:** writes `notification_state` and `event_trail`, which Go owns and
 ### 7. Tests
 - **Unit:** Go's action cases ported (each action, trail entries, critical reprioritise refused, snooze limits, bulk mixed results, mark-all-read count skipping read and archived).
 - **Integration (Java PostgreSQL):** the store contract for writes; isolation; the shared-database round trip.
-- **Contract:** `32-inbox-actions.json` covers every action, every refusal message and status, states visible in the list and counts afterwards, and analytics `unread` and `readCount` moving after reads. Written against Go first; passes in both.
+- **Contract:** `41-inbox-actions.json` covers every action, every refusal message and status, states visible in the list and counts afterwards, and analytics `unread` and `readCount` moving after reads. Written against Go first; passes in both.
 - **Critical path:** `PATCH {priority:"low"}` on a critical event gives 400 and nothing is written. A bulk priority over mixed ids reports an error for the critical one only. Inbox actions never touch delivery or the pipeline.
 
 ### 8. Acceptance criteria
-- [ ] Java's inbox answers and writes exactly as Go's, proved by files 31 and 32.
+- [ ] Java's inbox answers and writes exactly as Go's, proved by files 31 and 41.
 - [ ] Tenant rows are never read or written.
 - [ ] F10 is closed in both services (`implementation-sync.md`).
 - [ ] Coverage at least 80 percent; docs updated; milestone 43 record complete.
@@ -487,7 +487,7 @@ None. **Java:** writes `notification_state` and `event_trail`, which Go owns and
 | Inbox text search | Plain `ILIKE` / `LOWER(...) LIKE` scan with `%` and `_` escaped; no `pg_trgm` |
 | "Flat" latency | At 100k workspace events on CI PostgreSQL 16: at most 100 ms p95 for keyset list, page and lookup; at most 300 ms p95 for 30-day `/api/analytics` aggregates and inbox `Counts` |
 
-Contract files are numbered after milestone 40's 19 to 26: `27-sms.json` (41a), `28-channels.json` (41d), `29-metrics.json` (42a, 42b), `30-analytics.json` (42c), `31-inbox.json` (43g), `32-inbox-actions.json` (43h).
+Contract files are numbered after milestone 40's 19 to 27: `28-sms.json` (41a), `29-channels.json` (41d), `30-metrics.json` (42a, 42b), `31-analytics.json` (42c), `40-inbox.json` (43g), `41-inbox-actions.json` (43h). File 32 is not used.
 
 ### Owner decisions on the open questions (2026-12-05)
 - **43a Q1** No longer retention for critical events now; uniform retention as in Go. Tiered audit retention belongs to milestone 46.

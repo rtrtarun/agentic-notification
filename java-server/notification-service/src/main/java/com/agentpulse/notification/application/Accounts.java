@@ -115,6 +115,9 @@ public final class Accounts {
         /** Marks the address of an account as verified. */
         void setEmailVerified(String userId);
 
+        /** Sets the password hash of an account to empty and changes nothing else; throws NOT_FOUND for an unknown id. */
+        void clearPassword(String userId);
+
         /** Replaces name, role, password hash, disabled and status; throws NOT_FOUND for an unknown id. */
         void updateUser(User user);
 
@@ -367,15 +370,37 @@ public final class Accounts {
                 store.createUser(user);
                 audit(email, "user.provisioned", user.id(), ip, "from identity provider");
             }
-            store.linkIdentity(user.id(), issuer, subject);
-            // The provider verified the address. An unverified account that has a password stays unverified:
-            // another person can have set that password with this address.
-            if (!user.emailVerified() && user.passwordHash().isEmpty()) {
+            // A password on the account can belong to a different person who used this address.
+            // The order is fixed: remove the password, end the sessions, then link. The sessions always end, also
+            // without a password: a stopped earlier link can have removed the password and not ended the sessions.
+            boolean hadPassword = !user.passwordHash().isEmpty();
+            String id = user.id();
+            if (hadPassword) {
+                step(user, ip, "password removal failed", () -> store.clearPassword(id));
+                user = new User(user.id(), user.email(), user.name(), user.role(), "", user.disabled(), user.status(),
+                        user.createdAt(), user.emailVerified());
+            }
+            step(user, ip, "session end failed", () -> store.deleteUserSessions(id));
+            step(user, ip, "link failed", () -> store.linkIdentity(id, issuer, subject));
+            audit(user.email(), "sso.linked", user.id(), ip, hadPassword
+                    ? "identity provider linked; password removed and sessions ended" : "identity provider linked; sessions ended");
+            // The provider verified the address. The account has no password after a link, so it is verified.
+            if (!user.emailVerified()) {
                 store.setEmailVerified(user.id());
                 user = new User(user.id(), user.email(), user.name(), user.role(), user.passwordHash(),
                         user.disabled(), user.status(), user.createdAt(), true);
             }
             return user;
+        }
+
+        /** Runs one step of a link. A failure writes the audit line sso.link_failed and is thrown again. */
+        private void step(User user, String ip, String detail, Runnable action) {
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                audit(user.email(), "sso.link_failed", user.id(), ip, detail);
+                throw e;
+            }
         }
 
         private static AccountException notAllowed() {

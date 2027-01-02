@@ -266,7 +266,7 @@ Results:
 
 ## Design options: abandoned reservation (A2)
 
-Status: not decided. No code exists.
+Status: decided on 2027-01-01 (owner decision A5: option 2). Built: see [the fix record](#fix-abandoned-reservation-owner-decisions-a5-a6-cg5).
 
 ### Problem
 The service stops its wait for `Reserve` after 5 seconds. Then it sends the alert without the guard. The abandoned write can still commit later. It writes a row with the status `sending` and a lease of 2 minutes. No request owns this row.
@@ -304,6 +304,38 @@ The service stops its wait for `Reserve` after 5 seconds. Then it sends the aler
 
 ### Recommendation
 Use option 2. It removes the cause and needs no schema change. Accept the second send after a `save` time-out, because a second alert is better than a lost alert. Use option 3 only if logs show that this second send occurs.
+
+## Fix: abandoned reservation (owner decisions A5, A6, CG5)
+
+Branch `fix/critical-reserve-commit-guard`. This builds option 2 of the design above.
+
+### What was built
+- **Commit only while the caller waits.**
+  - Go: `PostgresRepository.Reserve` runs in a transaction (`BeginTx`). It checks the context before `Commit`. If the context ended, the transaction rolls back and no row stays. A repository on an executor without `BeginTx` keeps the single statement.
+  - Java: `PostgresEventRepository.reserve` runs in a transaction. The new class `ReserveCommitGuard` holds one atomic state. The writer moves `PENDING` to `COMMITTING` before the commit. The caller moves `PENDING` to `ABANDONED` when it stops its wait. Only one side wins. After `ABANDONED` the writer rolls back.
+- **Idle limit.** The transaction runs `SET LOCAL idle_in_transaction_session_timeout` with 5 seconds in both services.
+- **Deep copy.** The abandoned call reads `Event.Clone` (Go) or `Event.deepCopy` (Java). The copy shares no pointer, map or list with the event that the send changes.
+- **`boundedCall` (A6).** `pkg/pipeline/bounded.go` runs a call and waits for it a maximum of the limit. The duplicate read (`lookupTimeout`) and `Reserve` (`reserveTimeout`) use it. A driver that ignores its context no longer holds the request. The limit is 5 seconds, the same as Java.
+- **CG5.** `TestCriticalFailedLookupAndFailedReserveStillSends`: the read and the reservation both fail. One inline send happens. The event does not reach AI.
+
+### Critical events
+The fix changes only the guard before the send. A `critical` event still skips AI, dedup merge and suppression. It is still delivered inline. If the reservation fails or times out, the service still sends without the guard.
+
+### Tests
+- Go: `TestBoundedCall*`, `TestCriticalReserveThatIgnoresItsContextStillSendsTheAlert`, `TestCriticalLookupThatIgnoresItsContextStillSendsTheAlert`, `TestAbandonedReserveGetsACopyOfTheEvent`, `TestCriticalFailedLookupAndFailedReserveStillSends`, `TestClone*`. Integration: `TestAbandonedReserveLeavesNoRow`, `TestReserveTransactionHasAnIdleTimeout`.
+- Java: `ReserveCommitGuardTest`, `EventDeepCopyTest`, `PostgresReserveDeadlineTest.anAbandonedReservationRollsBackAndNeverCommits` and `aReservationThatTheCallerWaitsForCommits`.
+- Added after the invariant review (each test was checked by a mutation: the test fails when the behaviour it pins is broken):
+  - Go `pkg/pipeline`: `TestCriticalCommitWithNoAnswerSendsOnceAndIsNotResent` (one send; a retry in the window gets `ErrDeliveryInProgress`; a retry after the send gets `ErrDuplicateDelivery`; the row ends `Done`), `TestCriticalBoundedLookupAndReserveStayUnderTenSeconds` (read and reservation both stuck: one send, 10 to 13 seconds), `TestBoundedCallPanicFailsOpenForCritical` (a panic in `Reserve` still sends once), `TestTenantCriticalReserveThatIgnoresItsContextStillSends` (the tenant path of `POST /v1/notify`; no earlier test had a stuck `Reserve` on this path).
+  - Go `pkg/pipeline`, integration build tag: `TestLateReserveAfterSendCannotLeaveSending` (PostgreSQL; a reservation that lands after `Save` and `Complete` cannot turn the row back into `sending`).
+  - Go `pkg/event`: `TestCloneSharesNoTypedSlicesOrMaps`. `Event.Clone` now copies `[]string`, `map[string]string` and `[]map[string]any` (with `reflect`).
+  - Java `PostgresReserveDeadlineTest`: `aTimeoutWhileCommittingStillSendsOnce` (commit with no answer: `PortException` after 5 seconds, guard `COMMITTING`, one send, order `send`, `save`, `complete`, no rollback) and `theReserveCallThrowsPortExceptionAfterFiveSecondsWhileCommitting`.
+  - Java `Event.deepCopy` needs no `reflect`: a payload holds only maps, lists and scalars, so no raw array or typed collection can reach it. A comment says so.
+
+### Database changes
+None.
+
+### Known limit
+A `COMMIT` that was sent and got no answer can still succeed. Then a `sending` row can exist. The pipeline runs `Save` and `Complete` after the send, so the row ends as `sent`. If the process stops, the row ends after the lease.
 
 ## Phase 45d: inbound rate limits (Go)
 

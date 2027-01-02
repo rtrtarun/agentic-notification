@@ -10,7 +10,7 @@ Runs one event through policy, dedup, delivery and persistence.
 Only one request at a time sends a critical event. This applies to console events and to tenant events. `New` takes an `EventStore` (`event.Repository` plus `Reserver`). A store without the reservation methods does not compile. The server refuses to start with such a store.
 
 1. `Lookup`. A done id gives `ErrDuplicateDelivery`. An id that is being sent gives `ErrDeliveryInProgress`. The handlers answer `503` with `Retry-After: 5`. They never answer "duplicate" for it.
-2. `Reserve`. The store writes the event with status `sending` and a lease of `criticalLease` (2 minutes), in one atomic step. `Reserve` ignores the request cancellation. It is bounded by `reserveTimeout` (5 seconds). So a cancelled request cannot leave a reservation that nobody releases.
+2. `Reserve`. The store writes the event with status `sending` and a lease of `criticalLease` (2 minutes), in one atomic step. `Reserve` ignores the request cancellation. It is bounded by `reserveTimeout` (5 seconds) with `boundedCall`: the wait ends at the limit, also for a driver that ignores its context. The call gets `Event.Clone`, and the store rolls back a reservation that the caller abandoned (decision A5). So a cancelled request cannot leave a reservation that nobody releases.
 3. Send, inline. The send keeps the values of the request context, for example the request id and the trace span. It does not keep its cancellation or deadline.
    - A disconnect or `REQUEST_TIMEOUT` cannot stop an alert.
    - `criticalDeliveryTimeout` (60 seconds) limits the send and the SMTP fallback. It is shorter than `criticalLease`.
@@ -22,7 +22,7 @@ Only one request at a time sends a critical event. This applies to console event
 
 If `Reserve` fails for another reason, the event is **sent anyway** (owner decision, 2026-12-27). Other reasons are a read-only database, a full disk, a statement timeout or a rejected payload. The service writes a warn log with `event_id` only, sends the event inline. Then it runs `Save` and `Complete`, in this order, as best effort. A reservation that commits late thus does not stay `sending`. If those fail, the request answers as a failed save did before 45a, and the retry sends again. The duplicate guard is lost only while the database refuses writes.
 
-`Lookup` is bounded by `lookupTimeout` (5 seconds). If it fails or gives no answer (owner decision A1, 2026-12-28):
+`Lookup` is bounded by `lookupTimeout` (5 seconds) with `boundedCall` (decision A6). If it fails or gives no answer (owner decision A1, 2026-12-28):
 
 - A `critical` event goes on to `Reserve`. The reservation refuses a repeat. The service writes a warn log with `event_id` only.
 - Any other event fails the request. The service sends nothing and stores nothing.
