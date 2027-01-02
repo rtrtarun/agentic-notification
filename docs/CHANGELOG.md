@@ -3,6 +3,15 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 47b: password reset and email verification in Java (`feature/m47b-java-password-reset`; record: [milestones/milestone-47.md](milestones/milestone-47.md#phase-47b-what-was-built)).
+  - The Java service has the four routes of 47a, `passwordReset` and `emailVerification` in `GET /api/auth/status`, `emailVerified` in each user and the `403 unverified` sign-in answer. The messages, the limits and the mail texts are the same as in Go.
+  - Java uses the tokens of the table `auth_tokens` with the same SQL statement as Go. A link from one service works on the other service, and a second use fails.
+  - New setting `AUTH_EMAIL_VERIFICATION` in Java. Both features need an email provider and `CONSOLE_URL`. Java waits up to 60 seconds for the table `auth_tokens`.
+  - Account mail uses its own sender (one thread, a queue of 100) after the HTTP answer. It does not use the pipeline, the queue or the budget. A critical event does not change.
+  - An SMTP message without an agent has no agent footer, as in Go.
+  - Contract files 34 and 35 run on Java (they lose `goOnly`). No database change.
+  - Java deletes used and expired tokens at start and then each hour (`TokenPurge`), as the Go retention loop does.
+  - A failed link route logs the class of the error only. With Novu, the link goes to Novu in the payload.
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
   - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
   - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.

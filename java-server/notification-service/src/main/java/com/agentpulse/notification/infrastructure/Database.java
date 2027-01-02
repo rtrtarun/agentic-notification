@@ -69,6 +69,8 @@ public final class Database {
                 // request by request.
                 s.execute("SELECT " + EVENT_COLUMNS + ", tenant_id, reserved_until FROM events LIMIT 0");
                 s.execute("SELECT email_verified FROM users LIMIT 0"); // every account read needs it
+                // Password reset and email verification use this table (milestone 47b).
+                s.execute("SELECT token_hash, user_id, purpose, expires_at, used_at, created_at FROM auth_tokens LIMIT 0");
                 // Without this table, the service skips each scheduled job.
                 s.execute("SELECT name, holder, lease_until, last_run_at, updated_at FROM schedule_leases LIMIT 0");
                 return;

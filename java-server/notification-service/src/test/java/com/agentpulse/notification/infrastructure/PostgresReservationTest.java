@@ -311,6 +311,7 @@ class PostgresReservationTest {
     /**
      * The search path of this one connection has only temporary events and users tables. Thus it has no schedule_leases.
      * The users table is necessary because the start checks users.email_verified before schedule_leases.
+     * The auth_tokens table is necessary because the start checks it before schedule_leases (milestone 47b).
      */
     @Test
     void theStartRefusesASchemaWithoutScheduleLeases() throws Exception {
@@ -319,10 +320,26 @@ class PostgresReservationTest {
             try (Connection c = one.getConnection(); Statement s = c.createStatement()) {
                 s.execute("CREATE TEMP TABLE events (LIKE public.events)");
                 s.execute("CREATE TEMP TABLE users (LIKE public.users)");
+                s.execute("CREATE TEMP TABLE auth_tokens (LIKE public.auth_tokens)");
                 s.execute("SET search_path TO pg_temp");
             }
             PortException e = assertThrows(PortException.class, () -> Database.waitForSchema(one, Duration.ZERO));
             assertTrue(e.getMessage().contains("schedule_leases"), e.getMessage());
+        }
+    }
+
+    /** The search path has temporary events and users tables only, so the start stops at the missing auth_tokens. */
+    @Test
+    void theStartRefusesASchemaWithoutAuthTokens() throws Exception {
+        try (HikariDataSource one = Database.connect(System.getenv("TEST_DATABASE_URL"))) {
+            one.setMaximumPoolSize(1);
+            try (Connection c = one.getConnection(); Statement s = c.createStatement()) {
+                s.execute("CREATE TEMP TABLE events (LIKE public.events)");
+                s.execute("CREATE TEMP TABLE users (LIKE public.users)");
+                s.execute("SET search_path TO pg_temp");
+            }
+            PortException e = assertThrows(PortException.class, () -> Database.waitForSchema(one, Duration.ZERO));
+            assertTrue(e.getMessage().contains("auth_tokens"), e.getMessage());
         }
     }
 }

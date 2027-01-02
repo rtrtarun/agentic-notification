@@ -75,7 +75,8 @@ Each item works as in Go; the milestone and contract file that prove it are in b
 ## What it does not do yet (Go only)
 The interactive API reference (`/docs`, `/openapi.json`), the inbox, CORS (a console on another site cannot use the API in a browser), streaming, a language model for Attention Intelligence (`ATTENTION_PROVIDER` other than `heuristic` is refused at start), quiet-hours preferences, personal digests (`?scope=me` is refused) and delivering digests (they are stored and readable), and per-person budgets and schedules. The order these arrive in is [roadmap.md](roadmap.md) (milestones 41 to 43).
 
-Password reset and email verification (milestone 47a) are Go only until phase 47b. A sign-up in Java counts as verified. On a shared database with `AUTH_EMAIL_VERIFICATION=required` in Go, set `AUTH_SIGNUP=off` in Java.
+
+Password reset and email verification (milestone 47b) match Go. Java deletes used and expired tokens (older than 7 days) at start and then each hour (`TokenPurge`), as the Go retention loop does. With Novu as provider, the link goes to Novu in the payload. Java does not limit one mail job to 10 seconds, and it relies on the time limits of the provider. Java has no `hostedSignup` in `GET /api/auth/status`.
 
 ## Open items
 
@@ -146,9 +147,9 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (31 cases): a purge that never ends and a collector that never answers do not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 39 files: 26 run and 13 are skipped.
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 39 files: 28 run and 11 are skipped, and 2 steps are skipped.
   - Files marked `"goOnly": true` are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`). A Go-only file never fails Java's build, and it never goes unnoticed.
-  - The skipped files are 19 to 27 (the `/v1` tenant API, milestone 40), 33 (rate limits, until milestone 45e), 34 and 35 (password reset, until phase 47b) and 37 (the agent registry, milestone 50b).
+  - The skipped files are 19 to 27 (the `/v1` tenant API, milestone 40), 33 (rate limits, until milestone 45e) and 37 (the agent registry, milestone 50b). Files 34 and 35 (password reset) run on Java since phase 47b.
   - Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog).
   - A step with `"goOnly": true` is also reported as skipped. One step has it: the console preferences step in file 13.
 - The Java contract suite cannot run against a managed database yet. Its runner cannot give each file an empty store on a running service.

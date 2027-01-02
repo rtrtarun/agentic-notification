@@ -2,11 +2,13 @@ package com.agentpulse.notification.infrastructure;
 
 import com.agentpulse.notification.application.Channels;
 import com.agentpulse.notification.application.Delivery;
+import com.agentpulse.notification.application.Ports.Mailer;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.application.Ports.PortException;
 import com.agentpulse.notification.application.Ports.SmsGateway;
 import com.agentpulse.notification.application.Sms;
+import com.agentpulse.notification.application.Targets;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -71,6 +73,19 @@ public final class Providers {
     /** Settings for the SMTP provider. */
     public record Smtp(String host, int port, String username, String password, String sender, boolean requireStartTls) {}
 
+    private static boolean isBlank(String value) {
+        return value == null || value.isEmpty();
+    }
+
+    /**
+     * Account mail through the email provider: one plain-text message to one address. It is not an event and has
+     * no agent. It never goes through the pipeline, the queue or a budget.
+     */
+    public static Mailer accountMailer(NotificationProvider email) {
+        return (to, subject, text) -> email.send(new Notification(subject, text, "", "", "",
+                new Targets(List.of(to), null, null, null)));
+    }
+
     /** Sends the notification by email to its email targets. A no-op without recipients. */
     public static NotificationProvider email(Smtp smtp) {
         return new NotificationProvider() {
@@ -100,8 +115,10 @@ public final class Providers {
                         message.addRecipient(Message.RecipientType.TO, new InternetAddress(recipient, false));
                     }
                     message.setSubject(oneLine(n.title()));
-                    message.setText(n.message() + "\r\n\r\nAgent: " + n.agentName() + "\r\nOwner: " + n.agentOwner()
-                            + "\r\nGroup: " + n.agentGroup());
+                    // Account mail has no agent. Thus it gets no agent footer, as in Go.
+                    boolean noAgent = isBlank(n.agentName()) && isBlank(n.agentOwner()) && isBlank(n.agentGroup());
+                    message.setText(noAgent ? n.message() : n.message() + "\r\n\r\nAgent: " + n.agentName()
+                            + "\r\nOwner: " + n.agentOwner() + "\r\nGroup: " + n.agentGroup());
                     Transport.send(message);
                 } catch (MessagingException e) {
                     // A mail error can quote a recipient, and addresses are never logged. The cause is dropped too.
