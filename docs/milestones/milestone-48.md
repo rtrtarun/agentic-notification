@@ -237,3 +237,32 @@ This phase closes follow-up 2 of phase 48c.
 - [ ] Two replicas do not make two digests in one interval.
 - [ ] A lease store failure does not affect ingestion or critical delivery.
 - [ ] The integration tests pass in CI.
+
+## Fix after 48: the rules file wins for locked rules at start (`fix/locked-rules-start-guard`)
+
+Questions R2, R3 and R4 of the security review.
+
+### Problem
+`mergeSeed` added a locked seed rule only when no stored rule had its name. A stored rule of that name counted as present, even when it was unlocked, disabled or changed. Thus a weakened locked rule went live after a restart.
+
+### Code
+- Go `pkg/rules/service.go` (`NewService`, `mergeSeed`) and Java `RulesService.java`: for each locked seed rule, a stored rule of the same name that is not locked, or that differs in effect, is replaced by the seed rule. The replaced rule keeps its ID. One warning for each replaced rule has the key `rule` and no rule body.
+- The locked rules at the start of the list follow the order of the seed. A locked rule that the seed does not name stays after them. A locked rule that is not in the file is not touched.
+- The service writes the store again when a rule was replaced. A second stored rule with the name of a locked seed rule is dropped (finding of the invariant guard).
+- No new route and no new field. The behaviour cannot be seen over HTTP, so there is no new contract file. Go and Java tests prove it.
+
+### Deploy
+- `deploy/prometheus/alerts.yml` holds the alert `LockedRulesRefused`: `max(rules_stored_list_refused) == 1` for 5 minutes. `deploy/prometheus/prometheus.yml` loads it with one `rule_files` line.
+- CI has no `promtool`. A Go test (`pkg/rules/alerts_file_test.go`) reads the file and checks the name, the expression and `for`.
+
+### Tests
+- Go: `TestAStartRepairsAWeakenedStoredLockedRule` (unlocked, disabled, weakened, narrowed), `TestAStartKeepsAnUnknownStoredLockedRule`, `TestAStartSetsTheLockedOrderFromTheSeed`, `TestAStartLogsTheRepairWithoutTheRuleBody`, `TestAStartWithAnIntactStoreWritesNothing`.
+- Invariant: `TestACriticalEventStaysCriticalAfterARestartOverAWeakenedLockedRule` in `pkg/pipeline`. After a restart over a weakened locked rule, a critical event is critical, is sent inline and is not merged, held or muted, with preferences, budget and async attention on.
+- Java: `aStartRepairsAWeakenedStoredLockedRuleAndKeepsItsId` and `aStartKeepsAnUnknownStoredLockedRuleAfterTheSeedRulesInSeedOrder`.
+
+### Decision
+ADR 0014 is accepted ([0014](../adr/0014-refuse-rule-saves-that-weaken-locked-rules.md)). The follow-up on the order of locked rules in the guard and in `Reorder` (question R1) is a separate PR.
+
+### Known limits
+- A rules file that is weaker than the stored rule is accepted at start. The file is in the repository and is reviewed.
+- Replicas with different rules files make one replica refuse the reload. The alert shows it.

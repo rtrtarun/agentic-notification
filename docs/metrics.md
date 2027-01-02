@@ -99,6 +99,7 @@ sum by (class) (rate(attention_decisions_total[5m]))
 | Dead letters rising | `sum by (channel) (increase(delivery_jobs_total{result="dead"}[15m])) > 0` |
 | Queue growing | `max(delivery_queue_jobs{status="pending"}) > 100` for 15 minutes |
 | Spans dropped | `sum(increase(span_export_spans_total{result="dropped"}[15m])) > 0` |
+| Locked rules refused | `max(rules_stored_list_refused) == 1` for 5 minutes. The file `deploy/prometheus/alerts.yml` has this alert (`LockedRulesRefused`). |
 
 Set the thresholds for your own traffic.
 
@@ -112,6 +113,6 @@ authorization:
   credentials_file: /etc/prometheus/attention-api-key
 ```
 
-- `deploy/prometheus/prometheus.yml` is a complete example.
+- `deploy/prometheus/prometheus.yml` is a complete example. It loads `deploy/prometheus/alerts.yml` with `rule_files`.
 - `deploy/grafana/attention-overview.json` is a Grafana dashboard. Import it, then choose your Prometheus data source.
 - No Prometheus or Grafana container ships with the project.
