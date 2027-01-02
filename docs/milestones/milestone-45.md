@@ -370,7 +370,12 @@ No new endpoints. Each route in a group can now answer `429`. `pkg/apidocs/opena
 
 ### Known limits
 - Each replica has its own count. A shared Redis limiter is milestone 48.
-- All holders of the API key share one bucket for each group. Per-tenant keys are milestone 50.
+- All holders of one credential share one bucket for each group. Each workspace key has its own bucket.
+- **Decision F1-6: keep one bucket for each credential.**
+  - The limiter does not key by agent or source. The body is not read before the check, so the caller chooses the name. A caller that changes the name avoids the limit.
+  - The limiter does not exempt critical routes. It cannot read the body, so it cannot tell a critical event.
+  - A refused request was never received. The sender sends it again.
+  - **Residual risk, accepted:** on one shared key, a caller that sends too much can cause `429` for another caller of that key for up to one minute. The fix is one workspace key for each caller class. See the [runbook](../runbook.md#a-caller-gets-429).
 - GitHub does not send a refused delivery again. The operator must redeliver it. See the [runbook](../runbook.md).
 - The `/v1/notify` client of an app can treat `429` differently from `503`. Examine the client of Taskify before a high load.
 - The action links (`/v1/actions/{token}`), `/feedback` and the other console routes have no limit. The plan does not name them.
