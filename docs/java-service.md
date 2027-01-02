@@ -146,7 +146,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (31 cases): a purge that never ends and a collector that never answers do not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 40 files: 27 run and 13 are skipped.
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 40 files: 27 run and 13 are skipped (files with `"goOnly": true`). Two more steps with `"goOnly": true` in files that run are reported as skipped, so the report shows 42 tests, 27 run and 15 skipped.
   - Files marked `"goOnly": true` are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`). A Go-only file never fails Java's build, and it never goes unnoticed.
   - The skipped files are 19 to 27 (the `/v1` tenant API, milestone 40), 33 (rate limits, until milestone 45e), 34 and 35 (password reset, until phase 47b) and 37 (the agent registry, milestone 50b).
   - Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog).
