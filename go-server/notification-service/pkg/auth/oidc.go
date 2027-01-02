@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,8 +53,9 @@ type OIDC struct {
 	// waiting holds one token for each sign-in that can wait for the provider.
 	waiting chan struct{}
 
-	mu        sync.Mutex
-	discovery *discovery
+	mu sync.Mutex
+	// discovery is read without the lock, so a start with a cached document never waits for a fetch.
+	discovery atomic.Pointer[discovery]
 	keys      map[string]*rsa.PublicKey
 	keysAt    time.Time
 }
@@ -147,12 +149,7 @@ type Transaction struct {
 // Begin starts a sign-in: it returns the provider address to send the browser to
 // and the transaction to remember.
 func (o *OIDC) Begin(ctx context.Context) (string, Transaction, error) {
-	release, err := o.reserve()
-	if err != nil {
-		return "", Transaction{}, err
-	}
-	defer release()
-	d, err := o.discover(ctx)
+	d, err := o.discoverForStart(ctx)
 	if err != nil {
 		return "", Transaction{}, err
 	}
@@ -325,10 +322,13 @@ func audienceHas(raw json.RawMessage, want string) bool {
 }
 
 func (o *OIDC) discover(ctx context.Context) (*discovery, error) {
+	if d := o.discovery.Load(); d != nil {
+		return d, nil
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.discovery != nil {
-		return o.discovery, nil
+	if d := o.discovery.Load(); d != nil {
+		return d, nil
 	}
 	var d discovery
 	if err := o.getJSON(ctx, strings.TrimRight(o.cfg.Issuer, "/")+"/.well-known/openid-configuration", &d); err != nil {
@@ -341,8 +341,8 @@ func (o *OIDC) discover(ctx context.Context) (*discovery, error) {
 	if !isHTTPS(d.TokenEndpoint) || !isHTTPS(d.JWKSURI) {
 		return nil, errors.New("identity provider token and key addresses must be https")
 	}
-	o.discovery = &d
-	return o.discovery, nil
+	o.discovery.Store(&d)
+	return &d, nil
 }
 
 // key returns the signing key for kid, refetching the key set at most once a minute when the id is unknown.
@@ -431,4 +431,18 @@ func sign(secret []byte, payload string) string {
 	m := hmac.New(sha256.New, secret)
 	m.Write([]byte(payload))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// discoverForStart returns the discovery document. A start takes a waiting place
+// only when it must fetch the document, because only then does it call the provider.
+func (o *OIDC) discoverForStart(ctx context.Context) (*discovery, error) {
+	if d := o.discovery.Load(); d != nil {
+		return d, nil
+	}
+	release, err := o.reserve()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return o.discover(ctx)
 }
