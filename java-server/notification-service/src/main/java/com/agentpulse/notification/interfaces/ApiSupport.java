@@ -181,10 +181,12 @@ final class ApiSupport {
     }
 
     /**
-     * Takes one token of the bucket of {@code group} for the caller {@code who}. Call it after authentication and
-     * before the body is read. It never reads the body, so it cannot treat a critical event differently. When the
-     * bucket is empty, it answers 429 with {@code Retry-After} and returns false. The request was never received:
-     * the sender sends it again. A webhook has no principal: its signature was checked before. Pass null.
+     * Takes one token of the bucket of {@code group} for the caller {@code who}. Call it after authentication. On
+     * the agent routes, the body is not read yet. The webhook reads the body for the signature check first, and
+     * then it calls this method. The limiter itself never looks at the body, so it cannot treat a critical event
+     * differently. When the bucket is empty, it answers 429 with {@code Retry-After} and returns false. The
+     * service did not process the request: the sender sends it again. A webhook has no principal: its signature
+     * was checked before. Pass null.
      */
     boolean allowed(HttpExchange x, Principal who, String group) throws IOException {
         RateLimiter current = limiter;

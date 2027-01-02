@@ -141,7 +141,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Offline (milestone 43a): **538 tests, 5 skipped, 91.8 percent of lines**.
 - With PostgreSQL 16 and Redis 7 (milestone 43a): **578 tests, none skipped, 95.4 percent of lines**.
 - Offline (milestone 45f): **508 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.5 percent of lines.
-- Offline (milestone 45e): **703 tests, 6 skipped**, 91.9 percent of lines. Earlier: (milestone 41d) **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
+- Offline (milestone 45e): **706 tests, 6 skipped**, 91.9 percent of lines. Earlier: (milestone 41d) **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (31 cases): a purge that never ends and a collector that never answers do not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
 - `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 38 files: 26 run and 12 are skipped.

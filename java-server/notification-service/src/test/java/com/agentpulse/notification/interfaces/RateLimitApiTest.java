@@ -6,6 +6,8 @@ import com.agentpulse.notification.application.PolicyEngine;
 import com.agentpulse.notification.application.Ports.Notification;
 import com.agentpulse.notification.application.Ports.NotificationProvider;
 import com.agentpulse.notification.application.RulesService;
+import com.agentpulse.notification.domain.Predicate;
+import com.agentpulse.notification.domain.Rule;
 import com.agentpulse.notification.infrastructure.Config;
 import com.agentpulse.notification.infrastructure.InMemoryEventRepository;
 import com.agentpulse.notification.infrastructure.MemoryStores;
@@ -27,6 +29,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Milestone 45e: inbound rate limits over HTTP, the same answers as the Go service. */
@@ -59,6 +62,10 @@ class RateLimitApiTest {
     }
 
     private void start(Map<String, String> extra) throws Exception {
+        start(extra, List.of());
+    }
+
+    private void start(Map<String, String> extra, List<Rule> extraRules) throws Exception {
         Map<String, String> env = new java.util.HashMap<>(Map.of("API_KEY", KEY, "GITHUB_WEBHOOK_SECRET", SECRET));
         env.putAll(extra);
         Config config = Config.load(env);
@@ -66,10 +73,10 @@ class RateLimitApiTest {
             @Override public void send(Notification n) { sent.add(n); }
             @Override public String name() { return "spy"; }
         };
-        PolicyEngine engine = new PolicyEngine(List.of());
+        PolicyEngine engine = new PolicyEngine(extraRules);
         Pipeline pipeline = new Pipeline(engine, provider, repository);
         server = new HttpApi(config, pipeline, repository, new Notify.Service(config.notifyLimits(), provider),
-                new RulesService(new MemoryStores.Rules(), engine, List.of()), new MemoryStores.Deliveries(), clock).start(0);
+                new RulesService(new MemoryStores.Rules(), engine, extraRules), new MemoryStores.Deliveries(), clock).start(0);
         base = "http://localhost:" + server.getAddress().getPort();
     }
 
@@ -210,5 +217,96 @@ class RateLimitApiTest {
                     () -> Config.load(Map.of("RATE_LIMIT_PER_MINUTE", bad)), bad);
             assertTrue(e.getMessage().contains("RATE_LIMIT_PER_MINUTE"), e.getMessage());
         }
+    }
+
+    /** A rule that makes the step "deploy.failed" with severity critical a critical event, and a critical advisory rule. */
+    private static List<Rule> criticalRules() {
+        return List.of(
+                new Rule("r1", "agent critical", "", new Rule.Condition("agent", "deploy.failed", "",
+                        List.of(new Predicate("severity", "eq", "critical"))),
+                        new Rule.Outcome("critical", "the agent reported a critical step", false), false, false),
+                new Rule("r2", "advisory", "", new Rule.Condition("github", "security_advisory", ""),
+                        new Rule.Outcome("critical", "security vulnerability detected", true), false, true));
+    }
+
+    private HttpResponse<String> criticalStep(String id) throws Exception {
+        return call("POST", "/api/events", KEY,
+                "{\"id\":\"" + id + "\",\"eventType\":\"deploy.failed\",\"severity\":\"critical\"}");
+    }
+
+    private HttpResponse<String> mcpCritical(String id) throws Exception {
+        return call("POST", "/api/mcp", KEY, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"publish_event\","
+                + "\"arguments\":{\"id\":\"" + id + "\",\"eventType\":\"deploy.failed\",\"severity\":\"critical\"}}}");
+    }
+
+    private static final String NOTIFY = "{\"agent\":{\"name\":\"b\"},\"title\":\"t\"}";
+
+    private static void assertCriticalSent(HttpResponse<String> r) {
+        assertEquals(202, r.statusCode(), r.body());
+        assertTrue(r.body().contains("\"attentionClass\":\"critical\""), r.body());
+        assertTrue(r.body().contains("\"status\":\"sent\""), r.body());
+    }
+
+    @Test
+    void criticalEventWithinItsLimitIsDeliveredInlineDuringAFlood() throws Exception {
+        start(Map.of("RATE_LIMIT_PER_MINUTE", "2"), criticalRules());
+        for (int i = 0; i < 4; i++) {
+            event("flood-" + i, KEY);
+            call("POST", "/notify", KEY, NOTIFY);
+        }
+        assertLimited(event("flood-x", KEY));
+        assertLimited(call("POST", "/notify", KEY, NOTIFY));
+        int before = sent.size();
+        HttpResponse<String> answer = webhook("security_advisory", "flood-crit");
+        assertCriticalSent(answer);
+        assertEquals(before + 1, sent.size(), "in the notification provider before the response returned");
+    }
+
+    @Test
+    void criticalEventOnItsLastTokenIsDeliveredInlineOnEveryIngestRoute() throws Exception {
+        start(Map.of("RATE_LIMIT_PER_MINUTE", "2"), criticalRules());
+        // Each route: the first request takes one token. The critical request takes the last one.
+        assertEquals(202, event("std-1", KEY).statusCode());
+        int before = sent.size();
+        assertCriticalSent(criticalStep("last-events"));
+        assertEquals(before + 1, sent.size(), "/api/events sent inline");
+
+        assertEquals(202, call("POST", "/notify", KEY, NOTIFY).statusCode());
+        before = sent.size();
+        assertEquals(202, call("POST", "/notify", KEY, NOTIFY).statusCode());
+        assertEquals(before + 1, sent.size(), "/notify sent inline");
+
+        assertEquals(200, call("POST", "/api/mcp", KEY, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}").statusCode());
+        before = sent.size();
+        HttpResponse<String> mcp = mcpCritical("last-mcp");
+        assertEquals(200, mcp.statusCode(), mcp.body());
+        assertTrue(mcp.body().contains("critical"), mcp.body());
+        assertEquals(before + 1, sent.size(), "MCP sent inline");
+
+        assertEquals(202, webhook("push", "std-push").statusCode());
+        before = sent.size();
+        assertCriticalSent(webhook("security_advisory", "last-hook"));
+        assertEquals(before + 1, sent.size(), "the webhook sent inline");
+    }
+
+    @Test
+    void refusedCriticalEventIsDeliveredOnRetryAfterTheWait() throws Exception {
+        start(Map.of("RATE_LIMIT_PER_MINUTE", "1"), criticalRules());
+        assertEquals(202, event("std-1", KEY).statusCode());
+        assertEquals(202, webhook("push", "std-push").statusCode());
+        int before = sent.size();
+
+        HttpResponse<String> refused = criticalStep("retry-events");
+        assertLimited(refused);
+        HttpResponse<String> refusedHook = webhook("security_advisory", "retry-hook");
+        assertLimited(refusedHook);
+        assertEquals(before, sent.size(), "a refused critical event is not delivered, stored or held");
+        assertFalse(repository.listRecent(100).stream().anyMatch(e -> e.getId().startsWith("retry-")));
+
+        clock.now = clock.now.plusSeconds(Long.parseLong(refused.headers().firstValue("Retry-After").orElseThrow()));
+        assertCriticalSent(criticalStep("retry-events"));
+        clock.now = clock.now.plusSeconds(Long.parseLong(refusedHook.headers().firstValue("Retry-After").orElseThrow()));
+        assertCriticalSent(webhook("security_advisory", "retry-hook"));
+        assertEquals(before + 2, sent.size(), "both arrive on the retry");
     }
 }

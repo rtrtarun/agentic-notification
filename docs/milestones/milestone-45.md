@@ -430,17 +430,23 @@ Result: `mvn clean verify` passes with 508 tests and 5 skipped. Line coverage is
 ### What was built
 - **`application/RateLimiter`.** Token buckets with an injected `Clock`. It has the same rules as `pkg/ratelimit` in Go. A bucket holds one minute of requests and refills continuously. The limiter holds a maximum of 10,000 buckets, and it removes full buckets first. One lock guards the map. The work under the lock does no I/O.
 - **Setting `RATE_LIMIT_PER_MINUTE`.** Default `600`, `0` turns the limit off, maximum `1000000`. A bad value stops the start. It has the same name and range as in Go.
-- **Placement.** `ApiSupport.allowed` runs after authentication and before the body is read. In the webhook, it runs after the signature check. The handlers are `HttpApi.webhook`, `AgentApi.events` (both `GET` and `POST`), `AgentApi.traces`, `NotifyApi` and `McpApi`.
+- **Placement.** `ApiSupport.allowed` runs after authentication. On the agent routes, the body is not read yet. The webhook reads the body for the signature check first, so the limiter runs after the signature check and the body read (`HttpApi.webhook`). The limiter itself never looks at the body. The handlers are `HttpApi.webhook`, `AgentApi.events` (both `GET` and `POST`), `AgentApi.traces`, `NotifyApi` and `McpApi`.
 - **Groups and callers.** The groups are `webhook`, `events`, `notify`, `mcp` and `traces`. The key is `<group>|<caller>`. The callers are `service`, `user:<id>`, `github` and `anonymous`. Java has no `/v1/`, so it has no `v1-notify` and no `v1-writes` group.
 - **Answer.** `429`, `Retry-After` in seconds (rounded up) and the body `{"error":"rate limit exceeded"}`. It is the same as in Go.
 - **Log.** One info line for each bucket each minute, with `route` (the group) and `principal_kind`. It has no key and no address. Java has no metric for it (milestone 42 has no counter for this).
 - **Not limited.** `/health`, `/healthz`, `/metrics`, `/events` (the console list) and the sign-in routes.
 
 ### Critical events
-- The limiter reads only the caller. It does not read the body. Thus it cannot treat a critical event differently.
-- A refused request was never received. The service stores, merges, budgets and holds nothing.
+- The limiter reads only the caller. It does not look at the body. Thus it cannot treat a critical event differently.
+- A refused request was not processed. The service stores, merges, budgets and holds nothing.
 - Each group has its own bucket. A flood on `/api/events` does not stop the GitHub webhook.
 - A caller over its own limit gets `429` for a critical event too (owner decision, question F1-5).
+
+### Open owner question: a shared bucket (F1-6)
+- All agents that share one API key share one bucket for each route group (`group|service`). The `github` webhook bucket is shared by all sources.
+- One runaway caller can thus cause a `429` for the critical alert of another caller. Question F1-5 covers only a caller over its own limit.
+- Options: key the bucket by agent or by source, or exempt the critical routes.
+- This risk is the same in Go. No code changed. The owner decides.
 
 ### Contract
 - File `33-rate-limits.json` now runs in both services. The file-level `goOnly` is removed.
@@ -457,12 +463,13 @@ None.
 
 ### Tests
 - `RateLimiterTest` (10): burst, continuous refill, a refused request takes no token, rounding of `Retry-After`, one bucket per key, one report each minute, the bucket cap, full buckets first, 16 threads, a bad limit.
-- `RateLimitApiTest` (10): every group answers `429`, the exact `Retry-After`, `401` before `429`, `/health` and `/metrics` never limited, `/events` not limited, own bucket for each group, the webhook after the signature check, no body read and nothing stored or sent, `0` turns the limit off, and the setting check.
+- `RateLimitApiTest` (13): every group answers `429`, the exact `Retry-After`, `401` before `429`, `/health` and `/metrics` never limited, `/events` not limited, own bucket for each group, the webhook after the signature check, no body read and nothing stored or sent, `0` turns the limit off, and the setting check.
+- `RateLimitApiTest` (3 more tests, added after the guard review): `criticalEventWithinItsLimitIsDeliveredInlineDuringAFlood`, `criticalEventOnItsLastTokenIsDeliveredInlineOnEveryIngestRoute` and `refusedCriticalEventIsDeliveredOnRetryAfterTheWait`.
 - `SacredInvariantTest.aFloodOnAgentEventsDoesNotStopACriticalWebhook`: a flood on `/api/events` gets `429`. The critical webhook answers `202` and is sent inline. The classifier is not called for it.
 - `ContractTest`: file 33 passes in Java.
 
 Results:
-- `mvn -B clean verify` in Docker, with no database: 703 tests, 0 failures, 6 skipped, 91.9 percent of lines. The coverage gate passes.
+- `mvn -B clean verify` in Docker, with no database: 706 tests, 0 failures, 6 skipped, 91.9 percent of lines. The coverage gate passes.
 - Not run: the PostgreSQL and Redis tests. This phase changes no store. CI runs them.
 
 ### Review checklist

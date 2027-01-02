@@ -9,6 +9,7 @@ Every change to this repository is recorded here, newest first. Milestone-level 
   - Contract file `33-rate-limits.json` now runs in both services. Its seven `/v1` steps are marked `goOnly`, because Java has no `/v1/`. The Java runner supports the header value `"*"`.
   - `critical` events: the limiter reads only the caller, so it does not change a critical event. A test proves that a flood on `/api/events` does not stop a critical webhook.
   - Gaps: Java has no `/v1/` groups and no `http_rate_limited_total` metric. No schema change.
+  - After the `critical-invariant-guard` review: three more tests prove the inline send during a flood, on the last token of each route, and on the retry after `Retry-After`. The comments and docs now say that the webhook limit runs after the signature check and the body read. The owner question F1-6 (a shared bucket for all callers of one key) is in `milestone-45.md`.
 - Docs: the contract file count is correct (`docs/contract/README.md`, `docs/architecture.md`).
   - The contract has 38 files. The text said "18 files", which is the count for milestones 34 to 39 only.
   - The text in `docs/contract/README.md` is now in short sentences and lists.
