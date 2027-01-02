@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Test: the Java test `aCollectorThatHangsNeverDelaysACriticalEvent` no longer measures speed (`fix/flaky-ci`; owner question R6; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
+  - Before, it failed when 20 critical events took 2 seconds or more. A loaded machine could fail it.
+  - Now the collector waits on a latch until the events end, and the test waits for the events with a 30 second guard. The test still fails if a critical event waits for the collector (mutation check: a blocking `queue.put` in `OtlpExporter.export`).
+  - No production code changed.
 - Fix: a replica that waits for the migration lock no longer blocks the index build that holds it (`fix/flaky-ci`; owner question R6; record: [milestones/milestone-46.md](milestones/milestone-46.md)).
   - Before, `MigrateLocked` and `BuildIndexes` polled the advisory lock in one open transaction. `CREATE INDEX CONCURRENTLY` waited for that transaction to end, and the transaction waited for the lock that the build held. Both waited until the context ended. This made `TestPostgresStoreContract` (several packages) and `TestMigrateAllIsSafeUnderConcurrentStartup` fail in CI with `canceling statement due to user request` and `acquire migration lock: context deadline exceeded`.
   - Now each poll runs in its own transaction, and a poll that fails ends its transaction (`acquireLock`). Only the holder of the lock keeps a transaction open. The schema, the lock key and the messages do not change.
