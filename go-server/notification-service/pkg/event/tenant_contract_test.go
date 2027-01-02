@@ -39,7 +39,7 @@ func tenantContract(t *testing.T, r queueRepo) {
 	}
 
 	t.Run("List shows only the default workspace", func(t *testing.T) {
-		got, err := r.List(ctx)
+		got, err := allEvents(ctx, r)
 		if err != nil || idsOf(got) != "tc-mine,tc-mine-delayed" {
 			t.Fatalf("List = %q, %v", idsOf(got), err)
 		}
@@ -76,7 +76,7 @@ func tenantContract(t *testing.T, r queueRepo) {
 		if err := r.Save(ctx, clash); err != nil {
 			t.Fatal(err)
 		}
-		got, _ := r.List(ctx)
+		got, _ := allEvents(ctx, r)
 		if idsOf(got) != "tc-mine,tc-mine-delayed" {
 			t.Fatalf("a second save under a tenant's id leaked into the console: %q", idsOf(got))
 		}

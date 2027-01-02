@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestHostedEventsGoToTheInboxOnly(t *testing.T) {
 		t.Fatalf("sent %d, published %d; a hosted event must not reach the deployment's channels or stream",
 			len(r.provider.sent), len(r.pub.got))
 	}
-	if own, err := r.repo.List(ctx); err != nil || len(own) != 0 {
+	if own, err := eventtest.All(ctx, r.repo); err != nil || len(own) != 0 {
 		t.Fatalf("the deployment's own list = %d events, %v; want none", len(own), err)
 	}
 	// A background event of a workspace stays out of the deployment's digest.

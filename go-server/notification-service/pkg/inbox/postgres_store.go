@@ -444,3 +444,46 @@ func (p *PostgresStore) records(ctx context.Context, query string, args ...any) 
 	}
 	return out, nil
 }
+
+// VisibleFrom is the FROM and WHERE of every read over the visible notifications of tenant:
+// events joined with their state, deleted notifications left out. Other packages build
+// read-only aggregates on it, so they keep to the same tenant filter.
+func VisibleFrom(tenant string) string { return visibleFrom(tenant) }
+
+// LevelSQL is LevelOf in SQL, over the aliases e (events) and s (notification_state) of VisibleFrom.
+const LevelSQL = levelExpr
+
+// OutcomeSQL is OutcomeOf in SQL, over the aliases of VisibleFrom.
+const OutcomeSQL = outcomeExpr
+
+// Recent returns the newest limit visible notifications, archived and merged ones included,
+// newest first. Repeat counts are not filled.
+func (p *PostgresStore) Recent(ctx context.Context, limit int) ([]Item, error) {
+	if limit < 1 {
+		return []Item{}, nil
+	}
+	records, err := p.records(ctx, `SELECT `+recordColumns+p.visibleFrom()+` ORDER BY `+newestOrder+` LIMIT $1`, int64(limit))
+	if err != nil {
+		return nil, fmt.Errorf("read recent notifications: %w", err)
+	}
+	return items(records, nil), nil
+}
+
+// ByIDs returns the visible notifications among ids, newest first. An unknown, deleted or
+// other tenant's id is left out. Repeat counts are not filled.
+func (p *PostgresStore) ByIDs(ctx context.Context, ids []string) ([]Item, error) {
+	keep := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if event.Storable(id) {
+			keep = append(keep, id)
+		}
+	}
+	if len(keep) == 0 {
+		return []Item{}, nil
+	}
+	records, err := p.records(ctx, `SELECT `+recordColumns+p.visibleFrom()+` AND e.id = ANY($1) ORDER BY `+newestOrder, pq.Array(keep))
+	if err != nil {
+		return nil, fmt.Errorf("read notifications by id: %w", err)
+	}
+	return items(records, nil), nil
+}

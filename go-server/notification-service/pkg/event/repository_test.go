@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +17,7 @@ func TestInMemorySaveIsIdempotentOnID(t *testing.T) {
 			t.Fatalf("save: %v", err)
 		}
 	}
-	if stored, _ := repo.List(ctx); len(stored) != 1 {
+	if stored, _ := allEvents(ctx, repo); len(stored) != 1 {
 		t.Fatalf("expected 1 stored event, got %d", len(stored))
 	}
 }
@@ -44,23 +43,6 @@ func TestInMemoryExistsHonoursCancelledContext(t *testing.T) {
 	}
 }
 
-func TestInMemoryListIsCappedToNewest(t *testing.T) {
-	repo := NewInMemoryRepository()
-	ctx := context.Background()
-	total := DefaultListLimit + 5
-	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < total; i++ {
-		repo.Save(ctx, Event{ID: fmt.Sprintf("e%d", i), CreatedAt: start.Add(time.Duration(i) * time.Second)})
-	}
-	stored, _ := repo.List(ctx)
-	if len(stored) != DefaultListLimit {
-		t.Fatalf("expected %d events, got %d", DefaultListLimit, len(stored))
-	}
-	if stored[0].ID != "e5" || stored[len(stored)-1].ID != fmt.Sprintf("e%d", total-1) {
-		t.Fatalf("expected the newest events oldest-first, got %s..%s", stored[0].ID, stored[len(stored)-1].ID)
-	}
-}
-
 // TestInMemoryListOrdersLikePostgres pins milestone 39a's order: by created_at, then by id,
 // whatever order the events were saved in, so runs without a database match runs with one.
 func TestInMemoryListOrdersLikePostgres(t *testing.T) {
@@ -75,7 +57,7 @@ func TestInMemoryListOrdersLikePostgres(t *testing.T) {
 			t.Fatalf("save: %v", err)
 		}
 	}
-	stored, _ := repo.List(ctx)
+	stored, _ := allEvents(ctx, repo)
 	var ids []string
 	for _, e := range stored {
 		ids = append(ids, e.ID)

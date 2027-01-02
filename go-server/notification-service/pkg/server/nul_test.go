@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"net/http"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestACriticalEventWithNULCharactersIsDeliveredAndStored(t *testing.T) {
 	if msg := provider.sent[0].Title + provider.sent[0].Message; strings.ContainsRune(msg, 0) {
 		t.Fatalf("the alert still carries U+0000: %q", msg)
 	}
-	stored, err := repo.List(context.Background())
+	stored, err := eventtest.All(context.Background(), repo)
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("stored %d events, %v", len(stored), err)
 	}

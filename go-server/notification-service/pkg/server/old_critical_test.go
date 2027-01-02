@@ -26,7 +26,7 @@ func oldCriticalEvent(t *testing.T, s *Server) string {
 			t.Fatal(err)
 		}
 	}
-	recent, err := s.eventRepo.List(ctx)
+	recent, _, err := s.eventRepo.Page(ctx, event.PageQuery{Limit: event.DefaultListLimit})
 	if err != nil {
 		t.Fatal(err)
 	}

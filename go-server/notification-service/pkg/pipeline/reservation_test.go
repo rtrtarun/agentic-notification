@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"log/slog"
 	"strings"
 	"sync"
@@ -314,7 +315,7 @@ func TestStandardConcurrentRedeliveryQueuesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, err := repo.List(ctx)
+	all, err := eventtest.All(ctx, repo)
 	if err != nil {
 		t.Fatal(err)
 	}

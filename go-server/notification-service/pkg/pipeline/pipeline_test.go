@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"testing"
 	"time"
 
@@ -60,7 +61,7 @@ func TestPipelineDeliversCriticalEvents(t *testing.T) {
 		t.Fatalf("expected 1 delivery, got %d", len(provider.sent))
 	}
 
-	stored, _ := repo.List(context.Background())
+	stored, _ := eventtest.All(context.Background(), repo)
 	if len(stored) != 1 {
 		t.Fatalf("expected 1 stored event, got %d", len(stored))
 	}
@@ -87,7 +88,7 @@ func TestPipelineQueuesStandardEvents(t *testing.T) {
 		t.Fatalf("expected no delivery for standard event, got %d", len(provider.sent))
 	}
 
-	stored, _ := repo.List(context.Background())
+	stored, _ := eventtest.All(context.Background(), repo)
 	if len(stored) != 1 {
 		t.Fatalf("expected 1 stored event, got %d", len(stored))
 	}
@@ -149,7 +150,7 @@ func TestPipelineMergesDuplicateStandardEvents(t *testing.T) {
 	if first.ThreadID == "" || first.ThreadID != second.ThreadID {
 		t.Fatalf("expected shared thread id, got %q / %q", first.ThreadID, second.ThreadID)
 	}
-	if stored, _ := repo.List(context.Background()); len(stored) != 2 {
+	if stored, _ := eventtest.All(context.Background(), repo); len(stored) != 2 {
 		t.Fatalf("expected both events persisted, got %d", len(stored))
 	}
 }
@@ -181,7 +182,7 @@ func TestPipelineStopsWhenContextCancelled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
-	if stored, _ := repo.List(context.Background()); len(stored) != 0 {
+	if stored, _ := eventtest.All(context.Background(), repo); len(stored) != 0 {
 		t.Fatalf("cancelled request must not persist, got %d events", len(stored))
 	}
 }

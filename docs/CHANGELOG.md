@@ -3,6 +3,12 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Go: analytics and the activity feed read all retained events (milestone 43, phase 43e; finding F10; record: [milestones/milestone-43.md](milestones/milestone-43.md#phase-43e-what-was-built)).
+  - `GET /api/analytics` now uses SQL aggregates over the whole range. Before, it counted only the newest 1,000 events. Response shapes do not change.
+  - `GET /api/activity` reads the newest rows and the events of the newest actions. It no longer reads a fixed window.
+  - The PostgreSQL analytics run in one statement over a materialized CTE.
+  - New `insights.Store` (`MemoryStore`, `PostgresStore`). `event.Repository.List` is removed. No database change.
+  - Critical events keep the class `critical` in every count. A stored override cannot lower it.
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
   - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
   - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"net/http"
 	"slices"
 	"sort"
@@ -48,7 +49,7 @@ func seedReports(t *testing.T, repo event.Repository) {
 func assertReportsMatchTheOldAlgorithm(t *testing.T, s *Server) {
 	t.Helper()
 	ctx := context.Background()
-	all, err := s.eventRepo.List(ctx)
+	all, err := eventtest.All(ctx, s.eventRepo)
 	if err != nil {
 		t.Fatal(err)
 	}

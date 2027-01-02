@@ -79,7 +79,7 @@ func TestInMemoryRepositoryHonoursCancelledContext(t *testing.T) {
 	if err := repo.Save(ctx, Event{ID: "x"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("save: expected context.Canceled, got %v", err)
 	}
-	if _, err := repo.List(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := allEvents(ctx, repo); !errors.Is(err, context.Canceled) {
 		t.Fatalf("list: expected context.Canceled, got %v", err)
 	}
 }

@@ -6,9 +6,15 @@ Read-only analytics and the activity timeline, computed from the notification hi
 - `Service.Activity(ctx, limit)` — arrivals and people's actions merged newest first.
 - `Analyze` and `BuildActivity` are pure functions, so the maths is tested without a store.
 
-It reads through the `Source` interface, which `inbox.Service` satisfies. Nothing here changes an event or a decision.
+It reads through the `Store` interface (`store.go`) and a source of actions, which `inbox.Service` satisfies. Nothing here changes an event or a decision.
 
-Limits: it works over the newest 1000 events (the event store list limit) and the newest actions; it is not a data warehouse.
+## Store (milestone 43e)
+
+- `MemoryStore` gives `Analyze` the visible notifications. It is the reference that PostgreSQL must match.
+- `PostgresStore` computes analytics in SQL over all retained events of one workspace: totals, series, median, top lists. `Recent` and `ByIDs` read the newest rows for the activity feed. It has no table of its own.
+- Every query starts from `inbox.VisibleFrom(tenant)`: it filters the tenant and leaves deleted notifications out.
+- One contract (`storeContract`) runs on memory in `go test` and on PostgreSQL under `-tags integration`. The contract checks that a critical notification keeps its class.
+- Limit: the activity feed reads the newest `limit` rows and the events of the newest `limit` actions. Analytics are not a data warehouse.
 
 ## Tenant feedback report (milestone 40c-1)
 

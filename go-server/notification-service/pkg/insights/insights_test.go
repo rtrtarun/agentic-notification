@@ -173,7 +173,8 @@ func (f fakeSource) RecentActions(context.Context, int) ([]inbox.TrailRow, error
 }
 
 func TestServiceUsesSourceAndPropagatesErrors(t *testing.T) {
-	svc := insights.NewService(fakeSource{items: []inbox.Item{item("a", time.Hour, inbox.LevelHigh, inbox.OutcomeDelivered)}}).
+	src := fakeSource{items: []inbox.Item{item("a", time.Hour, inbox.LevelHigh, inbox.OutcomeDelivered)}}
+	svc := insights.NewService(insights.NewMemoryStore(src), src).
 		WithClock(func() time.Time { return now })
 	a, err := svc.Analytics(context.Background(), insights.Range24h)
 	if err != nil || a.Totals.Events != 1 {
@@ -183,11 +184,61 @@ func TestServiceUsesSourceAndPropagatesErrors(t *testing.T) {
 		t.Fatalf("bogus range error = %v", err)
 	}
 	boom := errors.New("boom")
-	bad := insights.NewService(fakeSource{err: boom})
+	badSrc := fakeSource{err: boom}
+	bad := insights.NewService(insights.NewMemoryStore(badSrc), badSrc)
 	if _, err := bad.Analytics(context.Background(), insights.Range24h); !errors.Is(err, boom) {
 		t.Fatalf("analytics error = %v", err)
 	}
 	if _, err := bad.Activity(context.Background(), 5); !errors.Is(err, boom) {
 		t.Fatalf("activity error = %v", err)
+	}
+}
+
+// An action on an event older than the newest arrivals still shows in the feed, and the feed
+// holds only the newest limit entries.
+func TestActivityReadsTheEventOfAnOldAction(t *testing.T) {
+	src := fakeSource{
+		items: []inbox.Item{
+			item("new", time.Minute, inbox.LevelHigh, inbox.OutcomeDelivered),
+			item("mid", time.Hour, inbox.LevelHigh, inbox.OutcomeDelivered),
+			item("old", 48*time.Hour, inbox.LevelCritical, inbox.OutcomeDelivered),
+		},
+		rows: []inbox.TrailRow{
+			{EventID: "old", TrailEntry: inbox.TrailEntry{Step: "acknowledge", At: now.Add(-30 * time.Second)}},
+			{EventID: "gone", TrailEntry: inbox.TrailEntry{Step: "archive", At: now.Add(-20 * time.Second)}},
+		},
+	}
+	svc := insights.NewService(insights.NewMemoryStore(src), src)
+	got, err := svc.Activity(context.Background(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Newest two entries: the arrival of "new" (-1m) and the action on "old" (-30s). The
+	// action on "gone" is dropped because that notification is not visible.
+	if len(got) != 2 || got[0].Kind != insights.KindAction || got[0].EventID != "old" || got[1].EventID != "new" {
+		t.Fatalf("activity = %+v", got)
+	}
+	if got[0].Priority != inbox.LevelCritical {
+		t.Errorf("the action on a critical event shows priority %q", got[0].Priority)
+	}
+}
+
+// A critical notification with a stored low override shows as critical in the feed, in the
+// arrival and in the action.
+func TestActivityKeepsCriticalClass(t *testing.T) {
+	crit := item("crit", time.Minute, inbox.LevelCritical, inbox.OutcomeDelivered)
+	crit.PriorityOverride = inbox.LevelLow
+	src := fakeSource{
+		items: []inbox.Item{crit},
+		rows:  []inbox.TrailRow{{EventID: "crit", TrailEntry: inbox.TrailEntry{Step: "acknowledge", At: now}}},
+	}
+	got, err := insights.NewService(insights.NewMemoryStore(src), src).Activity(context.Background(), 10)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("activity = %+v, %v", got, err)
+	}
+	for _, e := range got {
+		if e.Priority != inbox.LevelCritical {
+			t.Errorf("%s entry shows priority %q", e.Kind, e.Priority)
+		}
 	}
 }

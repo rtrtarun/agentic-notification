@@ -11,7 +11,7 @@ import (
 func newInsightsServer(t *testing.T) *Server {
 	t.Helper()
 	s := newInboxServer(t)
-	s.insights = insights.NewService(s.inbox)
+	s.insights = insights.NewService(s.initInsightsStore(s.eventRepo), s.inbox)
 	return s
 }
 

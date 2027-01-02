@@ -202,27 +202,6 @@ func (s *Service) Bulk(ctx context.Context, ids []string, a Action) ([]BulkResul
 	return results, nil
 }
 
-// Items returns the visible notifications among the newest event.DefaultListLimit
-// events, archived ones included, newest first, for analytics and activity.
-// Hidden (deleted) notifications are left out.
-func (s *Service) Items(ctx context.Context) ([]Item, error) {
-	events, err := s.events.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	states, err := s.state.All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	records, repeats := join(events, states)
-	items := make([]Item, 0, len(records))
-	for _, rec := range records {
-		items = append(items, itemOf(rec, repeats[rec.Event.ID]))
-	}
-	sortItems(items, SortNewest)
-	return items, nil
-}
-
 // RecentActions returns the newest user actions across all notifications.
 func (s *Service) RecentActions(ctx context.Context, limit int) ([]TrailRow, error) {
 	return s.state.RecentTrail(ctx, limit)

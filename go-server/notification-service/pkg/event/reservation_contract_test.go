@@ -10,7 +10,7 @@ import (
 // reservationStore is the store behaviour the critical path relies on.
 type reservationStore interface {
 	Save(ctx context.Context, evt Event) error
-	List(ctx context.Context) ([]Event, error)
+	Page(ctx context.Context, q PageQuery) ([]Event, bool, error)
 	Lookup(ctx context.Context, id string) (ReservationState, error)
 	Reserve(ctx context.Context, evt Event, lease time.Duration) error
 	Complete(ctx context.Context, evt Event) error
@@ -62,7 +62,7 @@ func reservationContract(t *testing.T, s reservationStore, prefix string) {
 	}
 	stored := func(t *testing.T, id string) Event {
 		t.Helper()
-		all, err := s.List(ctx)
+		all, err := allEvents(ctx, s)
 		must(t, err)
 		for _, e := range all {
 			if e.ID == id {

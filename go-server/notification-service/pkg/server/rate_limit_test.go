@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -180,7 +181,7 @@ func TestALimitedRequestIsNeverReadStoredDedupedOrBudgeted(t *testing.T) {
 		wantLimited(t, rr, "60")
 	}
 	wantLimited(t, call(s, http.MethodPost, "/api/events", second, withKey), "60")
-	stored, err := s.eventRepo.List(context.Background())
+	stored, err := eventtest.All(context.Background(), s.eventRepo)
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("stored %d events, %v; want only the first", len(stored), err)
 	}

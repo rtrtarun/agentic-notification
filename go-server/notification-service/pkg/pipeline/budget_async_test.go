@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"io"
 	"log/slog"
 	"strings"
@@ -61,7 +62,7 @@ var standardToSlack = map[string][]string{"standard": {delivery.ChannelSlack}}
 
 func stored(t *testing.T, repo *event.InMemoryRepository, id string) event.Event {
 	t.Helper()
-	all, err := repo.List(context.Background())
+	all, err := eventtest.All(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}

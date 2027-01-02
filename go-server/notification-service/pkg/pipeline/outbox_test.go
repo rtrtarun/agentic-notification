@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"testing"
 	"time"
 
@@ -116,7 +117,7 @@ func TestOutboxFailureNeverFailsOrLosesTheEvent(t *testing.T) {
 	if _, err := p.Handle(context.Background(), event.Event{ID: "c1", Source: "github", EventType: "security_advisory"}); err != nil {
 		t.Fatalf("a log outage must not fail a critical event: %v", err)
 	}
-	if stored, _ := repo.List(context.Background()); len(stored) != 2 {
+	if stored, _ := eventtest.All(context.Background(), repo); len(stored) != 2 {
 		t.Fatalf("stored %d events", len(stored))
 	}
 }

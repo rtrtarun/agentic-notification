@@ -263,7 +263,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 	inboxState := s.initInboxRepository()
 	s.inboxState = inboxState
 	s.inbox = inbox.NewService(eventRepo, inboxState, s.initInboxStore(eventRepo, inboxState))
-	s.insights = insights.NewService(s.inbox)
+	s.insights = insights.NewService(s.initInsightsStore(eventRepo), s.inbox)
 	s.agents = agents.NewService(s.initAgentStore(), eventRepo, time.Now)
 	s.orgs = orgs.NewService(s.initOrgStore(), time.Now, s.cfg.HostedMode)
 	s.initOpenSignup()
@@ -469,6 +469,14 @@ func (s *Server) initInboxStore(events event.Repository, state inbox.Repository)
 		return inbox.NewMemoryStore(mem, state)
 	}
 	return inbox.NewPostgresStore(s.sqlDB)
+}
+
+// initInsightsStore computes analytics in SQL, or in memory when the events are kept there.
+func (s *Server) initInsightsStore(events event.Repository) insights.Store {
+	if mem, ok := events.(*event.InMemoryRepository); ok {
+		return insights.NewMemoryStore(inbox.NewMemoryStore(mem, s.inboxState))
+	}
+	return insights.NewPostgresStore(s.sqlDB)
 }
 
 // initOrgStore keeps hosted workspaces in PostgreSQL when there is a database, otherwise in memory.

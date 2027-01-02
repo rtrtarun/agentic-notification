@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -208,7 +209,7 @@ func TestWebhookDistinctDeliveriesAreBothProcessed(t *testing.T) {
 	if a.Code != http.StatusAccepted || b.Code != http.StatusAccepted {
 		t.Fatalf("statuses = %d, %d", a.Code, b.Code)
 	}
-	if stored, _ := h.repo.List(context.Background()); len(stored) != 2 {
+	if stored, _ := eventtest.All(context.Background(), h.repo); len(stored) != 2 {
 		t.Fatalf("expected 2 stored events, got %d", len(stored))
 	}
 }
@@ -222,7 +223,7 @@ func TestWebhookWithoutDeliveryIDGetsUniqueIDs(t *testing.T) {
 			t.Fatalf("status = %d", rr.Code)
 		}
 	}
-	stored, _ := h.repo.List(context.Background())
+	stored, _ := eventtest.All(context.Background(), h.repo)
 	for _, e := range stored {
 		if seen[e.ID] {
 			t.Fatalf("duplicate event id %s", e.ID)
@@ -247,7 +248,7 @@ func TestWebhookRejectsInvalidEventType(t *testing.T) {
 func TestWebhookReplacesUnsafeDeliveryID(t *testing.T) {
 	h := newWebhookHarness(nil)
 	h.post("star", "bad id with spaces\r\n", `{}`)
-	stored, _ := h.repo.List(context.Background())
+	stored, _ := eventtest.All(context.Background(), h.repo)
 	if len(stored) != 1 || strings.ContainsAny(stored[0].ID, " \r\n") {
 		t.Fatalf("unsafe delivery id leaked into event id: %+v", stored)
 	}
@@ -268,7 +269,7 @@ func TestWebhookBodyIsDecodedOnceFromVerifiedBytes(t *testing.T) {
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("status = %d", rr.Code)
 	}
-	stored, _ := h.repo.List(context.Background())
+	stored, _ := eventtest.All(context.Background(), h.repo)
 	if stored[0].Repository != "o/r" {
 		t.Fatalf("repository = %q", stored[0].Repository)
 	}

@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"github.com/agentpulse/notification-service/pkg/event/eventtest"
 	"reflect"
 	"slices"
 	"strconv"
@@ -131,7 +132,7 @@ func TestCriticalEventIsUnchangedByTheRecorder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		stored, _ := repo.List(context.Background())
+		stored, _ := eventtest.All(context.Background(), repo)
 		for i := range stored {
 			stored[i].CreatedAt = time.Time{}
 		}

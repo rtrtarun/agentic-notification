@@ -53,20 +53,22 @@ func ParseRange(s string) (Range, error) {
 	return r, nil
 }
 
-// Source is what insights read. *inbox.Service satisfies it.
-type Source interface {
-	Items(ctx context.Context) ([]inbox.Item, error)
+// ActionSource gives the newest actions of people. *inbox.Service satisfies it.
+type ActionSource interface {
 	RecentActions(ctx context.Context, limit int) ([]inbox.TrailRow, error)
 }
 
-// Service computes analytics and the activity feed.
+// Service computes analytics and the activity feed. Analytics come from the Store, which
+// counts over the whole range; the activity feed reads only the newest rows.
 type Service struct {
-	src Source
-	now func() time.Time
+	store   Store
+	actions ActionSource
+	now     func() time.Time
 }
 
-func NewService(src Source) *Service {
-	return &Service{src: src, now: func() time.Time { return time.Now().UTC() }}
+// NewService builds the service over a Store and the source of people's actions.
+func NewService(store Store, actions ActionSource) *Service {
+	return &Service{store: store, actions: actions, now: func() time.Time { return time.Now().UTC() }}
 }
 
 // WithClock replaces the clock; for tests.
@@ -141,11 +143,7 @@ func (s *Service) Analytics(ctx context.Context, r Range) (Analytics, error) {
 	if _, ok := specs[r]; !ok {
 		return Analytics{}, ErrInvalidRange
 	}
-	items, err := s.src.Items(ctx)
-	if err != nil {
-		return Analytics{}, err
-	}
-	return Analyze(items, s.now(), r), nil
+	return s.store.Analytics(ctx, r, s.now())
 }
 
 // Analyze is the pure computation behind Analytics.
@@ -307,24 +305,49 @@ func ParseLimit(n int) (int, error) {
 
 // Activity merges arrivals and people's actions into one newest-first timeline.
 func (s *Service) Activity(ctx context.Context, limit int) ([]Entry, error) {
-	items, err := s.src.Items(ctx)
+	items, err := s.store.Recent(ctx, limit)
 	if err != nil {
 		return nil, err
 	}
-	actions, err := s.src.RecentActions(ctx, limit)
+	actions, err := s.actions.RecentActions(ctx, limit)
 	if err != nil {
 		return nil, err
 	}
-	return BuildActivity(items, actions, limit), nil
+	// An action can belong to an event older than the newest arrivals. Read those events by id.
+	known := make(map[string]bool, len(items))
+	for _, it := range items {
+		known[it.ID] = true
+	}
+	var missing []string
+	for _, a := range actions {
+		if !known[a.EventID] {
+			known[a.EventID] = true
+			missing = append(missing, a.EventID)
+		}
+	}
+	older := []inbox.Item{}
+	if len(missing) > 0 {
+		if older, err = s.store.ByIDs(ctx, missing); err != nil {
+			return nil, err
+		}
+	}
+	return buildActivity(items, append(append([]inbox.Item{}, items...), older...), actions, limit), nil
 }
 
 // BuildActivity is the pure merge behind Activity. Actions on notifications that
 // are no longer visible are dropped, since there is nothing left to describe.
 func BuildActivity(items []inbox.Item, actions []inbox.TrailRow, limit int) []Entry {
-	byID := make(map[string]inbox.Item, len(items))
-	for _, it := range items {
+	return buildActivity(items, items, actions, limit)
+}
+
+// buildActivity makes one "received" entry for each of arrivals, and one "action" entry for
+// each action whose notification is among known.
+func buildActivity(arrivals, known []inbox.Item, actions []inbox.TrailRow, limit int) []Entry {
+	byID := make(map[string]inbox.Item, len(known))
+	for _, it := range known {
 		byID[it.ID] = it
 	}
+	items := arrivals
 	entries := make([]Entry, 0, len(items)+len(actions))
 	for _, it := range items {
 		e := base(it)
