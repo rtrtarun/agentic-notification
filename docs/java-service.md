@@ -79,7 +79,6 @@ Password reset and email verification (milestone 47a) are Go only until phase 47
 
 ## Open items
 
-- **No inbound rate limit (milestone 45e).** The Go service answers `429` over `RATE_LIMIT_PER_MINUTE`. The Java service does not read this setting. Contract file 33 is Go only until then.
 - **A Redis that hangs delays `critical` events (found 2026-12-27).** Java runs the dedup check before the inline send (`Pipeline.java`). The Redis timeout is 2 seconds (`JedisKeyStore.java`). Thus a Redis that does not answer can delay a `critical` event by 2 seconds or more. Go has a limit of 250 ms. The Java fix needs its own change.
 
 ## Architecture
@@ -143,14 +142,14 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Offline (milestone 43a): **538 tests, 5 skipped, 91.8 percent of lines**.
 - With PostgreSQL 16 and Redis 7 (milestone 43a): **578 tests, none skipped, 95.4 percent of lines**.
 - Offline (milestone 45f): **508 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.5 percent of lines.
-- Offline (milestone 41d): **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
+- Offline (milestone 45e): **706 tests, 6 skipped**, 91.9 percent of lines. Earlier: (milestone 41d) **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (31 cases): a purge that never ends and a collector that never answers do not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 39 files: 26 run and 13 are skipped.
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 39 files: 27 run and 12 are skipped.
   - Files marked `"goOnly": true` are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`). A Go-only file never fails Java's build, and it never goes unnoticed.
-  - The skipped files are 19 to 27 (the `/v1` tenant API, milestone 40), 33 (rate limits, until milestone 45e), 34 and 35 (password reset, until phase 47b) and 37 (the agent registry, milestone 50b).
+  - The skipped files are 19 to 27 (the `/v1` tenant API, milestone 40), 34 and 35 (password reset, until phase 47b) and 37 (the agent registry, milestone 50b).
   - Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog).
-  - A step with `"goOnly": true` is also reported as skipped. One step has it: the console preferences step in file 13.
+  - A step with `"goOnly": true` is also reported as skipped. Eight steps have it: the console preferences step in file 13, and the seven `/v1` steps of file 33 (Java has no `/v1/`).
 - The Java contract suite cannot run against a managed database yet. Its runner cannot give each file an empty store on a running service.
 - CI: the `java-service` job is green on PR #20 (39a) and PR #21 (39b).
 

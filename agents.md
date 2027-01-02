@@ -192,7 +192,6 @@ curl -s -X POST localhost:8080/notify -H "X-API-Key: local-dev-key" \
   - the inbox;
   - the `/v1` tenant API and the agent registry (milestone 50b, file 37);
   - password reset and email verification (milestone 47a; Java parity in milestone 47b);
-  - the inbound rate limit (milestone 45e);
   - CORS: a console on another site cannot call the API from a browser;
   - `/docs` and `/openapi.json`.
 - **Owner's machine:** Windows 11, PowerShell and Git Bash, VS Code. No local JDK. Docker Desktop must be started by hand.

@@ -4,7 +4,7 @@ Plan: [milestone-45-plan.md](milestone-45-plan.md). The owner approved the plan 
 
 Each phase has its own pull request against `master`. Each phase stops for review.
 
-**State (2026-12-28): 45a, 45b, 45d, 45f, 45g and 45h are merged. The live move of 45h is an owner action. 45c is built and awaits review.** See the table for the other phases.
+**State (2027-01-02): 45a, 45b, 45d, 45f, 45g and 45h are merged. The live move of 45h is an owner action. 45c and 45e are built and await review.** See the table for the other phases.
 
 | Finding | Phase | Scope | Services | Status |
 |---|---|---|---|---|
@@ -12,7 +12,7 @@ Each phase has its own pull request against `master`. Each phase stops for revie
 | F2 | 45b | The same | Java | merged (PR #92) |
 | F11 | 45c | `TRUSTED_PROXY` | Go and Java | built, awaiting review |
 | F1 | 45d | Inbound rate limits and a new contract file | Go | merged |
-| F1 | 45e | Inbound rate limits | Java | not started |
+| F1 | 45e | Inbound rate limits | Java | built, awaiting review |
 | F6 | 45f | Connect to the address that was checked | Java | merged |
 | L1 | 45g | Secret management | Both, compose, k8s, docs | merged (PR #101) |
 | F12 | 45h | Console and API on one site | Docs, Pages workflow, a start-up warning | merged (PR #90); not deployed |
@@ -456,6 +456,59 @@ Result: `mvn clean verify` passes with 508 tests and 5 skipped. Line coverage is
 ### Not verified
 - The PostgreSQL and Redis tests. This phase changes no store.
 - A post to a real Slack or Teams webhook. Do one channel test after the deployment.
+
+## Phase 45e: inbound rate limits (Java)
+
+### What was built
+- **`application/RateLimiter`.** Token buckets with an injected `Clock`. It has the same rules as `pkg/ratelimit` in Go. A bucket holds one minute of requests and refills continuously. The limiter holds a maximum of 10,000 buckets, and it removes full buckets first. One lock guards the map. The work under the lock does no I/O.
+- **Setting `RATE_LIMIT_PER_MINUTE`.** Default `600`, `0` turns the limit off, maximum `1000000`. A bad value stops the start. It has the same name and range as in Go.
+- **Placement.** `ApiSupport.allowed` runs after authentication. On the agent routes, the body is not read yet. The webhook reads the body for the signature check first, so the limiter runs after the signature check and the body read (`HttpApi.webhook`). The limiter itself never looks at the body. The handlers are `HttpApi.webhook`, `AgentApi.events` (both `GET` and `POST`), `AgentApi.traces`, `NotifyApi` and `McpApi`.
+- **Groups and callers.** The groups are `webhook`, `events`, `notify`, `mcp` and `traces`. The key is `<group>|<caller>`. The callers are `service`, `user:<id>`, `github` and `anonymous`. Java has no `/v1/`, so it has no `v1-notify` and no `v1-writes` group.
+- **Answer.** `429`, `Retry-After` in seconds (rounded up) and the body `{"error":"rate limit exceeded"}`. It is the same as in Go.
+- **Log.** One info line for each bucket each minute, with `route` (the group) and `principal_kind`. It has no key and no address. Java has no metric for it (milestone 42 has no counter for this).
+- **Not limited.** `/health`, `/healthz`, `/metrics`, `/events` (the console list) and the sign-in routes.
+
+### Critical events
+- The limiter reads only the caller. It does not look at the body. Thus it cannot treat a critical event differently.
+- A refused request was not processed. The service stores, merges, budgets and holds nothing.
+- Each group has its own bucket. A flood on `/api/events` does not stop the GitHub webhook.
+- A caller over its own limit gets `429` for a critical event too (owner decision, question F1-5).
+
+### Open owner question: a shared bucket (F1-6)
+- All agents that share one API key share one bucket for each route group (`group|service`). The `github` webhook bucket is shared by all sources.
+- One runaway caller can thus cause a `429` for the critical alert of another caller. Question F1-5 covers only a caller over its own limit.
+- Options: key the bucket by agent or by source, or exempt the critical routes.
+- This risk is the same in Go. No code changed. The owner decides.
+
+### Contract
+- File `33-rate-limits.json` now runs in both services. The file-level `goOnly` is removed.
+- The seven `/v1` steps at the end of the file have `"goOnly": true`. Go replays them, and Java reports them as skipped.
+- Java's runner supports the header value `"*"`. It already had `env` and `headers`.
+
+### Differences from the Go service
+- Java has no `/v1/` groups (see above).
+- Java has no metric `http_rate_limited_total`.
+- On `/api/events`, the limiter runs before the `405` answer, as in Go. A `GET` is authenticated twice, because the list handler authenticates too. This costs one extra session lookup.
+
+### Database changes
+None.
+
+### Tests
+- `RateLimiterTest` (10): burst, continuous refill, a refused request takes no token, rounding of `Retry-After`, one bucket per key, one report each minute, the bucket cap, full buckets first, 16 threads, a bad limit.
+- `RateLimitApiTest` (13): every group answers `429`, the exact `Retry-After`, `401` before `429`, `/health` and `/metrics` never limited, `/events` not limited, own bucket for each group, the webhook after the signature check, no body read and nothing stored or sent, `0` turns the limit off, and the setting check.
+- `RateLimitApiTest` (3 more tests, added after the guard review): `criticalEventWithinItsLimitIsDeliveredInlineDuringAFlood`, `criticalEventOnItsLastTokenIsDeliveredInlineOnEveryIngestRoute` and `refusedCriticalEventIsDeliveredOnRetryAfterTheWait`.
+- `SacredInvariantTest.aFloodOnAgentEventsDoesNotStopACriticalWebhook`: a flood on `/api/events` gets `429`. The critical webhook answers `202` and is sent inline. The classifier is not called for it.
+- `ContractTest`: file 33 passes in Java.
+
+Results:
+- `mvn -B clean verify` in Docker, with no database: 706 tests, 0 failures, 6 skipped, 91.9 percent of lines. The coverage gate passes.
+- Not run: the PostgreSQL and Redis tests. This phase changes no store. CI runs them.
+
+### Review checklist
+- [ ] The default of 600 is correct for your senders.
+- [ ] A critical webhook is `sent` while `/api/events` is over its limit.
+- [ ] No log line has a key, an email address or a path id.
+- [ ] Java has no DDL in `src/main`.
 
 ## Phase 45h: console and API on one site (F12)
 

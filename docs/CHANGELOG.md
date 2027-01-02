@@ -3,6 +3,13 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 45, phase 45e: the Java service has inbound rate limits (`feature/m45e-java-rate-limits`; record: [milestones/milestone-45.md](milestones/milestone-45.md)).
+  - Java reads `RATE_LIMIT_PER_MINUTE` (default 600, `0` turns it off). A caller that uses its bucket gets `429` with `Retry-After` and `{"error":"rate limit exceeded"}`, as in Go.
+  - The limit covers `/webhooks/github`, `/api/events`, `/notify`, `/api/mcp` and `/api/traces`. Each group has its own bucket. A wrong key is still `401`.
+  - Contract file `33-rate-limits.json` now runs in both services. Its seven `/v1` steps are marked `goOnly`, because Java has no `/v1/`. The Java runner supports the header value `"*"`.
+  - `critical` events: the limiter reads only the caller, so it does not change a critical event. A test proves that a flood on `/api/events` does not stop a critical webhook.
+  - Gaps: Java has no `/v1/` groups and no `http_rate_limited_total` metric. No schema change.
+  - After the `critical-invariant-guard` review: three more tests prove the inline send during a flood, on the last token of each route, and on the retry after `Retry-After`. The comments and docs now say that the webhook limit runs after the signature check and the body read. The owner question F1-6 (a shared bucket for all callers of one key) is in `milestone-45.md`.
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
   - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
   - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.

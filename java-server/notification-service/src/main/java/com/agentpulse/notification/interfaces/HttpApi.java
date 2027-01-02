@@ -83,7 +83,7 @@ public final class HttpApi {
         this.config = config;
         this.pipeline = pipeline;
         this.events = events;
-        this.api = new ApiSupport(config).withAccounts(accounts);
+        this.api = new ApiSupport(config).withClock(clock).withAccounts(accounts);
         this.insights = new InsightsApi(api, null);
         this.auth = accounts == null ? null : new AuthApi(api, accounts);
         this.notify = new NotifyApi(api, notifyService, () -> metrics.notificationAccepted());
@@ -102,7 +102,7 @@ public final class HttpApi {
         this.config = config;
         this.pipeline = pipeline;
         this.events = events;
-        this.api = new ApiSupport(config).withAccounts(accounts);
+        this.api = new ApiSupport(config).withClock(clock).withAccounts(accounts);
         this.insights = new InsightsApi(api, null);
         this.auth = accounts == null ? null : new AuthApi(api, accounts);
         this.notify = new NotifyApi(api, notifyService, () -> metrics.notificationAccepted());
@@ -260,6 +260,9 @@ public final class HttpApi {
         if (!secret.isEmpty() && !Signature.valid(secret, body, x.getRequestHeaders().getFirst("X-Hub-Signature-256"))) {
             LOG.warn("rejected webhook with invalid signature remote={}", api.remoteForLog(x));
             api.error(x, 401, "invalid signature");
+            return;
+        }
+        if (!api.allowed(x, null, ApiSupport.GROUP_WEBHOOK)) {
             return;
         }
         if (!"POST".equals(x.getRequestMethod())) {

@@ -72,8 +72,13 @@ public record Config(
         String authSignup,
         Sso sso,
         String appVersion,
-        List<IpRange> trustedProxies) {
+        List<IpRange> trustedProxies,
+        int rateLimitPerMinute) {
 
+    /** The default of RATE_LIMIT_PER_MINUTE, as in Go. 0 turns the limit off. */
+    public static final int DEFAULT_RATE_LIMIT_PER_MINUTE = 600;
+    /** The largest value of RATE_LIMIT_PER_MINUTE, as in Go. */
+    public static final int MAX_RATE_LIMIT_PER_MINUTE = 1_000_000;
     public static final int DEFAULT_PORT = 8080;
     public static final long DEFAULT_MAX_BODY_BYTES = 1L << 20;
     public static final int DEFAULT_SMTP_PORT = 587;
@@ -276,7 +281,8 @@ public record Config(
                 choice(env, "AUTH_SIGNUP", "off", "off", "approval"),
                 sso(env),
                 text(env, "APP_VERSION").isEmpty() ? "dev" : text(env, "APP_VERSION"),
-                IpRange.parseList(text(env, "TRUSTED_PROXY")));
+                IpRange.parseList(text(env, "TRUSTED_PROXY")),
+                intValue(env, "RATE_LIMIT_PER_MINUTE", DEFAULT_RATE_LIMIT_PER_MINUTE, 0, MAX_RATE_LIMIT_PER_MINUTE));
     }
 
     /**

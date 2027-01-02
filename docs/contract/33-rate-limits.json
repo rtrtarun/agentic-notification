@@ -1,6 +1,5 @@
 {
   "name": "inbound rate limits: 429 with Retry-After per route group, and a critical event within its limit is sent (milestone 45d)",
-  "goOnly": true,
   "env": {"RATE_LIMIT_PER_MINUTE": "2"},
   "steps": [
     {"name": "health is never limited (1)", "request": {"method": "GET", "path": "/health"}, "expect": {"status": 200}},
@@ -26,12 +25,12 @@
     {"name": "first MCP ping", "request": {"method": "POST", "path": "/api/mcp", "headers": {"X-API-Key": "contract-key"}, "body": {"jsonrpc": "2.0", "id": 1, "method": "ping"}}, "expect": {"status": 200}},
     {"name": "second MCP ping", "request": {"method": "POST", "path": "/api/mcp", "headers": {"X-API-Key": "contract-key"}, "body": {"jsonrpc": "2.0", "id": 1, "method": "ping"}}, "expect": {"status": 200}},
     {"name": "third MCP ping is limited", "request": {"method": "POST", "path": "/api/mcp", "headers": {"X-API-Key": "contract-key"}, "body": {"jsonrpc": "2.0", "id": 1, "method": "ping"}}, "expect": {"status": 429, "headers": {"Retry-After": "*"}, "json": {"error": "rate limit exceeded"}}},
-    {"name": "first /v1/notify passes the limit", "request": {"method": "POST", "path": "/v1/notify", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 400}},
-    {"name": "second /v1/notify passes the limit", "request": {"method": "POST", "path": "/v1/notify", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 400}},
-    {"name": "third /v1/notify is limited", "request": {"method": "POST", "path": "/v1/notify", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 429, "headers": {"Retry-After": "*"}, "json": {"error": "rate limit exceeded"}}},
-    {"name": "first /v1 write passes the limit", "request": {"method": "POST", "path": "/v1/feedback", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 400}},
-    {"name": "second /v1 write, on another route, passes the limit", "request": {"method": "POST", "path": "/v1/rules", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 400}},
-    {"name": "third /v1 write is limited", "request": {"method": "POST", "path": "/v1/feedback", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 429, "headers": {"Retry-After": "*"}, "json": {"error": "rate limit exceeded"}}},
-    {"name": "reads of /v1 are not limited", "request": {"method": "GET", "path": "/v1/rules?tenantId=acme", "headers": {"X-API-Key": "contract-key"}}, "expect": {"status": 200}}
+    {"goOnly": true, "name": "first /v1/notify passes the limit", "request": {"method": "POST", "path": "/v1/notify", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 400}},
+    {"goOnly": true, "name": "second /v1/notify passes the limit", "request": {"method": "POST", "path": "/v1/notify", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 400}},
+    {"goOnly": true, "name": "third /v1/notify is limited", "request": {"method": "POST", "path": "/v1/notify", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 429, "headers": {"Retry-After": "*"}, "json": {"error": "rate limit exceeded"}}},
+    {"goOnly": true, "name": "first /v1 write passes the limit", "request": {"method": "POST", "path": "/v1/feedback", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 400}},
+    {"goOnly": true, "name": "second /v1 write, on another route, passes the limit", "request": {"method": "POST", "path": "/v1/rules", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 400}},
+    {"goOnly": true, "name": "third /v1 write is limited", "request": {"method": "POST", "path": "/v1/feedback", "headers": {"X-API-Key": "contract-key"}, "body": {}}, "expect": {"status": 429, "headers": {"Retry-After": "*"}, "json": {"error": "rate limit exceeded"}}},
+    {"goOnly": true, "name": "reads of /v1 are not limited", "request": {"method": "GET", "path": "/v1/rules?tenantId=acme", "headers": {"X-API-Key": "contract-key"}}, "expect": {"status": 200}}
   ]
 }

@@ -28,7 +28,8 @@ final class NotifyApi {
     }
 
     void handle(HttpExchange x) throws IOException {
-        if (!api.authorised(x)) {
+        ApiSupport.Principal who = api.authenticate(x);
+        if (who == null || !api.allowed(x, who, ApiSupport.GROUP_NOTIFY)) {
             return;
         }
         if (!"POST".equals(x.getRequestMethod())) {

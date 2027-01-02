@@ -57,21 +57,19 @@ final class AgentApi {
 
     /** {@code span} is the request's span context; a published step becomes its child. */
     void events(HttpExchange x, Telemetry.SpanContext span) throws IOException {
+        // Authentication first, so a wrong key is a 401 and uses no token. Then the limit, before any body is read.
+        ApiSupport.Principal who = api.authenticate(x);
+        if (who == null || !api.allowed(x, who, ApiSupport.GROUP_EVENTS)) {
+            return;
+        }
         switch (x.getRequestMethod()) {
             case "GET" -> listEvents.handle(x);
             case "POST" -> publish(x, span);
-            default -> {
-                if (api.authorised(x)) {
-                    api.error(x, 405, "method not allowed");
-                }
-            }
+            default -> api.error(x, 405, "method not allowed");
         }
     }
 
     private void publish(HttpExchange x, Telemetry.SpanContext span) throws IOException {
-        if (!api.authorised(x)) {
-            return;
-        }
         Optional<JsonNode> body = api.readJson(x);
         if (body.isEmpty()) {
             return;
@@ -114,7 +112,8 @@ final class AgentApi {
     }
 
     void traces(HttpExchange x) throws IOException {
-        if (!api.authorised(x)) {
+        ApiSupport.Principal who = api.authenticate(x);
+        if (who == null || !api.allowed(x, who, ApiSupport.GROUP_TRACES)) {
             return;
         }
         if (!"GET".equals(x.getRequestMethod())) {

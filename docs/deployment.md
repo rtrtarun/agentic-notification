@@ -421,7 +421,7 @@ Everything in the earlier steps, as one checklist for going live at `https://rtr
 | | `GITHUB_WEBHOOK_SECRET` | Random secret, identical to the one in the GitHub webhook |
 | | `CORS_ALLOWED_ORIGINS` | `https://rtrtarun.github.io` (origin only, no path, no trailing slash) |
 | | `ALLOW_UNAUTHENTICATED_API`, `ALLOW_UNSIGNED_WEBHOOKS` | Leave unset |
-| | `RATE_LIMIT_PER_MINUTE` | Go only. Keep the default `600`. After an upgrade, the limit is on. A sender that needs more gets `429` |
+| | `RATE_LIMIT_PER_MINUTE` | Go and Java. Keep the default `600`. After an upgrade, the limit is on. A sender that needs more gets `429` |
 | | `TRUSTED_PROXY` | The narrowest range of your proxy. Leave it unset until you know the range. See [Trusted proxy](#trusted-proxy) |
 | Data | `DATABASE_URL` | `postgres://user:pass@host:5432/db?sslmode=verify-full`. Java needs one more parameter; see [Managed PostgreSQL and Redis](#managed-postgresql-and-redis-milestone-49a) |
 | | `REDIS_URL` | `rediss://default:pass@host:6379`; shared deduplication across replicas |
@@ -726,7 +726,7 @@ One concrete path through "Order of work". Dashboard labels change; match by mea
 
 **Warning (finding MS5, milestone 49a).** Version 0.40.0 cannot write `JSONB` values with `binary_parameters=yes`. Rules, preferences, digests and learning fail to save. The fix is not released yet. Use the direct host. The pooled host is not supported until the fix is merged and tested with `LIVE_POOLED=1`.
 
-If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). The Go service limits inbound requests with `RATE_LIMIT_PER_MINUTE` (default 600 for each caller and route group). The Java service has no limit yet (milestone 45e). Keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
+If Slack is not configured a critical delivery can fail and answer 500; that is the designed behaviour (the sender retries). Both services limit inbound requests with `RATE_LIMIT_PER_MINUTE` (default 600 for each caller and route group). The Java service has the same limit since milestone 45e, but it has no `/v1/` routes to limit. Keep `API_KEY` private. Fly.io, Railway or a VM with Docker take the same image and variables.
 
 ## The Java service
 Image: `ghcr.io/rtrtarun/agentic-notification/notification-service-java` (published with every release, tagged like the Go image), or built from `java-server/notification-service/Dockerfile`; Compose service `java-notification-service` on port 8081.
