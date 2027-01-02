@@ -232,21 +232,25 @@ func (s *Service) LoginFederated(ctx context.Context, issuer, subject, email str
 			return "", Session{}, User{}, err
 		}
 		// A password on the account can belong to a different person who used this address.
-		// The order is fixed: remove the password, end the sessions, then link.
+		// The order is fixed: remove the password, end the sessions, then link. The sessions always end, also
+		// without a password: a stopped earlier link can have removed the password and not ended the sessions.
 		hadPassword := u.PasswordHash != ""
 		if hadPassword {
 			if err = s.store.SetPassword(ctx, u.ID, ""); err != nil {
+				s.audit(ctx, u.Email, "sso.link_failed", u.ID, ip, "password removal failed")
 				return "", Session{}, User{}, fmt.Errorf("remove password before link: %w", err)
 			}
 			u.PasswordHash = ""
-			if err = s.store.DeleteUserSessions(ctx, u.ID); err != nil {
-				return "", Session{}, User{}, fmt.Errorf("end sessions before link: %w", err)
-			}
+		}
+		if err = s.store.DeleteUserSessions(ctx, u.ID); err != nil {
+			s.audit(ctx, u.Email, "sso.link_failed", u.ID, ip, "session end failed")
+			return "", Session{}, User{}, fmt.Errorf("end sessions before link: %w", err)
 		}
 		if err = s.store.LinkIdentity(ctx, u.ID, issuer, subject); err != nil {
+			s.audit(ctx, u.Email, "sso.link_failed", u.ID, ip, "link failed")
 			return "", Session{}, User{}, err
 		}
-		detail := "identity provider linked"
+		detail := "identity provider linked; sessions ended"
 		if hadPassword {
 			detail = "identity provider linked; password removed and sessions ended"
 		}

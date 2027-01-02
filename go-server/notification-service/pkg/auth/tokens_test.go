@@ -513,3 +513,29 @@ func mustHash(t *testing.T, password string) string {
 	}
 	return hash
 }
+
+func TestAResetAfterTheLinkDoesNotRestorePasswordSignIn(t *testing.T) {
+	f := newMailFixture(t, false)
+	ctx := context.Background()
+	if err := f.store.CreateUser(ctx, User{ID: "u1", Email: "back@corp.com", Role: RoleMember, Status: StatusActive, PasswordHash: mustHash(t, goodPass)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := f.s.LoginFederated(ctx, "https://idp", "sub-back", "back@corp.com", true, "", nil, "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.RequestReset(ctx, "back@corp.com", "ip"); err != nil {
+		t.Fatal(err)
+	}
+	// An account without a password cannot reset (canReset), so no mail goes out.
+	if mails := f.flush(t); len(mails) != 0 {
+		t.Fatalf("mails = %d, want 0", len(mails))
+	}
+	// An admin can set a password again.
+	newPass := "a new password after the link"
+	if _, err := f.s.UpdateUser(ctx, "admin", "u1", UserPatch{Password: &newPass}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := f.s.Login(ctx, "back@corp.com", newPass, "ip"); err != nil {
+		t.Fatalf("password sign-in must work after an admin sets a password: %v", err)
+	}
+}

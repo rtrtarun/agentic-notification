@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -147,5 +148,70 @@ class FederatedLoginTest {
 
         accounts.withSignup(true).signUp("wait@corp.com", "", "a long test password", "1.2.3.4");
         refused("s5", "wait@corp.com", CORP);
+    }
+
+    /** A store that fails the first {@code times} calls of one method and otherwise acts like {@code base}. */
+    private static Accounts.Store failing(Accounts.Store base, String name, int times) {
+        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(times);
+        return (Accounts.Store) java.lang.reflect.Proxy.newProxyInstance(
+                Accounts.Store.class.getClassLoader(), new Class<?>[] {Accounts.Store.class}, (proxy, method, args) -> {
+                    if (name.equals(method.getName()) && left.getAndDecrement() > 0) {
+                        throw new IllegalStateException("store down");
+                    }
+                    try {
+                        return method.invoke(base, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+    }
+
+    @Test
+    void aFailedSessionEndAfterPasswordRemovalStillEndsSessionsOnTheRetry() {
+        MemoryAccountStore base = new MemoryAccountStore();
+        Accounts.Service svc = new Accounts.Service(failing(base, "deleteUserSessions", 1), Duration.ofHours(1), Clock.systemUTC());
+        svc.createUser("system", "dee@corp.com", "Dee", Accounts.ROLE_MEMBER, "a long test password");
+        Accounts.Login before = svc.login("dee@corp.com", "a long test password", "1.2.3.4");
+        assertThrows(IllegalStateException.class,
+                () -> svc.loginFederated("https://idp", "sdee", "dee@corp.com", true, "", CORP, "1.2.3.4"));
+        assertTrue(base.userByIdentity("https://idp", "sdee").isEmpty());
+        svc.loginFederated("https://idp", "sdee", "dee@corp.com", true, "", CORP, "1.2.3.4");
+        assertTrue(svc.authenticate(before.token()).isEmpty(), "the old session must end on the retry");
+    }
+
+    @Test
+    void theLinkEndsSessionsEvenWhenTheAccountHasNoPassword() {
+        Accounts.User eve = accounts.createUser("system", "eve@corp.com", "Eve", Accounts.ROLE_MEMBER, "a long test password");
+        Accounts.Login before = accounts.login("eve@corp.com", "a long test password", "1.2.3.4");
+        store.clearPassword(eve.id()); // the state after a stopped link
+        login("seve", "eve@corp.com", CORP);
+        assertTrue(accounts.authenticate(before.token()).isEmpty(), "a session from before the link must end");
+    }
+
+    @Test
+    void aLinkToADisabledAccountRemovesThePasswordAndDeniesTheLogin() {
+        Accounts.User fay = accounts.createUser("system", "fay@corp.com", "Fay", Accounts.ROLE_MEMBER, "a long test password");
+        accounts.updateUser("system", fay.id(), Accounts.Patch.none().withDisabled(true));
+        refused("sfay", "fay@corp.com", CORP);
+        assertEquals("", store.userById(fay.id()).orElseThrow().passwordHash());
+    }
+
+    @Test
+    void theAuditLineOfALinkHasNoTokenOrPassword() {
+        MemoryAccountStore base = new MemoryAccountStore();
+        Accounts.Service svc = new Accounts.Service(failing(base, "deleteUserSessions", 1), Duration.ofHours(1), Clock.systemUTC());
+        Accounts.User gus = svc.createUser("system", "gus@corp.com", "Gus", Accounts.ROLE_MEMBER, "a long test password");
+        Accounts.Login before = svc.login("gus@corp.com", "a long test password", "1.2.3.4");
+        String hash = base.userById(gus.id()).orElseThrow().passwordHash();
+        assertThrows(IllegalStateException.class,
+                () -> svc.loginFederated("https://idp", "sgus", "gus@corp.com", true, "", CORP, "1.2.3.4"));
+        svc.loginFederated("https://idp", "sgus", "gus@corp.com", true, "", CORP, "1.2.3.4");
+        List<Accounts.AuditEntry> lines = svc.audit(50).stream().filter(e -> e.action().startsWith("sso.")).toList();
+        assertEquals(List.of("sso.linked", "sso.link_failed"), lines.stream().map(Accounts.AuditEntry::action).toList());
+        for (Accounts.AuditEntry e : lines) {
+            for (String secret : List.of("a long test password", before.token(), hash, "sgus", "@")) {
+                assertFalse(e.detail().contains(secret), e.action());
+            }
+        }
     }
 }

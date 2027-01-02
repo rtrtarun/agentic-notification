@@ -440,11 +440,12 @@ None.
   2. End all sessions of the account.
   3. Link the identity.
   4. Write the audit line `sso.linked`.
-- If step 1 or step 2 fails, the service does not link and the sign-in fails. The password is never left next to a new link.
+- The service always ends all sessions of the account at the first link to an existing account, also when the account has no password (review finding F1). A stopped earlier link can have removed the password and not ended the sessions. The retry then ends them.
+- If a step fails, the service does not link and the sign-in fails. The service writes the audit line `sso.link_failed`. The detail names the step (`password removal failed`, `session end failed` or `link failed`) and holds no address, token or password.
 - The service writes `sso.linked` for each first link, also for an account without a password. The detail says whether the password was removed.
 - After the link, the account is marked as verified, because the account has no password.
 - A later sign-in with a linked identity changes nothing and ends no session.
-- Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset restores it.
+- Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset does NOT restore it, because an account without a password cannot reset. An admin can set a new password with `PATCH /api/users/{id}`.
 - `email_verified == true` from S1 is not changed.
 - S3: `Begin` (Go) and `begin()` (Java) take a waiting place only when they must fetch the discovery document. After that, the service keeps the document and a start needs no place. The callback always takes a place, because it calls the token address of the provider. Go reads the document with an atomic pointer, and Java with a `volatile` field, so a start never waits for a key fetch.
 
@@ -458,3 +459,10 @@ None.
 
 ### Database changes
 None.
+
+### Review follow-up and open points (fix-after-49h link rules)
+- F1 is fixed as above. F4 (the Java PostgreSQL store uses separate connections for `clearPassword` and `deleteUserSessions`) is safe for the same reason: a stopped link leaves no session that the retry does not end. Test `clearPasswordChangesNothingElse` runs on PostgreSQL.
+- **Finding that changes the accepted risk.** A password reset does not restore password sign-in after the link. `canReset` refuses an account without a password, so no reset mail goes out. Test `TestAResetAfterTheLinkDoesNotRestorePasswordSignIn` shows this. An admin restores password sign-in with `PATCH /api/users/{id}` and a password. The owner accepted the risk on the belief that a reset restores it. The owner must confirm this, or decide to allow a reset for an account that has a linked identity.
+- **F2, open.** A password login that runs at the same moment as the link can start a session after the session end. The steps run as separate calls, not in one SQL transaction. The window is small. The next first-link retry and the next sign-in do not close it. A later change can put the three steps in one transaction.
+- **F3, open (owner decision).** The audit line holds the full email address as the actor, like the existing `login` lines. It is not changed here.
+- Tests added: `TestAFailedSessionEndAfterPasswordRemovalStillEndsSessionsOnTheRetry`, `TestTheLinkEndsSessionsEvenWhenTheAccountHasNoPassword`, `TestALinkToADisabledAccountRemovesThePasswordAndDeniesTheLogin`, `TestTheAuditLineOfALinkHasNoTokenOrPassword` (Go and Java), and `TestAResetAfterTheLinkDoesNotRestorePasswordSignIn` (Go). `OidcTest.aSlowProviderCannotHoldEveryServerThread` already proves that a start without a discovery document gets `503` when the places are full.

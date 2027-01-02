@@ -198,7 +198,7 @@ None. Java writes to the table `user_identities` and the column `users.email_ver
 | L1 | When four callbacks already wait for the provider, the next one gets `503` with `Retry-After` at once. A start takes a place only when it must fetch the discovery document (S3). | Built, as in Go. |
 | L2 | The token address and the key address of the provider must use `https`. | Built, as in Go. |
 | S3 | The limit of four waiting sign-ins applies to the callback. A start takes a place only when it must fetch the discovery document. | Built, as in Go (see L1). |
-| S2 | The first link by email to an account that has a password removes the password, ends all sessions of the account, then links. The audit line is `sso.linked`. | Built, as in Go (`fix/sso-link-rules`). The contract file is `40-sso-link-removes-password.json`. Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset restores it. |
+| S2 | The first link by email to an account that has a password removes the password, ends all sessions of the account, then links. The audit line is `sso.linked`. | Built, as in Go (`fix/sso-link-rules`). The contract file is `40-sso-link-removes-password.json`. Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset does not restore it. An admin can set a new password. |
 
 ### Tests
 - `OidcTest`: the refusals of the Go tests (`alg: none`, HS256 with the public key, issuer, audience, expiry, nonce, state, unknown key id).

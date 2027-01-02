@@ -269,7 +269,9 @@ A first sign-in needs `email_verified` set to `true` in the ID token. This appli
 
 A `503` from `/api/auth/oidc/callback` means that four sign-ins already wait for the provider. Examine the provider. A `503` from `/api/auth/oidc/start` is possible only before the service has the discovery document of the provider.
 
-A person who had a password and signs in with single sign-on for the first time loses the password. The audit line is `sso.linked`. The person can use a password reset to get a password again.
+A person who had a password and signs in with single sign-on for the first time loses the password. A disabled or pending account also loses its password at the link. The audit line is `sso.linked`. If a step of the link fails, the audit line is `sso.link_failed` and the person can sign in again with the password if it is still there.
+
+A password reset does not give the password back, because an account without a password cannot reset. This is also true when no mailer is set. To restore password sign-in, an admin sets a new password with `PATCH /api/users/{id}`.
 
 ### An event was not delivered because of an override
 Open the event: its decision reason names the override ("never notify override for github / star"). Preferences > Always and never notify lists every override with who chose it; remove it there. Critical events ignore overrides, so a missing critical alert is a different problem (see "Critical alerts are not arriving"). To stop members from creating overrides set `OVERRIDES_ADMIN_ONLY=true`.

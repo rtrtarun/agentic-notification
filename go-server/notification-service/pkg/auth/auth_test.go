@@ -605,23 +605,6 @@ func TestTheFirstLinkToAnAccountWithAPasswordRemovesThePasswordAndTheSessions(t 
 	}
 }
 
-func TestTheFirstLinkToAnAccountWithoutAPasswordEndsNoSession(t *testing.T) {
-	store := NewMemoryStore()
-	rec := &orderStore{Store: store}
-	svc := NewService(rec, time.Hour)
-	if _, err := svc.CreateUser(ctx, "system", "bob@corp.com", "Bob", RoleMember, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-bob", "bob@corp.com", true, "", nil, "ip"); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range rec.calls {
-		if c != "LinkIdentity" {
-			t.Fatalf("calls = %v, only the link is expected", rec.calls)
-		}
-	}
-}
-
 func TestAFailedPasswordRemovalStopsTheLink(t *testing.T) {
 	store := NewMemoryStore()
 	svc := NewService(&failingSetPassword{Store: store}, time.Hour)
@@ -640,4 +623,118 @@ type failingSetPassword struct{ Store }
 
 func (failingSetPassword) SetPassword(context.Context, string, string) error {
 	return errors.New("store down")
+}
+
+// failingSessionEnd fails the first calls of DeleteUserSessions.
+type failingSessionEnd struct {
+	Store
+	failures int
+}
+
+func (f *failingSessionEnd) DeleteUserSessions(ctx context.Context, userID string) error {
+	if f.failures > 0 {
+		f.failures--
+		return errors.New("store down")
+	}
+	return f.Store.DeleteUserSessions(ctx, userID)
+}
+
+func TestAFailedSessionEndAfterPasswordRemovalStillEndsSessionsOnTheRetry(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(&failingSessionEnd{Store: store, failures: 1}, time.Hour)
+	if _, err := svc.CreateUser(ctx, "system", "dee@corp.com", "Dee", RoleMember, goodPassword); err != nil {
+		t.Fatal(err)
+	}
+	oldToken, _, _, err := svc.Login(ctx, "dee@corp.com", goodPassword, "ip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-dee", "dee@corp.com", true, "", nil, "ip"); err == nil {
+		t.Fatal("the link must fail when the sessions cannot end")
+	}
+	if _, err := store.UserByIdentity(ctx, "iss", "sub-dee"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no identity may be linked: %v", err)
+	}
+	// The password is already removed, so the retry must not skip the end of the sessions.
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-dee", "dee@corp.com", true, "", nil, "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Authenticate(ctx, oldToken); err == nil {
+		t.Fatal("the old session must end on the retry")
+	}
+}
+
+func TestTheLinkEndsSessionsEvenWhenTheAccountHasNoPassword(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(store, time.Hour)
+	u, err := svc.CreateUser(ctx, "system", "eve@corp.com", "Eve", RoleMember, goodPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldToken, _, _, err := svc.Login(ctx, "eve@corp.com", goodPassword, "ip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPassword(ctx, u.ID, ""); err != nil { // the state after a stopped link
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-eve", "eve@corp.com", true, "", nil, "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Authenticate(ctx, oldToken); err == nil {
+		t.Fatal("a session from before the link must end")
+	}
+}
+
+func TestALinkToADisabledAccountRemovesThePasswordAndDeniesTheLogin(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(store, time.Hour)
+	u, err := svc.CreateUser(ctx, "system", "fay@corp.com", "Fay", RoleMember, goodPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := true
+	if _, err := svc.UpdateUser(ctx, "system", u.ID, UserPatch{Disabled: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-fay", "fay@corp.com", true, "", nil, "ip"); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("login = %v", err)
+	}
+	if stored, _ := store.UserByID(ctx, u.ID); stored.PasswordHash != "" {
+		t.Fatal("the password must be removed at the link")
+	}
+}
+
+func TestTheAuditLineOfALinkHasNoTokenOrPassword(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(&failingSessionEnd{Store: store, failures: 1}, time.Hour)
+	u, err := svc.CreateUser(ctx, "system", "gus@corp.com", "Gus", RoleMember, goodPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := store.UserByID(ctx, u.ID)
+	token, _, _, err := svc.Login(ctx, "gus@corp.com", goodPassword, "ip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, _ = svc.LoginFederated(ctx, "iss", "sub-gus", "gus@corp.com", true, "", nil, "ip") // fails
+	if _, _, _, err := svc.LoginFederated(ctx, "iss", "sub-gus", "gus@corp.com", true, "", nil, "ip"); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := svc.Audit(ctx, 50)
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.Action != "sso.linked" && e.Action != "sso.link_failed" {
+			continue
+		}
+		seen[e.Action] = true
+		for _, secret := range []string{goodPassword, token, stored.PasswordHash, "sub-gus", "@"} {
+			if strings.Contains(e.Detail, secret) || strings.Contains(e.Target, secret) {
+				t.Fatalf("the audit line %q has %q", e.Action, secret)
+			}
+		}
+	}
+	if !seen["sso.linked"] || !seen["sso.link_failed"] {
+		t.Fatalf("audit = %+v", entries)
+	}
 }

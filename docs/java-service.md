@@ -40,7 +40,8 @@ Each item works as in Go; the milestone and contract file that prove it are in b
   - Authorization code with PKCE and nonce. Only RS256 tokens are accepted.
   - The service finds the account by `(issuer, subject)`. Without a link, the ID token must have `email_verified` set to the boolean `true` (security fix S1). A missing claim, the text `"true"` and `false` are refused.
   - With a verified email, the service links the account that has that email. If there is none, it makes a new member, but only for a domain in `OIDC_ALLOWED_DOMAINS`.
-  - The first link by email to an account that has a password removes the password, ends all sessions of the account, and then links (owner decision S2). The audit line is `sso.linked`. Password reset restores password sign-in. A link marks the account as verified.
+  - The first link by email to an account that has a password removes the password, ends all sessions of the account, and then links (owner decision S2). The audit line is `sso.linked`. A password reset does not restore password sign-in. An admin can set a new password. A link marks the account as verified.
+  - Java has no `GET /api/audit`. Read the audit lines `sso.linked` and `sso.link_failed` in the `audit_log` table, or use the Go service.
   - The transaction cookie has the Go format. With the same `AUTH_SECRET`, a sign-in can start on one service and finish on the other behind one address.
   - A maximum of four callbacks can wait for the provider at the same time, so that a slow provider does not stop `critical` events. The service answers the next one with `503` and `Retry-After: 5`, as Go does. `GET /api/auth/oidc/start` takes a place only when it must fetch the discovery document (owner decision S3).
   - The token address and the key address from the provider must use `https`. The service does not read `HTTPS_PROXY`.
