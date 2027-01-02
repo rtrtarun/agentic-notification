@@ -3,6 +3,16 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 47e: personal digests on each person's schedule (`feature/m47e-personal-digests`; record: [milestones/milestone-47.md](milestones/milestone-47.md#phase-47e-what-was-built)).
+  - A signed-in person chooses when their digest arrives: every day, every weekday or every week, at a local time. The person also chooses the channels: email, Slack or both. The schedule is the new `digest` part of `/api/me/preferences`. The default is off.
+  - New table `digest_schedules` (one row for each person with a schedule) and a new index on the digests of a person. Both are additive. Java does not use them.
+  - New runner `PersonalRunner` in `pkg/attention`. Each replica claims due rows with `FOR UPDATE SKIP LOCKED` and a lease, so one digest is made once. It uses the existing `GenerateFor`, minus the mutes and "never" choices of the person. It queues one job for each channel that can reach the person. An empty digest sends nothing, but the schedule still advances.
+  - The next due time follows the time zone of the quiet hours, also across a summer time change. A digest that falls in the quiet hours arrives when they end.
+  - `GET /api/digests?scope=me` adds `schedule` and `nextDueAt`. `POST /api/digests/generate?scope=me&deliver=true` sends the digest now (`409` when `PERSONAL_DELIVERY` is off, `429` when the person asked less than a minute ago). The routes are in `openapi.yaml`.
+  - The console has a "My digest" panel on the Preferences screen. It works in demo mode.
+  - A critical event is never in a personal digest, and the runner never calls the pipeline. The workspace digest does not change. No contract file: the contract runner has no session cookie, and the routes are Go only.
+  - More tests for the critical invariant (review of the guard): the inline send of a critical event is not delayed by a digest run or by a quiet window over the due time; a mute and a "never" choice do not apply to a critical event in the runner path; PostgreSQL `Held` never returns a critical row; a refused `deliver=true` (409 or 429) does not change inline critical delivery; the tenant filter of `digest_schedules` is proved for `Put` as well.
+  - The text of the too-soon error (429) now says "a message was sent a moment ago", because it also covers digests.
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
   - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
   - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.

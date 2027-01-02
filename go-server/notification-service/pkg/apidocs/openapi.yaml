@@ -243,6 +243,14 @@ components:
             timezone: {type: string, example: Europe/London}
         mutedSources: {type: array, items: {type: string}}
         mutedRepositories: {type: array, items: {type: string}}
+        digest:
+          type: object
+          description: The schedule of a person's own digest. Only /api/me/preferences uses it. The workspace preferences always answer off.
+          properties:
+            every: {type: string, enum: [off, daily, weekdays, weekly], description: A missing value means off.}
+            at: {type: string, example: '09:00', description: 24-hour time in the time zone of the quiet hours.}
+            weekday: {type: string, enum: [mon, tue, wed, thu, fri, sat, sun], description: Needed when every is weekly.}
+            channels: {type: array, items: {type: string, enum: [email, slack]}, description: At least one channel when the schedule is on.}
     Contact:
       type: object
       description: PUT replaces the whole contact.
@@ -1006,9 +1014,12 @@ paths:
       tags: [Console]
       summary: Change the signed-in person's preferences
       security: [{session: []}]
+      description: Saving a digest schedule sets the next due time. An off schedule removes it.
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Preferences'}}}}
       responses:
         '200': {description: The preferences are changed.}
+        '400': {description: The body is not valid. The message names the field, for example digest.at or digest.channels.}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/me/delivery:
     get:
       tags: [Console]
@@ -1069,8 +1080,10 @@ paths:
       parameters:
         - $ref: '#/components/parameters/limit'
         - {name: scope, in: query, description: Use me for the signed-in person's own digests., schema: {type: string, enum: [me]}}
+      description: With scope me the answer also holds schedule (the digest schedule of the person) and nextDueAt (the next due time, or null).
       responses:
         '200': {description: The digests.}
+        '400': {description: A service key cannot use scope me.}
   /api/digests/generate:
     post:
       tags: [Console]
@@ -1078,11 +1091,14 @@ paths:
       description: An admin can make the workspace digest. Each person can make their own with scope me.
       parameters:
         - {name: scope, in: query, schema: {type: string, enum: [me]}}
+        - {name: deliver, in: query, description: With scope me, send the digest now to the channels of the schedule. One request for each person in a minute., schema: {type: string, enum: ['true']}}
       responses:
         '200': {description: There was nothing to put in a digest.}
-        '201': {description: The digest is made.}
+        '201': {description: The digest is made. With deliver it also holds delivered, the channels that received a message.}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '409': {description: A digest is being made. Try again in a minute. Not used with scope me.}
+        '409': {description: A digest is being made (workspace digest). With deliver, personal delivery is off.}
+        '429': {description: With deliver, the person asked less than a minute ago. The Retry-After header says how long to wait.}
+        '503': {description: With deliver, this service sends no queued messages (DISPATCHER_ENABLED=false).}
   /api/digests/{id}:
     get:
       tags: [Console]

@@ -178,6 +178,14 @@ func (s *Server) Run(ctx context.Context) error {
 		}()
 	}
 
+	if s.personalDigests != nil {
+		background.Add(1)
+		go func() {
+			defer background.Done()
+			s.personalDigests.Run(ctx)
+		}()
+	}
+
 	if s.tuner != nil {
 		background.Add(2)
 		go func() {

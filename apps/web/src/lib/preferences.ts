@@ -13,10 +13,32 @@ export interface QuietHours {
   timezone: string
 }
 
+/** How often a person's own digest is made. */
+export type DigestEvery = 'off' | 'daily' | 'weekdays' | 'weekly'
+
+export type DigestChannel = 'email' | 'slack'
+
+export type DigestWeekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+/**
+ * The schedule of a person's own digest (go-server pkg/preferences). Times are in the
+ * time zone of the quiet hours. A digest never holds a critical notification.
+ */
+export interface DigestSchedule {
+  every: DigestEvery
+  /** 24-hour "HH:MM". */
+  at: string
+  /** Needed when `every` is "weekly". */
+  weekday?: DigestWeekday
+  channels: DigestChannel[]
+}
+
 export interface Preferences {
   quietHours: QuietHours
   mutedSources: string[]
   mutedRepositories: string[]
+  /** Only personal preferences use it; the workspace answers "off". */
+  digest?: DigestSchedule
   updatedAt?: string
 }
 

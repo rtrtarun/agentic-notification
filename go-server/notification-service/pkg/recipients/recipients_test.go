@@ -314,3 +314,79 @@ func TestOnlyAVerifiedAddressIsUsedWhenVerificationIsRequired(t *testing.T) {
 		t.Fatalf("verification off = %q, %v", got, err)
 	}
 }
+
+func TestSendDigestQueuesOneJobPerReachableChannelAndNoAddress(t *testing.T) {
+	p, q := newPersonal(t, Settings{Enabled: true, Email: true, Slack: true}, &fakeSlack{ids: map[string]string{email: slackID}})
+	ctx := context.Background()
+	got, err := p.SendDigest(ctx, "a", "d1", "Your digest", "body text", []string{"slack", "email"})
+	if err != nil || strings.Join(got, ",") != "email,slack" {
+		t.Fatalf("send = %v, %v", got, err)
+	}
+	jobs := queued(t, q)
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	for _, j := range jobs {
+		if j.RecipientID != "a" || !j.IsPersonal() || j.Class != "digest" || j.EventID != "personal-digest-d1" || strings.Contains(j.Title+j.Message+j.EventID, email) {
+			t.Errorf("job = %+v", j)
+		}
+	}
+	// The same digest again queues nothing new: the queue keeps one job for each event and channel.
+	if _, err := p.SendDigest(ctx, "a", "d1", "Your digest", "body text", []string{"email"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(queued(t, q)) != 2 {
+		t.Fatal("a second call for the same digest must not queue a second job")
+	}
+}
+
+func TestSendDigestSkipsUnreachableChannelsAndHonoursTheSwitches(t *testing.T) {
+	ctx := context.Background()
+	p, q := newPersonal(t, Settings{Enabled: true, Email: true, Slack: true}, &fakeSlack{})
+	got, err := p.SendDigest(ctx, "a", "d2", "t", "b", []string{"email", "slack"})
+	if err != nil || strings.Join(got, ",") != "email" {
+		t.Fatalf("slack has no account, so only email: %v %v", got, err)
+	}
+	if _, err := p.SendDigest(ctx, "a", "d2", "t", "b", []string{"sms"}); !errors.Is(err, ErrUnknownChannel) {
+		t.Fatalf("unknown channel = %v", err)
+	}
+	off, q2 := newPersonal(t, Settings{Email: true}, &fakeSlack{})
+	if _, err := off.SendDigest(ctx, "a", "d3", "t", "b", []string{"email"}); !errors.Is(err, ErrOff) || off.Available() == nil {
+		t.Fatalf("switch off = %v", err)
+	}
+	noDispatcher, _ := newPersonal(t, Settings{Enabled: true, DispatcherOff: true, Email: true}, &fakeSlack{})
+	if err := noDispatcher.Available(); !errors.Is(err, ErrNoDispatcher) {
+		t.Fatalf("no dispatcher = %v", err)
+	}
+	if len(queued(t, q2)) != 0 || len(queued(t, q)) != 1 {
+		t.Fatal("nothing may be queued with the switch off")
+	}
+}
+
+func TestReserveDigestAllowsOneInAMinuteForEachPerson(t *testing.T) {
+	now := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
+	p, _ := newPersonal(t, Settings{Enabled: true}, &fakeSlack{})
+	p.WithClock(func() time.Time { return now })
+	if err := p.ReserveDigest("a"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(20 * time.Second)
+	var tooSoon *TooSoonError
+	if err := p.ReserveDigest("a"); !errors.As(err, &tooSoon) || tooSoon.RetryAfterSeconds != 40 {
+		t.Fatalf("second = %v", err)
+	}
+	if msg := tooSoon.Error(); !strings.Contains(msg, "a message was sent") || strings.Contains(msg, "test") {
+		t.Fatalf("the text must cover digests as well as tests: %q", msg)
+	}
+	if err := p.ReserveDigest("b"); err != nil {
+		t.Fatalf("another person: %v", err)
+	}
+	// The limit of a test message is separate.
+	if _, err := p.Test(context.Background(), "a", []string{"email"}); errors.As(err, &tooSoon) {
+		t.Fatal("a digest must not use the test message limit")
+	}
+	now = now.Add(DigestGap)
+	if err := p.ReserveDigest("a"); err != nil {
+		t.Fatalf("after the gap: %v", err)
+	}
+}

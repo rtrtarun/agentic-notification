@@ -461,6 +461,21 @@ func Migrate(ctx context.Context, db Execer) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`CREATE INDEX IF NOT EXISTS memberships_org_idx ON memberships (org_id)`,
+
+		// Personal digest schedule (milestone 47e): one row per person with a schedule. See pkg/attention.
+		// The Java service does not name this table.
+		`CREATE TABLE IF NOT EXISTS digest_schedules (
+			tenant_id      TEXT NOT NULL DEFAULT 'default',
+			user_id        TEXT NOT NULL,
+			next_due_at    TIMESTAMPTZ NOT NULL,
+			lease_until    TIMESTAMPTZ,
+			last_digest_at TIMESTAMPTZ,
+			attempts       INT NOT NULL DEFAULT 0,
+			updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY (tenant_id, user_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS digest_schedules_due_idx ON digest_schedules (next_due_at)`,
+		`CREATE INDEX IF NOT EXISTS digests_person_idx ON digests (tenant_id, (body->>'userId'), created_at DESC)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {

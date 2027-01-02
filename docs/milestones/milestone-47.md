@@ -2,7 +2,7 @@
 
 Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each phase is one PR. The PR targets `master`. Work stops after each phase for review.
 
-**State (2026-12-29): phases 47a, 47g and 47h are merged. Phases 47c and 47d are built and wait for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
+**State (2027-01-02): phases 47a, 47g and 47h are merged. Phases 47c, 47d and 47e are built and wait for review.** Phase 47f waits for Taskify (owner decision D6). The other phases are not started.
 
 | Phase | Scope | Services | Status |
 |---|---|---|---|
@@ -10,7 +10,7 @@ Plan: [milestone-47-plan.md](milestone-47-plan.md), approved 2026-12-05. Each ph
 | 47b | The same in Java | Java | not started |
 | 47c | Single sign-on in Java | Java | built. Waits for review (branch `feature/m47c-java-sso`) |
 | 47d | Address resolution for console people; personal delivery switch | Go, one Java filter | built. Waits for review (branch `feature/m47d-address-resolution`). Needs the Slack app scope (owner action D2) |
-| 47e | Personal digests on each person's schedule | Go | not started |
+| 47e | Personal digests on each person's schedule | Go, console | built. Waits for review (branch `feature/m47e-personal-digests`) |
 | 47f | App users' preferences and digests | Go | waits for Taskify (D6) |
 | 47g | Component test harness for the console | console | merged |
 | 47h | Rule predicates and per-rule channels on the Rules screen | console | merged |
@@ -273,6 +273,57 @@ These numbers are for the decisions about PR #99. They are not the D1 to D5 of t
 
 ---
 
+## Phase 47e: what was built
+
+### Goals
+- A signed-in person chooses when their digest arrives and on which channels.
+- The service makes each digest on time, once, on whichever replica is free.
+- A digest that falls in the quiet hours of the person arrives when they end.
+
+### What was built
+- **Schedule:** `preferences.DigestSchedule` (`every` is `off`, `daily`, `weekdays` or `weekly`; `at`; `weekday`; `channels`). It is part of `Preferences` and is stored in the JSON body of `user_preferences`, so no column changes. `Normalise` checks it and names the field in the error (`digest.every`, `digest.at`, `digest.weekday`, `digest.channels`). The workspace `Update` always stores an off schedule.
+- **Due time:** `Preferences.NextDue(after)` gives the next local time `at` in the zone of the quiet hours, on an allowed day. A time that does not exist on a day (the clock jumps) moves forward with the clock. A time inside the quiet hours moves to the end of the window.
+- **Queue:** `attention.ScheduleStore` (memory and PostgreSQL) for the table `digest_schedules`. The PostgreSQL `Claim` is one `UPDATE ... WHERE user_id IN (SELECT ... FOR UPDATE SKIP LOCKED)` with a lease. Every statement filters `tenant_id = 'default'`.
+- **Runner:** `attention.PersonalRunner` looks at the table every 30 seconds and claims 10 rows at a time until none is due. For each row it reads the preferences and the account, calls `Generator.GenerateFor` with the mutes and the "never" choices of the person, and queues the digest for the chosen channels (`recipients.Personal.SendDigest`, job class `digest`, event `personal-digest-<digest id>`). It then sets the next due time.
+- **Saving preferences** (`PUT /api/me/preferences`) calls `Sync`: an active schedule gets its row, an off schedule loses it.
+- **Routes:** `GET /api/digests?scope=me` adds `schedule` and `nextDueAt`. `POST /api/digests/generate?scope=me&deliver=true` makes the digest and sends it now. It answers `409` when `PERSONAL_DELIVERY` is off, `503` when `DISPATCHER_ENABLED=false`, and `429` with `Retry-After` for a second request in one minute (the limit is in the process).
+- **Console:** the panel `PersonalDigestPanel` on the Preferences screen. The logic and the client are in `src/lib/personalDigest.ts`. Demo mode keeps an in-memory copy and shows the next time in the browser zone.
+
+### Database changes
+```sql
+CREATE TABLE IF NOT EXISTS digest_schedules (tenant_id, user_id, next_due_at, lease_until, last_digest_at, attempts, updated_at, PRIMARY KEY (tenant_id, user_id));
+CREATE INDEX IF NOT EXISTS digest_schedules_due_idx ON digest_schedules (next_due_at);
+CREATE INDEX IF NOT EXISTS digests_person_idx ON digests (tenant_id, (body->>'userId'), created_at DESC);
+```
+The three statements are additive. The Java service does not name the table. Its digest list already leaves out personal digests, and its claim skips recipient jobs (47d). The upgrade order is Go first, as always.
+
+### Decisions made while building
+- **Personal delivery off:** the runner makes no digest and only advances the schedule. The held events wait for the next digest, so nothing is lost. The same holds for `DISPATCHER_ENABLED=false` and for an account that cannot sign in.
+- **A failed run** is tried again after 1, 2, 4 and 8 minutes. After the fifth failure the run is skipped to the next due time, so one broken person never blocks a batch.
+- **A digest that is stored but not queued** (the queue failed after the digest was stored) stays readable in the console. The run ends and does not repeat, because a repeat would make an empty digest.
+- **Workspace schedule:** the workspace has none. `PUT /api/preferences` ignores `digest`.
+- **Model calls:** none per person. The digest text is the heuristic text (plan decision D5).
+- **No contract file.** The plan names none. The contract runner has no session cookie, so it cannot call a personal route. The next free number is 41.
+- **Tenant rows:** the table has a `tenant_id` column for phase 47f. The runner and the store serve tenant `default` only.
+
+### Tests
+- `pkg/preferences`: validation and a table of next due times (summer time both ways, a time that does not exist, weekdays, weekly, quiet hours).
+- `pkg/attention`: the store contract on memory and on PostgreSQL, the tenant filter on PostgreSQL, the runner (channels, mutes, "never", an empty digest, switch off, a failed run, a failed send, two runners), and two runners on one PostgreSQL database.
+- `pkg/recipients`: `SendDigest`, `Available` and the one-minute limit.
+- `pkg/server`: the whole path from a saved schedule to one email and one Slack message, with no address in a log, and the route statuses.
+- `pkg/db`: the new statements are last and additive.
+- Web: `personalDigest.test.ts` and `PersonalDigestPanel.test.tsx`.
+
+### Critical path
+- A critical event is never held for a digest. The store leaves it out, and `Generator.held` refuses it again. `TestACriticalEventIsNeverInAPersonalDigest` and the server test show that no personal digest holds one.
+- The runner has no reference to the pipeline, the outbox or the dispatcher claim. It runs in its own goroutine and takes no lock that the critical path takes. A critical event is sent inline, as before.
+- The pipeline, the policy, the rules and the delivery claim are not changed.
+
+### Review checklist
+- [ ] Set `PERSONAL_DELIVERY=on` on a test deployment, save a schedule and check the digest at the due time.
+- [ ] Check a schedule with a zone that has a summer time change.
+- [ ] Decide if the 30 second look interval and the batch of 10 are right for the size of the deployment (phase 48a measures the load).
+
 ## Milestone 47 phases not yet built
 
-47b, 47e, 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.
+47b, 47f, 47i and 47j are in the plan only. Each phase gets a section here when it is built.

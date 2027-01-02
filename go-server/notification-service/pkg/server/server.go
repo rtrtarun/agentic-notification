@@ -145,6 +145,8 @@ type Server struct {
 	digests         *attention.Generator
 	digestStore     attention.DigestStore
 	digestScheduler *attention.Scheduler
+	// personalDigests makes each person's digest at the time that they chose (milestone 47e).
+	personalDigests *attention.PersonalRunner
 	// leases lets only one replica run each scheduled job (digest, learning run, retention).
 	leases          schedule.Store
 	explainer       attention.Explainer
@@ -282,6 +284,7 @@ func NewServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*S
 		return nil, err
 	}
 	s.initRecipients()
+	s.initPersonalDigests()
 	if cfg.APIDocsEnabled {
 		if s.apiDocs, err = apidocs.New(); err != nil {
 			s.releaseOnStartupFailure()

@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/agentpulse/notification-service/pkg/attention"
-	"github.com/agentpulse/notification-service/pkg/event"
 	"github.com/agentpulse/notification-service/pkg/preferences"
 	"github.com/agentpulse/notification-service/pkg/util"
 )
@@ -60,6 +59,9 @@ func (s *Server) mePreferencesHandler(w http.ResponseWriter, r *http.Request) {
 			s.logFor(r.Context()).Error("save personal preferences failed", "error", err)
 			util.WriteJSON(w, http.StatusInternalServerError, util.ErrorResponse{Error: errInternal})
 		default:
+			if !s.syncDigestSchedule(w, r, id, saved) {
+				return
+			}
 			util.WriteJSON(w, http.StatusOK, map[string]any{"preferences": saved, "personal": true})
 		}
 	default:
@@ -67,7 +69,8 @@ func (s *Server) mePreferencesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// listPersonalDigests is GET /api/digests?scope=me.
+// listPersonalDigests is GET /api/digests?scope=me. It adds the person's digest schedule and the
+// time of the next digest (nextDueAt is null when there is none).
 func (s *Server) listPersonalDigests(w http.ResponseWriter, r *http.Request, limit int) {
 	id, _, ok := s.person(w, r)
 	if !ok {
@@ -81,30 +84,15 @@ func (s *Server) listPersonalDigests(w http.ResponseWriter, r *http.Request, lim
 	if list == nil {
 		list = []attention.Digest{}
 	}
-	util.WriteJSON(w, http.StatusOK, map[string]any{"digests": list, "every": "0s", "personal": true})
-}
-
-// generatePersonalDigest is POST /api/digests/generate?scope=me. Any signed-in person
-// may make their own; it is stored and readable but not delivered.
-func (s *Server) generatePersonalDigest(w http.ResponseWriter, r *http.Request) {
-	id, actor, ok := s.person(w, r)
-	if !ok {
-		return
-	}
 	prefs, _, err := s.preferences.GetFor(r.Context(), id)
 	if err != nil {
 		s.attentionFailure(w, r, err)
 		return
 	}
-	exclude := func(e event.Event) bool { return prefs.Muted(e) || s.overrides.NeverFor(actor, e) }
-	d, made, err := s.digests.GenerateFor(r.Context(), actor, id, exclude)
+	next, err := s.digestNextDue(r.Context(), id)
 	if err != nil {
 		s.attentionFailure(w, r, err)
 		return
 	}
-	if !made {
-		util.WriteJSON(w, http.StatusOK, map[string]any{"generated": false, "digest": nil})
-		return
-	}
-	util.WriteJSON(w, http.StatusCreated, map[string]any{"generated": true, "digest": d})
+	util.WriteJSON(w, http.StatusOK, map[string]any{"digests": list, "every": "0s", "personal": true, "schedule": prefs.Digest, "nextDueAt": next})
 }

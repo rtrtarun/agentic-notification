@@ -152,7 +152,7 @@ The product is **four layers around one invariant**.
 1. **Several parts have only run against fakes.** The PostgreSQL stores added in milestones 22 to 32, the Redis budget script, the Ollama and Claude adapters, Novu, SNS, OpenID Connect and the MCP server were tested against in-memory stores, local fake servers or recorded shapes. The PostgreSQL and Redis parts are exercised by integration tests that run only in CI, where they passed (section 12.2). What remains unproven is everything that needs a real third-party service: Ollama, Claude, Novu, SNS, an OpenID provider and a real MCP client.
 2. **NATS is not used.** It is named in the intended stack (`AGENTS.md`) but is not in the Compose file and nothing publishes or consumes. The asynchronous worker polls a PostgreSQL queue; delivery polls too.
 3. **A second implementation exists.** `java-server/` is a parallel notification service that this work did not review, and its CI job failed. **Decision (project owner): it is being implemented to the same standard as the Go service**, milestone by milestone. Milestone 34 built the core (rules, dedup, critical delivery, PostgreSQL persistence in the Go schema) and a shared HTTP contract (`docs/contract`); the rest follows.
-4. **Workspace delivery targets are workspace-wide.** Personal digests are stored and readable in the app but not delivered to a person. App tenants (milestone 40) do get per-person delivery: the dispatcher reads each person's address from `contacts` at send time.
+4. **Workspace delivery targets are workspace-wide.** Since milestone 47e, a console person can choose a schedule, and the service delivers their personal digest by email and Slack when `PERSONAL_DELIVERY=on`. App tenants (milestone 40) do get per-person delivery: the dispatcher reads each person's address from `contacts` at send time.
 5. **Tracing** is `traceparent` propagation, span logs and, since milestone 39c, an OTLP/HTTP exporter (`OTEL_EXPORTER_OTLP_ENDPOINT`).
 6. **Learning is advisory.** It proposes rule and override changes; an admin applies them. Nothing changes silently.
 7. **Newer console screens are English only**, and have no fields yet for rule predicates, per-rule channels or personal preferences (API only).
@@ -807,7 +807,7 @@ Local statement coverage by package is in [implementation-sync.md](implementatio
 | Item | Detail |
 |---|---|
 | Real services | PostgreSQL stores, Redis budget, Ollama, Claude, Novu, SNS, OpenID Connect and MCP clients were not exercised end to end by the author |
-| Per-person delivery | Workspace: personal digests are stored, not delivered. App tenants: delivered per person (milestone 40) |
+| Per-person delivery | Workspace: personal digests are delivered on the schedule of each person (milestone 47e, with `PERSONAL_DELIVERY=on`). App tenants: delivered per person (milestone 40) |
 | Learning | Suggests; never applies on its own. Go reads each event that has feedback (milestone 43b). Java reads the newest 1000 events |
 | Tracing | `traceparent`, span logs and OTLP/HTTP export (milestone 39c) |
 | Event window | In Java, digests, traces and learning read the newest 1000 events. In Go, the inbox, analytics and activity do |
