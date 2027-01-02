@@ -157,7 +157,7 @@ This phase closes follow-up 2 of phase 48c.
 
 **Open points for the owner (not built).**
 
-1. Follow-up 1 of phase 48c stays open: the order of the locked rules. Two designs are ready. The judge recommends the "locked prefix" design as its own PR. With it, `POST /api/rules/reorder` can no longer swap two locked rules (`200` becomes `400`).
+1. Follow-up 1 of phase 48c (the order of the locked rules) is closed by the fix `fix/locked-rule-order` (below).
 2. A restart accepts a weakened locked rule. `NewService` does not run the guard. Should the rules file win for locked rules at start?
 3. An example alert rule in `deploy/` for `max(rules_stored_list_refused) == 1`, or only the runbook text?
 
@@ -303,3 +303,22 @@ ADR 0014 is accepted ([0014](../adr/0014-refuse-rule-saves-that-weaken-locked-ru
 ### Known limits
 - A rules file that is weaker than the stored rule is accepted at start. The file is in the repository and is reviewed.
 - Replicas with different rules files make one replica refuse the reload. The alert shows it.
+
+## Fix after 48: the locked rules keep their order (`fix/locked-rule-order`)
+
+### Problem
+The first matching rule decides the class of an event. A custom rules file can hold a broad locked `standard` rule below a locked `critical` rule. `POST /api/rules/reorder` accepted a swap of the two, and the guard checked only that each locked rule was present and unchanged. After the swap the `standard` rule matched first and demoted a critical event. A direct write to `policy_rules` had the same effect.
+
+### Code
+- `Reorder` (Go) and `reorder` (Java) refuse a request that changes the relative order of the locked rules. The answer is `400` with `locked rules must keep their order`. Nothing is written.
+- The guard (`firstSuspectLocked`) also checks that the locked rules in force keep their relative order in the new list. A violation is `ErrSuspectRules` (`409`). It applies to each save and to `Refresh`. The refused gauge and the one-time warning work as before.
+- The start is not changed. It sets the locked order from the rules file, so a valid store is not refused after an upgrade.
+
+### Tests
+- Go (`pkg/rules/order_guard_test.go`): `TestReorderRefusesASwapOfLockedRules`, `TestReorderKeepsTheSameLockedOrder`, `TestGuardRefusesAStoredListWithLockedRulesInAnotherOrder` (reload and save), `TestACriticalEventKeepsItsClassWithABroadLockedStandardRule`.
+- Java (`RulesOrderGuardTest`): the same four cases.
+- Contract: step `locked rules must keep their order` in `docs/contract/08-rules.json` (`400` on both services).
+
+### Known limits
+- A person who wants another order of locked rules changes the rules file and restarts. The API cannot do it.
+- The invariant review by `critical-invariant-guard` is a separate step of the coordinator.

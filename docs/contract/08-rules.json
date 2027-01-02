@@ -57,6 +57,11 @@
       "expect": { "status": 400, "json": { "error": "invalid rule: locked rules must stay above all other rules" } }
     },
     {
+      "name": "locked rules must keep their order",
+      "request": { "method": "POST", "path": "/api/rules/reorder", "headers": { "X-API-Key": "contract-key" }, "body": { "ids": ["{{dependabot}}", "{{advisory}}", "{{star}}", "{{mine}}", "{{default}}"] } },
+      "expect": { "status": 400, "json": { "error": "invalid rule: locked rules must keep their order" } }
+    },
+    {
       "name": "a rule can be edited",
       "request": { "method": "PUT", "path": "/api/rules/{{mine}}", "headers": { "X-API-Key": "contract-key" }, "body": { "name": "loud pushes", "when": { "source": "github", "eventType": "push" }, "then": { "attentionClass": "standard", "reason": "now loud" } } },
       "expect": { "status": 200, "json": { "name": "loud pushes", "then": { "attentionClass": "standard", "reason": "now loud" } } }

@@ -296,7 +296,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 }
 
 // Reorder sets the evaluation order. ids must name every rule exactly once and
-// every locked rule must come before every unlocked one.
+// every locked rule must come before every unlocked one, in the order the locked rules have now.
 func (s *Service) Reorder(ctx context.Context, ids []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -313,6 +313,12 @@ func (s *Service) Reorder(ctx context.Context, ids []string) error {
 	}
 	out := make([]policy.Rule, 0, len(list))
 	seenUnlocked := false
+	var lockedNow, lockedAsked []string
+	for _, r := range list {
+		if r.Locked {
+			lockedNow = append(lockedNow, r.ID)
+		}
+	}
 	for _, id := range ids {
 		r, ok := byID[id]
 		if !ok {
@@ -323,7 +329,14 @@ func (s *Service) Reorder(ctx context.Context, ids []string) error {
 			return fmt.Errorf("%w: locked rules must stay above all other rules", ErrInvalid)
 		}
 		seenUnlocked = seenUnlocked || !r.Locked
+		if r.Locked {
+			lockedAsked = append(lockedAsked, r.ID)
+		}
 		out = append(out, r)
+	}
+	// The first matching rule decides the class of an event, so a swap of locked rules is refused.
+	if !slices.Equal(lockedNow, lockedAsked) {
+		return fmt.Errorf("%w: locked rules must keep their order", ErrInvalid)
 	}
 	return s.save(ctx, list, out)
 }

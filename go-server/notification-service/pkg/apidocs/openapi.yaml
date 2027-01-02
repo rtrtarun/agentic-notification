@@ -120,7 +120,7 @@ components:
         Retry-After: {schema: {type: integer, minimum: 1}}
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     RulesConflict:
-      description: The rule is locked, or the stored rules drop or weaken a locked rule that is in force. Nothing is saved. Repair the stored rules, then send the request again.
+      description: The rule is locked, or the stored rules drop, weaken or reorder a locked rule that is in force. Nothing is saved. Repair the stored rules, then send the request again.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Unavailable:
       description: The service cannot do the request now. Retry after the `Retry-After` seconds, if the header is present. Another request sends the same critical event now. The service answers with this status and `Retry-After` 5.
@@ -891,7 +891,7 @@ paths:
     post:
       tags: [Console]
       summary: Change the order of the unlocked rules (admin)
-      description: Locked rules always run first.
+      description: Locked rules always run first, in their current order. A request that changes the order of the locked rules answers `400`.
       requestBody:
         required: true
         content: {application/json: {schema: {type: object, properties: {ids: {type: array, items: {type: string}}}}}}
