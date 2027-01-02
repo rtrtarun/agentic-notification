@@ -1,6 +1,6 @@
 # Java notification service
 
-The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 38 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
+The Java implementation of the Attention Orchestration platform (`java-server/notification-service`). It follows the Go service milestone by milestone and must behave the same; a shared HTTP contract ([contract/](contract/README.md), 39 files) is replayed against both, so "the same" is checked by tests. Current milestone: [milestones/](milestones/README.md); finished milestone records (34 to 38): [archived/milestones/](archived/milestones/). Operating notes: [the service README](../java-server/notification-service/README.md).
 
 ## What it does today
 Each item works as in Go; the milestone and contract file that prove it are in brackets.
@@ -40,9 +40,10 @@ Each item works as in Go; the milestone and contract file that prove it are in b
   - Authorization code with PKCE and nonce. Only RS256 tokens are accepted.
   - The service finds the account by `(issuer, subject)`. Without a link, the ID token must have `email_verified` set to the boolean `true` (security fix S1). A missing claim, the text `"true"` and `false` are refused.
   - With a verified email, the service links the account that has that email. If there is none, it makes a new member, but only for a domain in `OIDC_ALLOWED_DOMAINS`.
-  - An account that single sign-on makes is verified. A link marks an account as verified only when the account has no password.
+  - The first link by email to an account that has a password removes the password, ends all sessions of the account, and then links (owner decision S2). The audit line is `sso.linked`. A password reset does not restore password sign-in. An admin can set a new password. A link marks the account as verified.
+  - Java has no `GET /api/audit`. Read the audit lines `sso.linked` and `sso.link_failed` in the `audit_log` table, or use the Go service.
   - The transaction cookie has the Go format. With the same `AUTH_SECRET`, a sign-in can start on one service and finish on the other behind one address.
-  - A maximum of four sign-ins can wait for the provider at the same time, so that a slow provider does not stop `critical` events. The service answers the next one with `503` and `Retry-After: 5`, as Go does.
+  - A maximum of four callbacks can wait for the provider at the same time, so that a slow provider does not stop `critical` events. The service answers the next one with `503` and `Retry-After: 5`, as Go does. `GET /api/auth/oidc/start` takes a place only when it must fetch the discovery document (owner decision S3).
   - The token address and the key address from the provider must use `https`. The service does not read `HTTPS_PROXY`.
   - The service needs the column `users.email_verified`. Upgrade the Go service first.
 - **Feedback and overrides** (37b; file 12): `POST /feedback` (opened, dismissed, undo, always, never, reply) and `/api/overrides`. An override outranks quiet hours, judgement and the budget for non-critical events; "never" on a critical event is refused; `OVERRIDES_ADMIN_ONLY=true` makes a member's choice only a signal.
@@ -144,7 +145,7 @@ docker run --rm -v "$(pwd):/app" -v m2cache:/root/.m2 -w /app/java-server/notifi
 - Offline (milestone 45e): **706 tests, 6 skipped**, 91.9 percent of lines. Earlier: (milestone 41d) **479 tests, 5 skipped** (the PostgreSQL and Redis ones), 91.1 percent of lines.
 - With PostgreSQL 16 and Redis 7 (slice 39d): **426 tests, none skipped**, 95.0 percent of lines.
 - `SacredInvariantTest` (31 cases): a purge that never ends and a collector that never answers do not delay a critical event; critical events skip the classifier, dedup (memory and Redis), overrides, preferences, budget, learning and the queue, are delivered inline, and fail loudly when delivery fails; an agent cannot make its own step critical.
-- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 38 files: 26 run and 12 are skipped.
+- `ContractTest` replays the shared contract files, as `TestContract` does in Go. It finds 39 files: 27 run and 12 are skipped.
   - Files marked `"goOnly": true` are reported as **skipped** with the reason "Go only until a Java parity milestone" (`Assumptions.abort`). A Go-only file never fails Java's build, and it never goes unnoticed.
   - The skipped files are 19 to 27 (the `/v1` tenant API, milestone 40), 34 and 35 (password reset, until phase 47b) and 37 (the agent registry, milestone 50b).
   - Java parity for `/v1` is not scheduled ([roadmap.md](roadmap.md), post-40 backlog).

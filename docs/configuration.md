@@ -209,6 +209,14 @@ These values are not service settings. The console build reads them. They are pu
 | `VITE_BASE` | `/` | The path where the console is served. Start and end it with `/`. Leave it empty to serve the console at the root path |
 | `BACKEND_URL` | none | A GitHub repository variable. The Pages workflow gives it to the build as `VITE_BACKEND_URL`. Without it, the console opens in demo mode |
 
+## Benchmark tool (`cmd/loadgen`)
+
+| Variable | Purpose |
+|---|---|
+| `LOADGEN_API_KEY` | The API key that `loadgen run` sends to `/api/events` |
+| `LOADGEN_WEBHOOK_SECRET` | The secret that signs the webhooks that `loadgen run` sends |
+| `LOADGEN_DATABASE_URL` | The PostgreSQL URL that `loadgen run` reads for the result. See [deploy/bench](../deploy/bench/README.md) |
+
 ## Tests only
 
 | Variable | Purpose |

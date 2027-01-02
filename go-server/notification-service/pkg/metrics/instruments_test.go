@@ -191,6 +191,9 @@ func TestEveryRenderedMetricIsDocumented(t *testing.T) {
 	// The rate-limit counter is Go only until milestone 45e, so it is not in the shared fixture.
 	r := fixedRegistry()
 	r.RateLimited("/notify")
+	// The queue timing series are Go only and appear after the first observation.
+	r.DeliveryClaimed(time.Millisecond, 1)
+	r.DeliveryTimed("email", time.Second, time.Millisecond, true)
 	for _, m := range regexp.MustCompile(`(?m)^# TYPE (\S+) (\S+)$`).FindAllStringSubmatch(render(r), -1) {
 		rendered[m[1]] = m[2]
 	}
@@ -290,4 +293,34 @@ func TestTheRefusedRulesGauge(t *testing.T) {
 	if out := render(r); !strings.Contains(out, "\nrules_stored_list_refused 1\n") {
 		t.Fatalf("with a refused list the gauge is 1:\n%s", out)
 	}
+}
+
+func TestQueueTimingSeries(t *testing.T) {
+	r := NewRegistry()
+	if strings.Contains(render(r), "delivery_queue_wait_seconds") {
+		t.Fatal("no timing series before the first observation")
+	}
+	r.DeliveryTimed("email", 3*time.Second, 120*time.Millisecond, true)
+	r.DeliveryTimed("email", 50*time.Second, 10*time.Millisecond, false) // a retry: no queue wait
+	r.DeliveryTimed("carrier-pigeon", time.Second, time.Second, true)    // counted as other
+	r.DeliveryClaimed(7*time.Millisecond, 3)
+	r.DeliveryClaimed(time.Millisecond, 0)
+	r.DeliveryTimed("email", -time.Second, 0, true) // a negative value counts as 0
+	out := render(r)
+	for _, want := range []string{
+		`delivery_queue_wait_seconds_count{channel="email"} 2`,
+		`delivery_queue_wait_seconds_bucket{channel="email",le="5"} 2`,
+		`delivery_queue_wait_seconds_count{channel="other"} 1`,
+		`delivery_send_seconds_count{channel="email"} 3`,
+		`delivery_claim_seconds_count 2`,
+		`delivery_claim_seconds_bucket{le="0.025"} 2`,
+		`delivery_jobs_claimed_total 3`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	var none *Registry
+	none.DeliveryTimed("email", 0, 0, true)
+	none.DeliveryClaimed(0, 0)
 }

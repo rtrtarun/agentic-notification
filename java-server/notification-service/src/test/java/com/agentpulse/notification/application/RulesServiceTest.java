@@ -63,6 +63,60 @@ class RulesServiceTest {
         assertTrue(s2.list().get(0).locked());
     }
 
+    private static Rule weakened(Rule r, String how) {
+        return switch (how) {
+            case "unlocked" -> new Rule(r.id(), r.name(), r.description(), r.when(), r.then(), r.disabled(), false);
+            case "disabled" -> new Rule(r.id(), r.name(), r.description(), r.when(), r.then(), true, true);
+            case "weakened" -> new Rule(r.id(), r.name(), r.description(), r.when(),
+                    new Rule.Outcome("background", r.then().reason(), false), r.disabled(), true);
+            default -> new Rule(r.id(), r.name(), r.description(), new Rule.Condition("github", "security_advisory", "none/at-all"),
+                    r.then(), r.disabled(), true);
+        };
+    }
+
+    @Test
+    void aStartRepairsAWeakenedStoredLockedRuleAndKeepsItsId() {
+        for (String how : List.of("unlocked", "disabled", "weakened", "narrowed")) {
+            MemoryStores.Rules other = new MemoryStores.Rules();
+            Rule seed = seedRule("advisory", "security_advisory", "critical", true);
+            other.replace(List.of(weakened(seed.withId("a1"), how), seedRule("mine", "push", "standard", false).withId("m1")));
+            PolicyEngine e2 = new PolicyEngine(List.of());
+            RulesService s2 = new RulesService(other, e2, List.of(seed));
+            Rule got = s2.list().get(0);
+            assertEquals("a1", got.id(), how);
+            assertTrue(got.locked(), how);
+            assertFalse(got.disabled(), how);
+            assertEquals("critical", got.then().attentionClass(), how);
+            assertEquals(2, s2.list().size(), how);
+            assertEquals(got, other.list().get(0), "the store holds the repair: " + how);
+            assertEquals("advisory", e2.evaluate(new Event("e", "github", "security_advisory", "acme/api", null))
+                    .map(d -> d.matchedRule()).orElse("none"), how);
+            assertEquals("critical", e2.evaluate(new Event("e", "github", "security_advisory", "acme/api", null))
+                    .map(d -> d.attentionClass()).orElse("none"), "a critical event stays critical: " + how);
+        }
+    }
+
+    @Test
+    void aStartKeepsAnUnknownStoredLockedRuleAfterTheSeedRulesInSeedOrder() {
+        MemoryStores.Rules other = new MemoryStores.Rules();
+        Rule a = seedRule("a", "x", "critical", true);
+        Rule b = seedRule("b", "y", "critical", true);
+        Rule custom = seedRule("custom", "z", "critical", true);
+        other.replace(List.of(custom.withId("c1"), b.withId("b1"), a.withId("a1")));
+        RulesService s2 = new RulesService(other, new PolicyEngine(List.of()), List.of(a, b));
+        assertEquals(List.of("a", "b", "custom"), s2.list().stream().map(Rule::name).toList());
+        assertEquals("c1", s2.list().get(2).id());
+    }
+
+    @Test
+    void aStartDropsADuplicateOfALockedSeedRule() {
+        MemoryStores.Rules other = new MemoryStores.Rules();
+        Rule seed = seedRule("advisory", "security_advisory", "critical", true);
+        other.replace(List.of(seed.withId("a1"), weakened(seed.withId("dup"), "weakened")));
+        RulesService s2 = new RulesService(other, new PolicyEngine(List.of()), List.of(seed));
+        assertEquals(List.of("a1"), s2.list().stream().map(Rule::id).toList());
+    }
+
     /** An empty condition matches everything, so removing U+0000 must never be what empties one. */
     @Test
     void aConditionThatIsOnlyNulIsRefusedOnCreateAndUpdate() {

@@ -427,3 +427,42 @@ Finding F9 stays open for these providers until the table is complete.
 
 ### Database changes
 None.
+
+## Fix after 49h: single sign-on link rules (`fix/sso-link-rules`, questions S2 and S3)
+
+### Why
+- S2: a person can sign up with the address of a different person and choose a password. An admin approves the account. A later single sign-on with the same verified address linked to that account. Both persons then had access to one account. `AUTH_EMAIL_VERIFICATION` is `off` by default, so this applies to every account that has a password.
+- S3: the limit of four waiting sign-ins also applied to `/api/auth/oidc/start`. While four requests were slow, no other person could start a sign-in.
+
+### What was built
+- The first link of an identity by email to an account that has a password now does these steps in this order, in Go and in Java:
+  1. Remove the password (`SetPassword` with an empty hash in Go, `clearPassword` in Java).
+  2. End all sessions of the account.
+  3. Link the identity.
+  4. Write the audit line `sso.linked`.
+- The service always ends all sessions of the account at the first link to an existing account, also when the account has no password (review finding F1). A stopped earlier link can have removed the password and not ended the sessions. The retry then ends them.
+- If a step fails, the service does not link and the sign-in fails. The service writes the audit line `sso.link_failed`. The detail names the step (`password removal failed`, `session end failed` or `link failed`) and holds no address, token or password.
+- The service writes `sso.linked` for each first link, also for an account without a password. The detail says whether the password was removed.
+- After the link, the account is marked as verified, because the account has no password.
+- A later sign-in with a linked identity changes nothing and ends no session.
+- Risk that the owner accepts: a real owner who had a password loses password sign-in at the first link. A password reset does NOT restore it, because an account without a password cannot reset. An admin can set a new password with `PATCH /api/users/{id}`.
+- `email_verified == true` from S1 is not changed.
+- S3: `Begin` (Go) and `begin()` (Java) take a waiting place only when they must fetch the discovery document. After that, the service keeps the document and a start needs no place. The callback always takes a place, because it calls the token address of the provider. Go reads the document with an atomic pointer, and Java with a `volatile` field, so a start never waits for a key fetch.
+
+### Tests
+- Go `pkg/auth`: `TestTheFirstLinkToAnAccountWithAPasswordRemovesThePasswordAndTheSessions` (order of the three store calls, the old session, the old password, the audit line, no change at the next sign-in), `TestTheFirstLinkToAnAccountWithoutAPasswordEndsNoSession`, `TestAFailedPasswordRemovalStopsTheLink`, `TestAStartWithoutADiscoveryDocumentTakesAPlace`. `TestOnlyFourSignInsWaitForTheProvider` and `TestAnSSOLinkVerifiesTheAccountAndRemovesAnyPassword` changed.
+- Go `pkg/server`: `TestTheFifthWaitingCallbackGets503AtOnce` (was `TestTheFifthWaitingSignInGets503AtOnce`): the callback answers `503`, the start answers `302`.
+- Java: `FederatedLoginTest` (the first link, the failed removal, the verified mark) and `OidcTest.aStartWithACachedDiscoveryDocumentTakesNoPlaceButACallbackDoes`.
+- Contract file `40-sso-link-removes-password.json` runs on both services. Its audit step is Go only, because Java has no `GET /api/audit`.
+- These tests failed before the change: the three link tests in each service and the start test in each service.
+- Critical events: no pipeline code changed. Critical events do not use these routes.
+
+### Database changes
+None.
+
+### Review follow-up and open points (fix-after-49h link rules)
+- F1 is fixed as above. F4 (the Java PostgreSQL store uses separate connections for `clearPassword` and `deleteUserSessions`) is safe for the same reason: a stopped link leaves no session that the retry does not end. Test `clearPasswordChangesNothingElse` runs on PostgreSQL.
+- **Finding that changes the accepted risk.** A password reset does not restore password sign-in after the link. `canReset` refuses an account without a password, so no reset mail goes out. Test `TestAResetAfterTheLinkDoesNotRestorePasswordSignIn` shows this. An admin restores password sign-in with `PATCH /api/users/{id}` and a password. The owner accepted the risk on the belief that a reset restores it. The owner must confirm this, or decide to allow a reset for an account that has a linked identity.
+- **F2, open.** A password login that runs at the same moment as the link can start a session after the session end. The steps run as separate calls, not in one SQL transaction. The window is small. The next first-link retry and the next sign-in do not close it. A later change can put the three steps in one transaction.
+- **F3, open (owner decision).** The audit line holds the full email address as the actor, like the existing `login` lines. It is not changed here.
+- Tests added: `TestAFailedSessionEndAfterPasswordRemovalStillEndsSessionsOnTheRetry`, `TestTheLinkEndsSessionsEvenWhenTheAccountHasNoPassword`, `TestALinkToADisabledAccountRemovesThePasswordAndDeniesTheLogin`, `TestTheAuditLineOfALinkHasNoTokenOrPassword` (Go and Java), and `TestAResetAfterTheLinkDoesNotRestorePasswordSignIn` (Go). `OidcTest.aSlowProviderCannotHoldEveryServerThread` already proves that a start without a discovery document gets `503` when the places are full.

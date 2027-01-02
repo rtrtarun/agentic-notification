@@ -46,7 +46,7 @@ const criticalDeliveryTimeout = 60 * time.Second
 // passed sends the alert.
 const criticalLease = 2 * time.Minute
 
-// reserveTimeout bounds Reserve, which does not follow the request's cancellation: a reservation
+// reserveTimeout bounds Reserve (see boundedCall), which does not follow the request's cancellation: a reservation
 // written but reported as cancelled would hold an unsent alert for the whole lease.
 const reserveTimeout = 5 * time.Second
 
@@ -353,9 +353,9 @@ func (p *Pipeline) handle(ctx context.Context, evt event.Event) (event.Event, er
 // never finished left the id behind. An error that is not a refusal (see isRefusal) means that the
 // read failed; afterFailedRead then decides.
 func (p *Pipeline) checkRedelivery(ctx context.Context, id string) (stale bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	state, err := p.eventRepo.Lookup(ctx, id)
+	state, err := boundedCall(ctx, lookupTimeout, func(ctx context.Context) (event.ReservationState, error) {
+		return p.eventRepo.Lookup(ctx, id)
+	})
 	if err != nil {
 		return false, fmt.Errorf("check duplicate delivery: %w", err)
 	}
@@ -403,9 +403,12 @@ func (p *Pipeline) sendReserved(ctx context.Context, evt *event.Event, stale boo
 		defer cancel()
 		return deliver(sctx)
 	}
-	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), reserveTimeout)
-	defer rcancel()
-	if err := p.eventRepo.Reserve(rctx, *evt, criticalLease); err != nil {
+	// The call gets its own copy: after the limit it may still run while the send changes evt.
+	reserving := evt.Clone()
+	_, err := boundedCall(context.WithoutCancel(ctx), reserveTimeout, func(rctx context.Context) (struct{}, error) {
+		return struct{}{}, p.eventRepo.Reserve(rctx, reserving, criticalLease)
+	})
+	if err != nil {
 		switch {
 		case errors.Is(err, event.ErrReservationDone):
 			return ErrDuplicateDelivery

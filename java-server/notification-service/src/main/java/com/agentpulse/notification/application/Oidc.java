@@ -105,7 +105,8 @@ public final class Oidc {
     private final boolean loopback;
     private final Semaphore calls = new Semaphore(MAX_CONCURRENT);
 
-    private Discovery discovery;
+    // Read without the lock, so a start with a cached document never waits for a fetch.
+    private volatile Discovery discovery;
     private Map<String, PublicKey> keys = new HashMap<>();
     private Instant keysAt = Instant.EPOCH;
 
@@ -164,26 +165,33 @@ public final class Oidc {
         return settings.name();
     }
 
-    /** Starts a sign-in. */
+    /**
+     * Starts a sign-in. It takes a waiting place only when it must fetch the discovery document, because only
+     * then does it call the provider.
+     */
     public Start begin() {
-        return guarded(() -> {
-            Discovery d = discover();
-            String state = Accounts.randomToken();
-            String nonce = Accounts.randomToken();
-            String verifier = Accounts.randomToken();
-            Map<String, String> q = new TreeMap<>(); // sorted, as Go's url.Values.Encode sorts
-            q.put("response_type", "code");
-            q.put("client_id", settings.clientId());
-            q.put("redirect_uri", settings.redirectUrl());
-            q.put("scope", SCOPES);
-            q.put("state", state);
-            q.put("nonce", nonce);
-            q.put("code_challenge", base64(sha256(verifier.getBytes(StandardCharsets.US_ASCII))));
-            q.put("code_challenge_method", "S256");
-            Transaction tx = new Transaction(state, nonce, verifier,
-                    clock.instant().plus(TRANSACTION_LIFE).getEpochSecond());
-            return new Start(d.authorizationEndpoint() + "?" + encodeForm(q), tx);
-        });
+        if (discovery != null) {
+            return begin(discovery);
+        }
+        return guarded(() -> begin(discover()));
+    }
+
+    private Start begin(Discovery d) {
+        String state = Accounts.randomToken();
+        String nonce = Accounts.randomToken();
+        String verifier = Accounts.randomToken();
+        Map<String, String> q = new TreeMap<>(); // sorted, as Go's url.Values.Encode sorts
+        q.put("response_type", "code");
+        q.put("client_id", settings.clientId());
+        q.put("redirect_uri", settings.redirectUrl());
+        q.put("scope", SCOPES);
+        q.put("state", state);
+        q.put("nonce", nonce);
+        q.put("code_challenge", base64(sha256(verifier.getBytes(StandardCharsets.US_ASCII))));
+        q.put("code_challenge_method", "S256");
+        Transaction tx = new Transaction(state, nonce, verifier,
+                clock.instant().plus(TRANSACTION_LIFE).getEpochSecond());
+        return new Start(d.authorizationEndpoint() + "?" + encodeForm(q), tx);
     }
 
     /** Finishes a sign-in: checks the state, trades the code for tokens and verifies the ID token. */

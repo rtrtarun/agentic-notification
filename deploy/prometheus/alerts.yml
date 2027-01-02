@@ -1,0 +1,14 @@
+# Alert rules for the notification services. Load them with `rule_files` in prometheus.yml.
+groups:
+  - name: attention-locked-rules
+    rules:
+      # One replica shows only its own state, so the expression uses max across all replicas.
+      # The for time is longer than the reload interval, so a rolling restart does not page.
+      - alert: LockedRulesRefused
+        expr: max(rules_stored_list_refused) == 1
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: A replica refuses the stored rules because they weaken a locked rule
+          description: The replica keeps the rules in force. Repair policy_rules, see the runbook section "Rules edits do not seem to apply" in docs/runbook.md.
