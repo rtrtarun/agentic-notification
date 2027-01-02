@@ -8,6 +8,8 @@ PostgreSQL connection and schema.
 
 **Add an index on `events`, `event_trail` or `delivery_jobs` to `largeTableIndexes` (`indexes.go`), not to `Migrate`.** The index must not be unique, and no query may need it to be correct. The older indexes stay in `Migrate`; a deployed database has them already.
 
+Do not keep a transaction open while you wait for the lock. `CREATE INDEX CONCURRENTLY` waits for the end of each transaction that runs a statement when it takes its snapshots, and the waiting transaction waits for the lock that the build holds. `acquireLock` tries the lock in a transaction of its own and ends it when the lock is not free.
+
 Do not give a parameter to a query in the transaction that holds the lock. The driver then keeps a snapshot open, and the concurrent build waits for it for ever.
 
 See also `dbtest` (`pkg/db/dbtest`): opens a migrated database for integration tests.

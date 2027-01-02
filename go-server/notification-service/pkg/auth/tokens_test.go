@@ -477,7 +477,7 @@ func TestSenderIsBoundedAndCloseGivesUp(t *testing.T) {
 	sender.Close(time.Second)
 }
 
-func TestAnSSOLinkMarksOnlyAnAccountWithoutAPasswordAsVerified(t *testing.T) {
+func TestAnSSOLinkVerifiesTheAccountAndRemovesAnyPassword(t *testing.T) {
 	f := newMailFixture(t, true)
 	ctx := context.Background()
 	if err := f.store.CreateUser(ctx, User{ID: "u1", Email: "plain@corp.com", Role: RoleMember, Status: StatusActive}); err != nil {
@@ -488,7 +488,7 @@ func TestAnSSOLinkMarksOnlyAnAccountWithoutAPasswordAsVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for email, want := range map[string]bool{"plain@corp.com": true, "taken@corp.com": false} {
+	for email, want := range map[string]bool{"plain@corp.com": true, "taken@corp.com": true} {
 		_, _, got, err := f.s.LoginFederated(ctx, "https://idp", "sub-"+email, email, true, "", nil, "ip")
 		if err != nil || got.EmailVerified != want {
 			t.Fatalf("%s: verified = %t, %v", email, got.EmailVerified, err)
@@ -497,8 +497,11 @@ func TestAnSSOLinkMarksOnlyAnAccountWithoutAPasswordAsVerified(t *testing.T) {
 			t.Fatalf("%s: stored %+v, %v", email, u, err)
 		}
 	}
-	if _, _, _, err := f.s.Login(ctx, "taken@corp.com", goodPass, "ip"); !errors.Is(err, ErrEmailNotVerified) {
-		t.Fatalf("the link must not make the password work: %v", err)
+	if u, _ := f.store.UserByEmail(ctx, "taken@corp.com"); u.PasswordHash != "" {
+		t.Fatal("the link must remove the password")
+	}
+	if _, _, _, err := f.s.Login(ctx, "taken@corp.com", goodPass, "ip"); err == nil {
+		t.Fatal("the removed password must not sign in")
 	}
 }
 
@@ -509,4 +512,30 @@ func mustHash(t *testing.T, password string) string {
 		t.Fatal(err)
 	}
 	return hash
+}
+
+func TestAResetAfterTheLinkDoesNotRestorePasswordSignIn(t *testing.T) {
+	f := newMailFixture(t, false)
+	ctx := context.Background()
+	if err := f.store.CreateUser(ctx, User{ID: "u1", Email: "back@corp.com", Role: RoleMember, Status: StatusActive, PasswordHash: mustHash(t, goodPass)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := f.s.LoginFederated(ctx, "https://idp", "sub-back", "back@corp.com", true, "", nil, "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.RequestReset(ctx, "back@corp.com", "ip"); err != nil {
+		t.Fatal(err)
+	}
+	// An account without a password cannot reset (canReset), so no mail goes out.
+	if mails := f.flush(t); len(mails) != 0 {
+		t.Fatalf("mails = %d, want 0", len(mails))
+	}
+	// An admin can set a password again.
+	newPass := "a new password after the link"
+	if _, err := f.s.UpdateUser(ctx, "admin", "u1", UserPatch{Password: &newPass}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := f.s.Login(ctx, "back@corp.com", newPass, "ip"); err != nil {
+		t.Fatalf("password sign-in must work after an admin sets a password: %v", err)
+	}
 }

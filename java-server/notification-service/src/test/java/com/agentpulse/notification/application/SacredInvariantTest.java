@@ -44,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The sacred invariant, one independent test per guarantee. Every test arms every non-critical mechanism so it
@@ -279,12 +280,26 @@ class SacredInvariantTest {
         exporter.start();
         try {
             Pipeline pipeline = armed().withTracer(new Telemetry.Tracer(Clock.systemUTC(), exporter));
-            long start = System.nanoTime();
-            for (int i = 0; i < 20; i++) {
-                Event result = pipeline.handle(Fakes.event("c" + i, "security_advisory"));
-                assertEquals(Status.SENT, result.getDecisionState().getStatus());
+            // The collector stays stuck on the latch until the events end. An event that waited for the collector
+            // would never end, so the guard time-out fails the test. The guard does not measure speed, so machine
+            // load cannot fail the test.
+            java.util.concurrent.ExecutorService sender = java.util.concurrent.Executors.newSingleThreadExecutor();
+            try {
+                java.util.concurrent.Future<?> sent = sender.submit(() -> {
+                    for (int i = 0; i < 20; i++) {
+                        Event result = pipeline.handle(Fakes.event("c" + i, "security_advisory"));
+                        assertEquals(Status.SENT, result.getDecisionState().getStatus());
+                    }
+                });
+                try {
+                    sent.get(HANG_GUARD.toSeconds(), TimeUnit.SECONDS);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    fail("20 critical events must not wait for the collector");
+                }
+            } finally {
+                release.countDown();
+                sender.shutdownNow();
             }
-            assertTrue(System.nanoTime() - start < 2_000_000_000L, "20 critical events must not wait for the collector");
             assertEquals(20, provider.sent.size(), "every critical event was delivered inline");
             assertTrue(exporter.stats()[1] > 0, "the full buffer drops spans rather than waiting");
         } finally {

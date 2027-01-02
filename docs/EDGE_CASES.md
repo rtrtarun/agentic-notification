@@ -117,7 +117,8 @@ The Go test `TestDocumentsNameRealTests` (`pkg/config/docs_test.go`) reads this 
 | EC-83 | The API reference is off. | `/docs` and `/openapi.json` answer `404`. | `TestAPIDocsAreOffByDefault` |
 | EC-84 | A route exists but is not in the API description. | CI fails. | `TestEveryRouteIsDocumented` |
 | EC-85 | The identity provider does not say that the email is verified. | No account is linked or made. A linked identity signs in. | `TestSingleSignOnNeedsAVerifiedEmail` |
-| EC-86 | Four sign-ins wait for a slow identity provider, and one more arrives. | It gets `503` at once. | `TestTheFifthWaitingSignInGets503AtOnce` |
+| EC-98 | A person signs in with single sign-on for the first time, and the account with that email has a password. | The service removes the password, ends all sessions of the account, links the identity and writes `sso.linked`. A password reset does not restore the password. An admin can set a new one. | `TestTheFirstLinkToAnAccountWithAPasswordRemovesThePasswordAndTheSessions` |
+| EC-86 | Four callbacks wait for a slow identity provider, and one more callback arrives. | It gets `503` at once. A start with a cached discovery document still works. | `TestTheFifthWaitingCallbackGets503AtOnce` |
 | EC-87 | The discovery document gives an `http` token address. | The sign-in fails. | `TestTokenAndKeyAddressesMustBeHTTPS` |
 
 ## How to add a case
