@@ -3,6 +3,10 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Docs: the NATS gate of milestone 48 is accepted (`docs/m48a-gate-clarifications`; record: [milestones/milestone-48.md](milestones/milestone-48.md#phase-48a-what-was-built)).
+  - Gates G1 to G7 are accepted. Three clarifications apply: the smallest supported database is the D1 reference set-up (2 vCPU, 4 GB); each gate uses the median of three 15-minute runs; G1 has a burst-recovery check of 60 seconds after the 500 events/s burst.
+  - Critical events stay inline and outside the gates.
+  - Docs only. No code, schema, setting or route change.
 - Fix: a restart repairs a weakened stored locked rule (`fix/locked-rules-start-guard`; questions R2, R3 and R4; record: [milestones/milestone-48.md](milestones/milestone-48.md#fix-after-48-the-rules-file-wins-for-locked-rules-at-start-fixlocked-rules-start-guard)).
   - At start, the rules file wins for each locked rule. The service replaces a stored locked rule that is unlocked, disabled or changed with the seed rule. The rule keeps its ID. The service writes one warning for each replaced rule, with the key `rule`. The locked rules follow the order of the file. Go and Java do the same.
   - New alert `LockedRulesRefused` in `deploy/prometheus/alerts.yml`. The Prometheus example loads it with `rule_files`.
