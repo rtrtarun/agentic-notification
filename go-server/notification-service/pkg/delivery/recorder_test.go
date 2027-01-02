@@ -61,3 +61,63 @@ func TestDispatcherRecordsACappedJob(t *testing.T) {
 		t.Fatalf("calls = %q, want %q", log.calls, want)
 	}
 }
+
+// timedLog is an attemptLog that also implements Timer.
+type timedLog struct {
+	attemptLog
+	claims []int
+	timed  []bool
+	waits  []time.Duration
+}
+
+func (l *timedLog) DeliveryClaimed(_ time.Duration, jobs int) { l.claims = append(l.claims, jobs) }
+func (l *timedLog) DeliveryTimed(_ string, wait, _ time.Duration, first bool) {
+	l.waits = append(l.waits, wait)
+	l.timed = append(l.timed, first)
+}
+
+func TestDispatcherReportsTimingToATimer(t *testing.T) {
+	ctx := context.Background()
+	p := &scriptedProvider{errs: []error{errors.New("down")}}
+	d, out, _, clk := setup(p)
+	log := &timedLog{}
+	d.WithRecorder(log)
+	out.routes["standard"] = []string{ChannelSlack}
+	if _, err := out.Enqueue(ctx, msg("e1", "standard")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := d.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		clk.t = clk.t.Add(time.Hour)
+	}
+	if !slices.Equal(log.timed, []bool{true, false}) {
+		t.Fatalf("first-attempt flags = %v, want [true false]", log.timed)
+	}
+	if len(log.claims) < 2 || log.claims[0] != 1 {
+		t.Fatalf("claims = %v", log.claims)
+	}
+	for _, w := range log.waits {
+		if w < 0 {
+			t.Fatalf("a wait is negative: %v", log.waits)
+		}
+	}
+}
+
+func TestCriticalIsNotQueuedWhenATimerIsWired(t *testing.T) {
+	ctx := context.Background()
+	d, out, _, _ := setup(&scriptedProvider{})
+	log := &timedLog{}
+	d.WithRecorder(log)
+	out.routes["critical"] = []string{ChannelSlack}
+	if n, _ := out.Enqueue(ctx, msg("c1", "critical")); n != 0 {
+		t.Fatal("critical events are never queued, with or without a timer")
+	}
+	if _, err := d.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.timed) != 0 {
+		t.Fatalf("a critical event was timed in the queue: %v", log.timed)
+	}
+}

@@ -262,6 +262,7 @@ func (r *Registry) writeInstruments(ctx context.Context, w io.Writer) error {
 	in.inline.write(w, "delivery_inline_total", "Inline deliveries of critical events, by result.")
 	in.jobs.write(w, "delivery_jobs_total", "Finished dispatcher attempts, by channel and result.")
 	in.capped.write(w, "delivery_capped_total", "Jobs dead-lettered by the daily cap, by channel.")
+	r.tm.write(w)
 
 	refused := 0
 	if in.rulesRefused != nil && in.rulesRefused() {

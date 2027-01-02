@@ -1,0 +1,98 @@
+# The benchmark set-up of milestone 48a. It is for local measurement only. Start it with run.sh.
+# Only PostgreSQL has a host port (5433), so that you can read the result.
+x-go: &go
+  build:
+    context: ../../go-server/notification-service
+  image: notification-service-go:bench
+  environment: &go-env
+    PORT: "8080"
+    DATABASE_URL: postgres://attention:attention@postgres:5432/attention?sslmode=disable
+    REDIS_URL: redis://redis:6379/0
+    RULES_PATH: /app/config/rules.yaml
+    API_KEY: bench-key
+    GITHUB_WEBHOOK_SECRET: bench-secret
+    DEFAULT_NOTIFY_EMAIL: ops@example.com
+    # The sink accepts mail without TLS or a login.
+    SMTP_HOST: sink
+    SMTP_PORT: "2525"
+    SMTP_SENDER: noreply@example.com
+    SMTP_REQUIRE_STARTTLS: "false"
+    DISPATCHER_ENABLED: "true"
+  depends_on: &go-deps
+    postgres: {condition: service_healthy}
+    redis: {condition: service_started}
+    sink: {condition: service_started}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
+    environment:
+      POSTGRES_DB: attention
+      POSTGRES_USER: attention
+      POSTGRES_PASSWORD: attention
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attention -d attention"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+
+  sink:
+    build:
+      context: ../../go-server/notification-service
+      dockerfile: ../../deploy/bench/Dockerfile.loadgen
+    image: loadgen:bench
+    command: ["sink", "-listen", ":2525", "-delay", "${SINK_DELAY:-100ms}"]
+
+  go-1:
+    <<: *go
+  go-2:
+    <<: *go
+    profiles: ["replicas3"]
+    depends_on:
+      <<: *go-deps
+      go-1: {condition: service_started}
+  go-3:
+    <<: *go
+    profiles: ["replicas3"]
+    depends_on:
+      <<: *go-deps
+      go-1: {condition: service_started}
+
+  java-1:
+    build:
+      context: ../../java-server/notification-service
+    image: notification-service-java:bench
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://attention:attention@postgres:5432/attention?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      RULES_PATH: /app/config/rules.yaml
+      API_KEY: bench-key
+      GITHUB_WEBHOOK_SECRET: bench-secret
+      DEFAULT_NOTIFY_EMAIL: ops@example.com
+      SMTP_HOST: sink
+      SMTP_PORT: "2525"
+      SMTP_SENDER: noreply@example.com
+    volumes:
+      - ../../go-server/notification-service/config:/app/config:ro
+    profiles: ["java"]
+    depends_on:
+      <<: *go-deps
+      go-1: {condition: service_started}
+
+  loadgen:
+    build:
+      context: ../../go-server/notification-service
+      dockerfile: ../../deploy/bench/Dockerfile.loadgen
+    image: loadgen:bench
+    profiles: ["tools"]
+    environment:
+      LOADGEN_API_KEY: bench-key
+      LOADGEN_WEBHOOK_SECRET: bench-secret
+      LOADGEN_DATABASE_URL: postgres://attention:attention@postgres:5432/attention?sslmode=disable

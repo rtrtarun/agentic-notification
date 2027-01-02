@@ -3,6 +3,11 @@
 Every change to this repository is recorded here, newest first. Milestone-level detail lives in `docs/milestones/milestone-N.md`; this file is the running index. Update it in the same commit as the change.
 
 ## Unreleased
+- Milestone 48a: measure the queue and scale baseline (`chore/m48a-measure`; record: [milestones/milestone-48.md](milestones/milestone-48.md)).
+  - New tool `cmd/loadgen`: an open-model load generator (`loadgen run`) and an SMTP sink with a set delay (`loadgen sink`). It refuses targets that are not local or private unless `-allow-remote` is set.
+  - New bench setup in `deploy/bench/`: one command, `run.sh`, starts PostgreSQL with `pg_stat_statements`, three Go replicas, one Java replica and the sink.
+  - New metrics: `delivery_queue_wait_seconds`, `delivery_send_seconds`, `delivery_claim_seconds`, `delivery_jobs_claimed_total` (see [metrics.md](metrics.md)). The pipeline and the critical path are not changed.
+  - The NATS gate (G1 to G7) is written in the milestone record for the owner to confirm. No baseline numbers are recorded yet.
 - Docs: the milestone status table follows the merged pull requests (`docs/milestones/README.md`; record: [milestones/README.md](milestones/README.md)). No code change.
   - Phases 43, 44, 45, 46, 47, 48, 49 and 50 show their merged and not started states. Phases 45c, 46c, 47c, 47d, 49a, 49b, 49c and 50b are merged.
   - The contract file numbers of the plans for 43g, 43h, 47e, 50a, 50e-1 and 50g are corrected. The next free number is 40. Plans 43g, 43h, 50a, 50e-1 and 50g use 40, 41, 43, 44 and 45. Plan 47e names no contract file.
